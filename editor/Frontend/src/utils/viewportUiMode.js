@@ -79,13 +79,13 @@ export const createViewportUiModeStore = ({ storage = safeStorage() } = {}) => {
     return normalized;
   };
 
-  const applyToBridge = ({ bridge, cameraHandle, mode }) => {
-    if (!cameraHandle || typeof bridge?.setViewportUiMode !== 'function') return false;
-    bridge.setViewportUiMode(Number(cameraHandle), normalizeViewportUiMode(mode));
+  const applyToNative = async ({ api, sceneId, cameraId, archiveSession, mode }) => {
+    if (!sceneId || !cameraId || !archiveSession) return false;
+    await api.configure(sceneId, cameraId, { archive_session: archiveSession, mode: normalizeViewportUiMode(mode) });
     return true;
   };
 
-  return { keyFor, get, set, applyToBridge };
+  return { keyFor, get, set, applyToNative };
 };
 
 // 光场 3D UI 标定：UI 面板与传输层统一使用 Vision 光场语义 (pe/angle/offset)。
@@ -149,14 +149,13 @@ export const createViewportUiCalibrationStore = ({ storage = safeStorage() } = {
     return normalized;
   };
 
-  const applyToBridge = ({ bridge, cameraHandle, calibration }) => {
-    if (!cameraHandle || typeof bridge?.setViewportUiCalibration !== 'function') return false;
-    const c = normalizeLightFieldCalibration(calibration);
-    bridge.setViewportUiCalibration(Number(cameraHandle), c.pe, c.angle, c.offset, c.parallaxScale);
+  const applyToNative = async ({ api, sceneId, cameraId, archiveSession, calibration }) => {
+    if (!sceneId || !cameraId || !archiveSession) return false;
+    await api.configure(sceneId, cameraId, { archive_session: archiveSession, calibration: normalizeLightFieldCalibration(calibration) });
     return true;
   };
 
-  return { keyFor, get, set, applyToBridge };
+  return { keyFor, get, set, applyToNative };
 };
 
 export const VIEWPORT_UI_CURSOR_SHAPES = Object.freeze([

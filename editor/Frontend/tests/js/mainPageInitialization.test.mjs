@@ -63,15 +63,13 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     setInterval: () => ++sequence, clearInterval: noop,
     setTimeout: () => ++sequence, clearTimeout: noop,
     coronaBridge: {
-      setCameraViewport: (...args) => { calls.push(['viewport', ...args]); return true; },
-      setViewportUiMode: () => true,
-      setViewportUiCalibration: (...args) => { calls.push(['calibration', ...args]); return true; },
       setViewportGizmoTarget: () => true,
       setViewportSystemCursorHidden: () => true,
     },
   };
   const document = { hidden: false, addEventListener: noop, removeEventListener: noop };
   const api = {
+    viewport: { configure: async (...args) => { calls.push(['viewport', ...args]); return {}; } },
     main: { onInit: async () => ({ data: { scene: { path: 'scene_v3.xml' } } }) },
     sceneTools: {
       setRenderBackend: async (mode, scene, camera) => {
@@ -289,8 +287,9 @@ test(`external scene entry defaults to Vision and preserves saved ${visionMode}`
   assert.equal(h.page.mainVisionRenderMode.value, visionMode);
   assert.deepEqual(h.observed, [h.surface]);
   h.flushFrames();
-  assert.ok(h.calls.some(call => call[0] === 'viewport' && call[1] === 42
-    && call[4] === 1536 && call[5] === 825), 'the mounted page must send camera viewport bounds');
+  assert.ok(h.calls.some(call => call[0] === 'viewport' && call[1] === 'scene_v3.xml' && call[2] === 'camera-1'
+    && call[3].archive_session === 'main-archive' && call[3].bounds?.width === 1536
+    && call[3].bounds?.height === 825), 'the mounted page must send scoped camera viewport bounds');
   assert.deepEqual(h.errors, []);
 });
 }
@@ -317,7 +316,7 @@ test('calibration edits from a native panel update only an active stereo main vi
   const h = mountMainPage(t);
   await h.mount();
   const values = h.calibration.set({}, { pe: 24, angle: 0.5, offset: 1, parallaxScale: 2 });
-  const changes = () => h.calls.filter(([kind]) => kind === 'calibration');
+  const changes = () => h.calls.filter(([kind, , , patch]) => kind === 'viewport' && patch.calibration);
   const event = { key: h.calibration.keyFor({}) };
   h.windowEvents.emit('storage', event);
   assert.equal(changes().length, 0);
@@ -325,5 +324,37 @@ test('calibration edits from a native panel update only an active stereo main vi
   h.windowEvents.emit('storage', { key: 'unrelated' });
   assert.equal(changes().length, 0);
   h.windowEvents.emit('storage', event);
-  assert.deepEqual(changes(), [['calibration', 42, values.pe, values.angle, values.offset, values.parallaxScale]]);
+  assert.deepEqual(changes(), [['viewport', 'scene_v3.xml', 'camera-1', { archive_session: 'main-archive', calibration: values }]]);
+});
+
+test('viewport bounds deduplicate per archive and retry explicitly after native rejection', async t => {
+  const h = mountMainPage(t);
+  await h.mount();
+  h.flushFrames();
+  await Vue.nextTick();
+  const writes = () => h.calls.filter(call => call[0] === 'viewport' && call[3].bounds);
+  const initial = writes().length;
+  assert.equal(await h.page.syncCameraViewportRect(), true);
+  assert.equal(writes().length, initial);
+  h.page.cameraBindingState.value.archiveSession = 'replacement';
+  h.page.cameraBindingState.value.cameraId = '18446744073709551615';
+  assert.equal(await h.page.syncCameraViewportRect(), true);
+  assert.equal(writes().length, initial + 1);
+  assert.equal(writes().at(-1)[2], '18446744073709551615');
+  assert.equal(writes().at(-1)[3].archive_session, 'replacement');
+  const configure = h.api.viewport.configure;
+  let attempts = 0;
+  h.api.viewport.configure = async (...args) => {
+    attempts++;
+    if (attempts === 1) throw Object.assign(new Error('rejected'), { code: 'PROJECT_CONTEXT_CHANGED' });
+    return configure(...args);
+  };
+  h.page.cameraBindingState.value.archiveSession = 'next';
+  const warn = console.warn;
+  t.after(() => { console.warn = warn; });
+  console.warn = () => {};
+  assert.equal(await h.page.syncCameraViewportRect(), false);
+  assert.equal(attempts, 1, 'a rejection must not automatically replay the operation');
+  assert.equal(await h.page.syncCameraViewportRect(), true);
+  assert.equal(attempts, 2);
 });

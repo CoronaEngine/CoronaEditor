@@ -246,11 +246,13 @@ const viewportUiModeItems = [
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
 const VIEWPORT_UI_CALIBRATION_PANEL = 'LightFieldCalibration';
 const applyViewportUiCalibration = () => {
-  viewportUiCalibrationStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: cameraBindingState.value.cameraHandle,
+  viewportUiCalibrationStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId: cameraBindingState.value.sceneId,
+    cameraId: cameraBindingState.value.cameraId,
+    archiveSession: cameraBindingState.value.archiveSession,
     calibration: viewportUiCalibrationStore.get({}),
-  });
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
 };
 const syncViewportUiCalibrationPanel = (mode) => {
   if (mode === 'stereo3d') {
@@ -490,12 +492,11 @@ let cameraViewportSyncRafId = null;
 let cameraViewportResizeObserver = null;
 let lastCameraViewportSignature = '';
 
-const syncCameraViewportRect = () => {
+const syncCameraViewportRect = async () => {
   if (!viewCurrent()) return false;
-  const bridge = window.coronaBridge;
-  const cameraHandle = Number(cameraBindingState.value.cameraHandle || 0);
+  const { sceneId, cameraId, archiveSession } = cameraBindingState.value;
   const rect = getViewportHitRect();
-  if (!bridge || typeof bridge.setCameraViewport !== 'function' || !cameraHandle || !rect) {
+  if (!sceneId || !cameraId || !archiveSession || !rect) {
     return false;
   }
 
@@ -509,24 +510,23 @@ const syncCameraViewportRect = () => {
     Math.max(Number(rect.height || 0), 0),
     scale,
   );
-  const signature = `${cameraHandle}:${x}:${y}:${width}:${height}:${renderSize.width}:${renderSize.height}`;
+  const signature = `${archiveSession}:${sceneId}:${cameraId}:${x}:${y}:${width}:${height}:${renderSize.width}:${renderSize.height}`;
   if (signature === lastCameraViewportSignature) {
     return true;
   }
 
-  if (bridge.setCameraViewport(
-    cameraHandle,
-    x,
-    y,
-    width,
-    height,
-    renderSize.width,
-    renderSize.height,
-  )) {
-    lastCameraViewportSignature = signature;
+  lastCameraViewportSignature = signature;
+  try {
+    await editorApi.viewport.configure(sceneId, cameraId, {
+      archive_session: archiveSession,
+      bounds: { x, y, width, height, renderWidth: renderSize.width, renderHeight: renderSize.height },
+    });
     return true;
+  } catch (error) {
+    if (lastCameraViewportSignature === signature) lastCameraViewportSignature = '';
+    console.warn('[Viewport] Native bounds update failed', error);
+    return false;
   }
-  return false;
 };
 
 const scheduleCameraViewportSync = () => {
@@ -546,11 +546,13 @@ const handleViewportLayoutChange = () => {
 const syncViewportUiMode = () => {
   const mode = viewportUiModeStore.get(currentViewportUiDescriptor());
   viewportUiMode.value = mode;
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: cameraBindingState.value.cameraHandle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId: cameraBindingState.value.sceneId,
+    cameraId: cameraBindingState.value.cameraId,
+    archiveSession: cameraBindingState.value.archiveSession,
     mode,
-  });
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   if (mode !== 'stereo3d') {
     viewportUiPointerController.hide();
   }
@@ -559,11 +561,13 @@ const syncViewportUiMode = () => {
 
 const selectViewportUiMode = (mode) => {
   viewportUiMode.value = viewportUiModeStore.set(currentViewportUiDescriptor(), mode);
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: cameraBindingState.value.cameraHandle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId: cameraBindingState.value.sceneId,
+    cameraId: cameraBindingState.value.cameraId,
+    archiveSession: cameraBindingState.value.archiveSession,
     mode: viewportUiMode.value,
-  });
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   if (viewportUiMode.value !== 'stereo3d') {
     viewportUiPointerController.hide();
   }
