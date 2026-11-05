@@ -55,12 +55,11 @@ test('scene facade preserves native failures and does not retry an old route', a
   await assert.rejects(editorApi.sceneTools.selectActor('scene.ini', 'model', 'Probe'), error => error === failure);
 });
 
-test('selection ownership compares opaque camera handles exactly without Number coercion', () => {
-  const selection = { source_viewport: 'cameraView', source_camera_handle: '9007199254740993' };
-  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraHandle: '9007199254740992', selection }), false);
-  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraHandle: '9007199254740993', selection }), true);
-  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraHandle: 9007199254740992, selection }), false);
-  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraHandle: '0', selection }), false);
+test('selection ownership compares stable camera IDs exactly', () => {
+  const selection = { source_viewport: 'cameraView', source_camera_id: 'camera/9007199254740993' };
+  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraId: 'camera/9007199254740992', selection }), false);
+  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraId: 'camera/9007199254740993', selection }), true);
+  assert.equal(isViewportGizmoSelectionOwner({ viewportScope: 'cameraView', cameraId: '', selection }), false);
 });
 
 test('Actor transform has one native patch entry with raw values and no JSON transport', async t => {
