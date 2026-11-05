@@ -49,6 +49,10 @@ function session() {
       send: sendWindowCommand,
       beforeRetire: () => flushActiveNodeGraphs(surface),
       publish: (topic, payload) => getWebMessages(surface).emit(topic, payload),
+      publishPolicy: policy => {
+        try { return getWebMessages(surface).emit('windowSession.policyChanged', policy).catch(() => {}); }
+        catch { return Promise.resolve(); }
+      },
       getWorld: () => worldModeState,
       getQuery: () => new URLSearchParams((window.location?.hash || '').split('?')[1] || ''),
     });
