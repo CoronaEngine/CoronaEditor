@@ -534,6 +534,17 @@ class EditorAggregateApiTest(unittest.TestCase):
             ["level.scene", "review.png", "MainCamera"],
         )
 
+    def test_fixed_frame_screenshot_preserves_capture_options(self):
+        options = {"render_frames": 64, "warmup_frames": 32,
+                   "timings_path": "frames.csv", "timeout_seconds": 7200}
+        with patch("api.editor_api._invoke_manifest_cpp_api",
+                   return_value={"status": "success", "path": "batch.png"}) as invoke:
+            result = CoronaEditorApi.scene_tools.save_screenshot(
+                "level.scene", "batch.png", "MainCamera", options)
+        self.assertEqual(result["path"], "batch.png")
+        invoke.assert_called_once_with("scene_tools.save_screenshot",
+                                      ["level.scene", "batch.png", "MainCamera", options])
+
     def test_scene_tools_actor_persistence_and_resource_selection_use_aggregate_contracts(self):
         with patch(
             "api.editor_api._invoke_manifest_cpp_api",
