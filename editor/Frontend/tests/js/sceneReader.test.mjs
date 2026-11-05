@@ -11,7 +11,8 @@ async function until(predicate) {
   assert.fail('scene reader timed out');
 }
 
-test('orphan mesh result listeners do not start the native viewport result poll', async t => {
+for (const kind of ['meshMoveResult', 'actorPickResult']) {
+test(`retired ${kind} listeners do not start the native viewport result poll`, async t => {
   globalThis.document = { hidden: false };
   t.after(() => { delete globalThis.document; });
   const calls = [];
@@ -19,14 +20,15 @@ test('orphan mesh result listeners do not start the native viewport result poll'
     calls.push(method);
     return method === 'readActive' ? { archive_session: 'A' } : [];
   }, 3);
-  const token = reader.observe('meshMoveResult', () => assert.fail('orphan result delivered'));
+  const token = reader.observe(kind, () => assert.fail('retired result delivered'));
   t.after(() => reader.off(token));
   await until(() => calls.filter(method => method === 'readActive').length >= 2);
   reader.pause();
   assert.equal(calls.includes('takeViewportResults'), false);
 });
+}
 
-for (const kind of ['actorPickResult', 'viewportGizmoPointerResult']) {
+for (const kind of ['viewportGizmoPointerResult']) {
   test(`${kind} still polls and delivers scoped viewport results`, async t => {
     globalThis.document = { hidden: false };
     t.after(() => { delete globalThis.document; });

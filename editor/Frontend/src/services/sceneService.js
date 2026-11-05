@@ -41,8 +41,6 @@ export const sceneService = {
     editorApi.scene.setActorProperties(sceneName, actorName, patch),
   selectModelFileDialog: (sceneName, actorName, fileType = 'model') =>
     editorApi.sceneTools.selectModelFile(sceneName, actorName, fileType),
-  pickActor: (sceneName, x, y, vpWidth, vpHeight) =>
-    editorApi.sceneTools.pickActor(sceneName, x, y, vpWidth, vpHeight),
   playAudio: (resourceId, loop) => editorApi.sceneTools.playAudio(resourceId, loop),
   stopAudio: (resourceId) => editorApi.sceneTools.stopAudio(resourceId),
   actorPlayAudio: (actorName, loop = false) => editorApi.sceneTools.actorPlayAudio(actorName, loop),
