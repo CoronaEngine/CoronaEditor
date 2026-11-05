@@ -36,7 +36,7 @@ for (const node of [...imports].reverse()) {
 const makeComponent = new Function('modules', 'window', 'document', 'requestAnimationFrame',
   'cancelAnimationFrame', 'ResizeObserver', `${setupSource}; return MainPage;`);
 
-function mountMainPage(t, visionMode = 'path_tracing') {
+function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } = {}) {
   const messages = createWebMessages({ scope: crypto.randomUUID(), role: 'main', documentId: 'main' });
   t.after(() => messages.dispose());
   const calls = [], errors = [], mounted = [], unmounted = [], observed = [], creativeActions = {};
@@ -64,7 +64,6 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     setTimeout: () => ++sequence, clearTimeout: noop,
     coronaBridge: {
       setViewportGizmoTarget: () => true,
-      setViewportSystemCursorHidden: () => true,
     },
   };
   const document = { hidden: false, addEventListener: noop, removeEventListener: noop };
@@ -102,7 +101,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
       }] } };
     } },
     project: { getProjectLoadStatus: async () => ({ active: true, loading: false }) },
-    scripts: { getStatus: async () => ({ status: 'stopped', threadAlive: false }) },
+    scripts: { getStatus: async () => ({ status: 'stopped', threadAlive: false }), sendMouseEvent: asyncNoop },
     scratch: {
       getGamePreviewStatus: async () => ({ status: 'stopped', workerActive: false }),
     },
@@ -120,7 +119,8 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     '@/utils/visionRenderModes.js': visionRenderModes,
     '@/utils/viewportPick.js': viewportPick,
     '@/utils/viewportGizmo.js': viewportGizmo,
-    '@/utils/viewportUiMode.js': { ...viewportUiMode, createViewportUiCalibrationStore: () => calibration },
+    '@/utils/viewportUiMode.js': { ...viewportUiMode, createViewportUiCalibrationStore: () => calibration,
+      isNativeViewportCursorEnabled: () => nativeCursor },
     '@/utils/serviceInitialization.js': serviceInitialization,
     '@/config/pluginManifest.js': pluginManifest,
     '@/utils/viewportCameraController.js': { ...viewportCamera,
@@ -357,4 +357,19 @@ test('viewport bounds deduplicate per archive and retry explicitly after native 
   assert.equal(attempts, 1, 'a rejection must not automatically replay the operation');
   assert.equal(await h.page.syncCameraViewportRect(), true);
   assert.equal(attempts, 2);
+});
+
+test('main viewport blur and pointer cancellation retire the native cursor through the same scoped patch', async t => {
+  const h = mountMainPage(t, 'path_tracing', { nativeCursor: true });
+  await h.mount(); h.flushFrames();
+  h.page.viewportUiMode.value = 'stereo3d';
+  const pointerWrites = () => h.calls.filter(call => call[0] === 'viewport' && call[3].pointer);
+  for (const handler of ['handleMainViewportBlur', 'handleViewportPointerCancel']) {
+    h.page.handleViewportPointerDown({ type: 'pointerdown', clientX: 20, clientY: 30, pointerId: 7, button: 0 });
+    assert.notEqual(pointerWrites().at(-1)?.[3].pointer.cursor, 'hidden');
+    h.page[handler]({ pointerId: 7 });
+    assert.deepEqual(pointerWrites().at(-1), ['viewport', 'scene_v3.xml', 'camera-1', {
+      archive_session: 'main-archive', pointer: { cursor: 'hidden' },
+    }], handler);
+  }
 });
