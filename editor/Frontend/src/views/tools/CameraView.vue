@@ -526,8 +526,8 @@ const getCameraRenderRect = () => {
 };
 
 const viewportUiPointerController = createViewportUiPointerController({
-  getBridge: () => window.coronaBridge,
-  getCameraHandle: () => camera.value?.handle,
+  api: editorApi.viewport,
+  getBinding: () => ({ sceneId, cameraId, archiveSession: camera.value?.archive_session }),
   getEnabled: () => viewportUiMode.value === 'stereo3d',
   getNativeCursorEnabled: () => nativeViewportCursorEnabled,
   getHitRect: getCameraViewHitRect,
@@ -1211,6 +1211,7 @@ const handleViewportPointerDown = (event) => {
 };
 
 const handleViewportPointerCancel = (event) => {
+  viewportUiPointerController.hide();
   if (event.pointerId !== gizmoDownPointerId) return;
   try {
     inputLayerRef.value?.releasePointerCapture?.(event.pointerId);
@@ -1227,7 +1228,10 @@ const handleViewportPointerLeave = () => {
 const cancelViewportGizmoDrag = (reason = 'cancel') => {
   viewportGizmoController.cancel(reason);
 };
-const handleCameraViewBlur = () => cancelViewportGizmoDrag('blur');
+const handleCameraViewBlur = () => {
+  viewportUiPointerController.hide();
+  cancelViewportGizmoDrag('blur');
+};
 
 const updateLook = (event) => {
   forwardScratchMouse('move', event);

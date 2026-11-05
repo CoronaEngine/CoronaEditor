@@ -480,8 +480,8 @@ const syncMainViewportGizmoSelection = async (selection = {}, pickResult = null)
 };
 
 const viewportUiPointerController = createViewportUiPointerController({
-  getBridge: () => window.coronaBridge,
-  getCameraHandle: () => cameraBindingState.value.cameraHandle,
+  api: editorApi.viewport,
+  getBinding: () => cameraBindingState.value,
   getEnabled: () => viewportUiMode.value === 'stereo3d',
   getNativeCursorEnabled: () => nativeViewportCursorEnabled,
   getHitRect: getViewportHitRect,
@@ -1546,6 +1546,7 @@ const handleViewportPointerDown = (event) => {
 };
 
 const handleViewportPointerCancel = (event) => {
+  viewportUiPointerController.hide();
   resetRealtimeCameraInput();
   if (event.pointerId !== gizmoDownPointerId) return;
   try {
@@ -1572,6 +1573,7 @@ const handleViewportGizmoPointerResult = (payload = {}) => {
 };
 
 const handleMainViewportBlur = () => {
+  viewportUiPointerController.hide();
   resetRealtimeCameraInput();
   viewportGizmoController.cancel('blur');
 };
