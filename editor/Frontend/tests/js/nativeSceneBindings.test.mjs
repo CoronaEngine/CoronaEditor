@@ -41,7 +41,7 @@ test('scene facade reads native values and selects through the same V8 object wi
   t.after(() => { JSON.stringify = stringify; JSON.parse = parse; });
   JSON.stringify = JSON.parse = () => { throw new Error('JSON transport is forbidden'); };
   assert.equal(await editorApi.scene.readActive(), snapshot);
-  const context = { sourceViewport: 'cameraView', sourceCameraHandle: '18446744073709551615', node_index: 7 };
+  const context = { sourceViewport: 'cameraView', sourceCameraId: 'camera/max', node_index: 7 };
   assert.deepEqual(await editorApi.sceneTools.selectActor('scene.ini', 'model', 'Probe', context), { status: 'success' });
   assert.deepEqual(calls, [['scene.ini', 'model', 'Probe', context]]);
 });
