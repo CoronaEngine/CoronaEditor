@@ -12,6 +12,7 @@ import lanchat from '@/stores/lanchat.js';
 import { cancelPendingProjectOpen } from '@/services/projectLauncherService.js';
 import { notifyWorldError } from '@/services/worldSessionLifecycle.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
+import { subscribeProjectChanged } from '@/services/projectMessages.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -102,15 +103,9 @@ async function refreshWorldMode(projectPath = '', force = false) {
 function onWindowPolicyChanged(event) {
   if (event.key === EDITOR_UI_POLICY_KEY && isStandalonePanel.value) windowPolicyRevision.value++;
 }
-function onActiveProjectChanged(event) {
-  void refreshWorldMode(event.detail?.projectPath || '');
-}
-function onProjectStorageChanged(event) {
-  if (event.key === 'corona.activeProjectPath') void refreshWorldMode(event.newValue || '');
-}
-
 let gcTimer = null;
 let stopNativeCloseRequested;
+let stopProjectChanged;
 let lanChatEventCallbackToken = null;
 
 function isEscapeKey(event) {
@@ -217,8 +212,7 @@ onMounted(() => {
   if (window.corona) stopNativeCloseRequested = appService.onWindowCloseRequested(closeNativePanel);
   coronaEventBus.on('creative-return-to-launcher', returnToLauncher);
   appUnmounted = false;
-  window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.addEventListener('storage', onProjectStorageChanged);
+  stopProjectChanged = subscribeProjectChanged(({ projectPath }) => void refreshWorldMode(projectPath));
   window.addEventListener('storage', onWindowPolicyChanged);
   void editorApi.scene.observe('project', (payload) => {
     const reopened = Boolean(observedProjectSession) && observedProjectSession !== payload.archive_session;
@@ -249,8 +243,8 @@ onUnmounted(() => {
   coronaEventBus.off('creative-return-to-launcher', returnToLauncher);
   appUnmounted = true;
   ++refreshRevision;
-  window.removeEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.removeEventListener('storage', onProjectStorageChanged);
+  stopProjectChanged?.();
+  stopProjectChanged = null;
   window.removeEventListener('storage', onWindowPolicyChanged);
   if (projectOpenedToken) void editorApi.off(projectOpenedToken).catch(() => {});
   if (lanChatEventCallbackToken) {

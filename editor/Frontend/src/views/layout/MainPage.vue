@@ -150,6 +150,7 @@ import { cancelActiveNodeGraphGeneration } from '@/services/nodeGraphGenerationS
 import { setActorContext } from '@/blockly/composables/useActorContext.js';
 import { closeTutorialSessionChannel } from '@/services/cabbageTutorialSessionService.js';
 import { provideCreativePanelState } from '@/services/creativePanelState.js';
+import { subscribeProjectChanged } from '@/services/projectMessages.js';
 
 const { error: logError, warn: logWarn } = useErrorHandler('MainPage');
 
@@ -202,6 +203,7 @@ const handleNodeGraphPanelOpenRequest = () => handleCreativePanelOpen({ panelId:
 const importProgress = ref(null);
 const projectResourceLoadStatus = ref(null);
 let projectResourceLoadPollTimer = null;
+let stopProjectChanged = null;
 
 const currentSceneId = ref(DEFAULT_SCENE_NAME);
 const environmentArchiveSession = ref('');
@@ -779,10 +781,9 @@ function applyActualProjectChange(projectPath, { refreshCamera = true } = {}) {
 }
 
 function onActiveProjectChanged(event) {
-  const detail = event?.detail;
-  const projectPath = typeof detail === 'string'
-    ? detail
-    : detail?.projectPath || detail?.path || readActiveProjectPath();
+  const projectPath = typeof event === 'string'
+    ? event
+    : event?.projectPath || event?.path || readActiveProjectPath();
   applyActualProjectChange(projectPath);
 }
 
@@ -791,8 +792,6 @@ function onEditorStorageChanged(event) {
     applyViewportUiCalibration();
     return;
   }
-  if (event?.key !== ACTIVE_PROJECT_PATH_KEY) return;
-  applyActualProjectChange(event?.newValue);
 }
 
 async function handleNodeGraphReview(result) {
@@ -1837,7 +1836,6 @@ const getEditorControlsState = () => ({
   available: true,
   sceneId: currentSceneId.value || DEFAULT_SCENE_NAME,
   cameraId: cameraBindingState.value.cameraId,
-    cameraId: cameraBindingState.value.cameraId,
   visionAvailable: visionAvailable.value,
   renderMode: currentMainRenderMode(),
   renderLabel: mainRenderModeLabel.value,
@@ -2022,7 +2020,7 @@ onMounted(async () => {
   if (!viewCurrent()) return;
   cabbageCandidateTimer = window.setInterval(() => promoteDueCabbageTasks(), 1000);
   window.addEventListener('cabbage-run-failed', onCabbageRunFailed);
-  window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
+  stopProjectChanged = subscribeProjectChanged(onActiveProjectChanged);
   window.addEventListener('storage', onEditorStorageChanged);
 });
 
@@ -2048,7 +2046,8 @@ onUnmounted(() => {
   cabbageCandidateTimer = null;
   window.removeEventListener('cabbage-run-failed', onCabbageRunFailed);
   void cabbageContextService.flush();
-  window.removeEventListener('corona-active-project-changed', onActiveProjectChanged);
+  stopProjectChanged?.();
+  stopProjectChanged = null;
   window.removeEventListener('storage', onEditorStorageChanged);
   closeTutorialSessionChannel();
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);

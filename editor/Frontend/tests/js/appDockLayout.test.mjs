@@ -79,6 +79,7 @@ async function renderApp({ path = '/', standalone = false } = {}) {
     '@/api/editorApi.js': { editorApi: {} },
     '@/stores/lanchat.js': { default: { finishWorldSession: asyncNoop } },
     '@/services/projectLauncherService.js': { cancelPendingProjectOpen: noop },
+    '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
     '@/services/worldSessionLifecycle.js': { notifyWorldError: assert.fail },
     '@/utils/eventBus.js': { coronaEventBus: { on: noop, off: noop } },
     '@/services/nativePanelHosts.js': { createNativePanelHosts },

@@ -134,6 +134,7 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     '@/api/editorApi.js': { editorApi: api },
     '@/services/worldModeService.js': { worldModeState: { mode: 'creative', revision: 1 } },
     '@/services/worldRenderPolicy.js': worldRenderPolicy,
+    '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
     '@/services/appService.js': { appService: { crossTabBroadcast: asyncNoop } },
     '@/services/viewportControlsService.js': { viewportControlsService: createViewportControlsService(messages) },
     '@/composables/useErrorHandler.js': { useErrorHandler: () => ({

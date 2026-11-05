@@ -2,6 +2,7 @@
 import { appService } from './appService.js';
 import { editorUiAllowed } from './worldModeService.js';
 import { getWebMessages } from '../api/webMessages.js';
+import { subscribeProjectChanged } from './projectMessages.js';
 import { createGuidanceCoordinator } from './guidanceCoordinator.js';
 
 const GUIDANCE_PANELS = new Set(['MainPage', 'SceneControls', 'CabbageChatPanel', 'SceneTools', 'Object', 'EditorSettings', 'NodeGraphPanel']);
@@ -55,6 +56,7 @@ let exactTargetMissingTicks = 0;
 let exactTargetPrepareTicks = 0;
 let fromTargetPrepareTicks = 0;
 let lifecycleGuardsAttached = false;
+let stopProjectChanged = null;
 let nativeRelay = null;
 let nativePanelId = '';
 
@@ -799,14 +801,15 @@ function handlePageUnload() {
 function attachLifecycleGuards() {
   if (lifecycleGuardsAttached) return;
   lifecycleGuardsAttached = true;
-  window.addEventListener('corona-active-project-changed', handleProjectChanged);
+  stopProjectChanged = subscribeProjectChanged(handleProjectChanged);
   window.addEventListener('beforeunload', handlePageUnload);
 }
 
 function detachLifecycleGuards() {
   if (!lifecycleGuardsAttached) return;
   lifecycleGuardsAttached = false;
-  window.removeEventListener('corona-active-project-changed', handleProjectChanged);
+  stopProjectChanged?.();
+  stopProjectChanged = null;
   window.removeEventListener('beforeunload', handlePageUnload);
 }
 

@@ -328,6 +328,7 @@ import { actorContextNameKey, actorContextRevision, actorRecordsFromSceneTree, n
 import { nextSaveAction } from '@/blockly/utils/saveRetryPolicy.js';
 import { graphRevision as reviewGraphRevision, reviewScopeId, startNodeGraphReview } from '@/services/nodeGraphReviewService.js';
 import { useCabbageAssistantStore } from '@/stores/cabbageAssistantStore.js';
+import { subscribeProjectChanged } from '@/services/projectMessages.js';
 import {
   cabbageContextService,
   publishCabbageAssistantContext,
@@ -3075,7 +3076,7 @@ function updateCanvasSize() {
   clampViewport();
 }
 async function onActiveProjectChanged(event) {
-  const nextProjectPath = String(event?.detail?.projectPath || readActiveProjectPath()).trim();
+  const nextProjectPath = String(event?.projectPath || event?.path || readActiveProjectPath()).trim();
   if (!nextProjectPath) return;
   if (normalizeProjectPath(nextProjectPath) === normalizeProjectPath(activeProjectPath.value)) {
     return;
@@ -3100,10 +3101,7 @@ async function onActiveProjectChanged(event) {
   await loadGraphForCurrentTarget();
   await refreshSceneActorOptions();
 }
-function onProjectStorageChanged(event) {
-  if (event?.key !== 'corona.activeProjectPath') return;
-  onActiveProjectChanged({ detail: { projectPath: event.newValue || '' } });
-}
+let stopProjectChanged = null;
 
 
 watch(
@@ -3182,8 +3180,7 @@ onMounted(async () => {
     { projectScopeId: currentCabbageScopeId, emitCurrent: true },
   );
 
-  window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.addEventListener('storage', onProjectStorageChanged);
+  stopProjectChanged = subscribeProjectChanged(onActiveProjectChanged);
   window.addEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 
   // Establish the visible layout before waiting for bridge subscriptions and data loads,
@@ -3255,8 +3252,8 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   componentMounted = false;
-  window.removeEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.removeEventListener('storage', onProjectStorageChanged);
+  stopProjectChanged?.();
+  stopProjectChanged = null;
   window.removeEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
   unsubscribeCabbageContext?.();
   unsubscribeCabbageContext = null;
