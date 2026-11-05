@@ -10,12 +10,20 @@ function harness(overrides = {}) {
   const world = { status: 'ready', mode: 'creative', revision: 1 };
   const commands = [];
   const events = [];
+  const activities = new Map();
+  const activityTracker = {
+    begin: value => { const id = `activity-${activities.size + 1}`; activities.set(id, value); return id; },
+    end: id => activities.delete(id),
+    drain: async predicate => {
+      while ([...activities.values()].some(predicate || (() => true))) await setImmediate();
+    },
+  };
   let tabId = 0;
   const send = async command => {
     commands.push(command);
     return command.cmd.startsWith('create') ? { tab_id: ++tabId } : {};
   };
-  const options = { storage, getWorld: () => world, send, publish: async (event, payload) => events.push({ event, payload }), getQuery: () => new URLSearchParams(),
+  const options = { storage, activities: activityTracker, getWorld: () => world, send, publish: async (event, payload) => events.push({ event, payload }), getQuery: () => new URLSearchParams(),
     wait: () => setImmediate(), ...overrides };
   const main = createEditorWindowSession(options);
   const child = command => createEditorWindowSession({ ...options,
@@ -275,6 +283,25 @@ test('a completed native operation needs no legacy queue barrier', async () => {
   await main.open({ cmd: 'focusPanelTab', tabId: 7 });
   assert.deepEqual(h.commands.map(command => command.cmd), ['focusPanelTab']);
   assert.equal(h.storage.length, 1);
+});
+
+test('child operations use the Web activity tracker instead of storage records', async () => {
+  const pending = deferred();
+  const h = harness();
+  await h.main.prepare(true);
+  const opened = await h.main.open(panel);
+  h.options.send = async command => command.cmd === 'togglePanelWindowMode' ? pending.promise : h.send(command);
+  const child = h.child(h.commands.find(command => command.cmd === panel.cmd));
+  const operation = child.open({ cmd: 'togglePanelWindowMode' });
+  await setImmediate();
+  assert.equal(h.storage.length, 2, 'only policy and panel records should be persisted');
+  h.world.revision++;
+  const retirement = h.main.prepare(false);
+  await setImmediate();
+  assert.equal(h.commands.some(command => command.cmd === 'closePanelTab' && command.tabId === opened.tab_id), false);
+  pending.resolve({});
+  await assert.rejects(operation, /世界已切换/);
+  await retirement;
 });
 
 

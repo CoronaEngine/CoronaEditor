@@ -10,6 +10,7 @@ import { editorUiAllowed, worldModeState } from './worldModeService.js';
 
 import { createEditorWindowSession } from './editorWindowSession.js';
 import { getWebMessages } from '../api/webMessages.js';
+import { createWindowSessionActivities } from './windowSessionActivities.js';
 import { flushActiveNodeGraphs } from './nodeGraphSaves.js';
 
 const windowSessions = new WeakMap();
@@ -44,6 +45,7 @@ function session() {
     controller = createEditorWindowSession({
       owner,
       storage: window.localStorage,
+      activities: createWindowSessionActivities(getWebMessages(surface)),
       send: sendWindowCommand,
       beforeRetire: () => flushActiveNodeGraphs(surface),
       publish: (topic, payload) => getWebMessages(surface).emit(topic, payload),
