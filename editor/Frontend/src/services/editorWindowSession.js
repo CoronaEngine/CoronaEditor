@@ -4,7 +4,7 @@ const WINDOW_PREFIX = 'corona.editorUi.window.v1:';
 const uniqueId = () => `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const unwrap = value => value?.data ?? value;
 
-export function createEditorWindowSession({ storage, send, publish, getWorld, getQuery, owner = uniqueId(),
+export function createEditorWindowSession({ storage, send, publish, publishPolicy = () => {}, getWorld, getQuery, owner = uniqueId(),
   activities = { begin: () => null, end: () => {}, drain: async () => {} },
   beforeRetire = () => {},
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)), timeoutMs = 30_000 }) {
@@ -100,6 +100,7 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
         // alive until its archive-scoped saves and native retirement complete.
         write(EDITOR_UI_POLICY_KEY, { owner, revision,
           generation: previous?.owner === owner ? previous.generation : uniqueId(), enabled: false });
+        publishPolicy(read(EDITOR_UI_POLICY_KEY));
       }
       needsRetirement = true;
       if (!enabled && retirement && retirementRevision === revision) return retirement;
@@ -112,6 +113,7 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
         if (!current.enabled) write(EDITOR_UI_POLICY_KEY, {
           owner, revision, generation: uniqueId(), enabled: true,
         });
+        if (!current.enabled) publishPolicy(read(EDITOR_UI_POLICY_KEY));
       }
       return policy();
     });

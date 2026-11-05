@@ -6,7 +6,7 @@ import NativeDockLayout from '@/components/dock/NativeDockLayout.vue';
 import CabbageGuidanceOverlay from '@/components/ui/CabbageGuidanceOverlay.vue';
 import { editorApi } from '@/api/editorApi.js';
 import { appService } from '@/services/appService.js';
-import { EDITOR_UI_POLICY_KEY } from '@/services/editorWindowSession.js';
+import { getWebMessages } from '@/api/webMessages.js';
 import { LAUNCHER_ROUTES, normalizeProjectPath, editorUiAllowed, worldModeService, worldModeState } from '@/services/worldModeService.js';
 import lanchat from '@/stores/lanchat.js';
 import { cancelPendingProjectOpen } from '@/services/projectLauncherService.js';
@@ -100,12 +100,10 @@ async function refreshWorldMode(projectPath = '', force = false) {
     notifyWorldError(error, '读取世界模式失败');
   }
 }
-function onWindowPolicyChanged(event) {
-  if (event.key === EDITOR_UI_POLICY_KEY && isStandalonePanel.value) windowPolicyRevision.value++;
-}
 let gcTimer = null;
 let stopNativeCloseRequested;
 let stopProjectChanged;
+let stopWindowPolicyChanged;
 let lanChatEventCallbackToken = null;
 
 function isEscapeKey(event) {
@@ -213,7 +211,9 @@ onMounted(() => {
   coronaEventBus.on('creative-return-to-launcher', returnToLauncher);
   appUnmounted = false;
   stopProjectChanged = subscribeProjectChanged(({ projectPath }) => void refreshWorldMode(projectPath));
-  window.addEventListener('storage', onWindowPolicyChanged);
+  stopWindowPolicyChanged = getWebMessages().on('windowSession.policyChanged', () => {
+    if (isStandalonePanel.value) windowPolicyRevision.value++;
+  });
   void editorApi.scene.observe('project', (payload) => {
     const reopened = Boolean(observedProjectSession) && observedProjectSession !== payload.archive_session;
     observedProjectSession = payload.archive_session;
@@ -245,7 +245,8 @@ onUnmounted(() => {
   ++refreshRevision;
   stopProjectChanged?.();
   stopProjectChanged = null;
-  window.removeEventListener('storage', onWindowPolicyChanged);
+  stopWindowPolicyChanged?.();
+  stopWindowPolicyChanged = null;
   if (projectOpenedToken) void editorApi.off(projectOpenedToken).catch(() => {});
   if (lanChatEventCallbackToken) {
     const callbackToken = lanChatEventCallbackToken;
