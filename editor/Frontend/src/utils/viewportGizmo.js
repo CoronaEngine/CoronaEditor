@@ -22,7 +22,7 @@ export const isViewportGizmoSelectionOwner = ({
   selection = {},
 } = {}) => {
   const sourceViewport = String(
-    selection.source_viewport || selection.sourceViewport || 'main',
+    selection.source_viewport || 'main',
   ).trim();
   if (sourceViewport === 'main') {
     return viewportScope === 'main';
@@ -30,12 +30,9 @@ export const isViewportGizmoSelectionOwner = ({
   if (sourceViewport !== 'cameraView' || viewportScope !== 'cameraView') {
     return false;
   }
-  const sourceCameraHandle = Number(
-    selection.source_camera_handle || selection.sourceCameraHandle || 0,
-  );
-  const localCameraHandle = Number(cameraHandle || 0);
-  return sourceCameraHandle > 0 && localCameraHandle > 0 &&
-    sourceCameraHandle === localCameraHandle;
+  const sourceCameraHandle = selection.source_camera_handle;
+  return typeof sourceCameraHandle === 'string' && /^[1-9]\d*$/.test(sourceCameraHandle) &&
+    typeof cameraHandle === 'string' && sourceCameraHandle === cameraHandle;
 };
 
 export const resolveViewportGizmoTarget = ({

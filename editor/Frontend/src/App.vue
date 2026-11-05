@@ -53,11 +53,11 @@ watch(() => [worldModeState.status, worldModeState.revision, route.path, route.m
   if (worldModeState.status === 'ready') lastReadyProjectKey = projectKey;
   preparedRevision.value = -1;
   try {
-    if (!isStandalonePanel.value && typeof window.coronaBridge?.dockCommand === 'function') {
+    if (!isStandalonePanel.value && typeof window.corona?.window?.suspendCameraViews === 'function') {
       const enabled = editorUiAllowed() && !isLauncherRoute.value;
       if (!enabled && !refreshingCurrentProject) dockStore.clearSession();
       await appService.setEditorUiEnabled(enabled);
-    } else if (isStandalonePanel.value && typeof window.coronaBridge?.dockCommand === 'function') {
+    } else if (isStandalonePanel.value && typeof window.corona?.window?.suspendCameraViews === 'function') {
       const policy = await appService.readEditorUiPolicy();
       if (!policy?.enabled) { await appService.closeThisTab(''); return; }
     }
@@ -88,7 +88,7 @@ async function refreshWorldMode(projectPath = '', force = false) {
     && normalizeProjectPath(projectPath) === normalizeProjectPath(worldModeState.projectPath)) return;
   const request = ++refreshRevision;
   try {
-    await worldModeService.resolve(projectPath, { force: true });
+    await worldModeService.resolve(projectPath, { force });
   } catch (error) {
     if (request !== refreshRevision || appUnmounted) return;
     if (isStandalonePanel.value) {
@@ -110,6 +110,7 @@ function onProjectStorageChanged(event) {
 }
 
 let gcTimer = null;
+let stopNativeCloseRequested;
 let lanChatEventCallbackToken = null;
 const SCRATCH_KEY_FORWARDED = '__coronaScratchKeyForwarded';
 
@@ -239,7 +240,7 @@ async function registerLanChatEvent() {
 }
 
 onMounted(() => {
-  coronaEventBus.on('native-panel-close', closeNativePanel);
+  if (window.corona) stopNativeCloseRequested = appService.onWindowCloseRequested(closeNativePanel);
   coronaEventBus.on('creative-return-to-launcher', returnToLauncher);
   appUnmounted = false;
   window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
@@ -270,7 +271,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  coronaEventBus.off('native-panel-close', closeNativePanel);
+  stopNativeCloseRequested?.();
   coronaEventBus.off('creative-return-to-launcher', returnToLauncher);
   appUnmounted = true;
   ++refreshRevision;

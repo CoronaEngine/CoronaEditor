@@ -51,10 +51,11 @@ async function renderApp({ path = '/', standalone = false } = {}) {
   for (const id of ['SceneControls', 'SceneTools', 'EditorSettings', 'NodeGraphPanel']) store.openPanel(id);
   const opened = [];
 
-  const window = { coronaBridge: { dockCommand() {} } };
+  const window = { corona: { window: { suspendCameraViews() {} } } };
   const noop = () => {};
   const asyncNoop = async () => {};
   const appService = {
+    onWindowClosed: () => noop,
     openNativePanel: async options => ({ tab_id: opened.push(options) }),
     setEditorUiEnabled: asyncNoop,
     readEditorUiPolicy: async () => ({ enabled: true }),

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createEditorWindowSession } from '../../src/services/editorWindowSession.js';
@@ -10,21 +9,22 @@ function harness(overrides = {}) {
   const storage = memoryStorage();
   const world = { status: 'ready', mode: 'creative', revision: 1 };
   const commands = [];
+  const events = [];
   let tabId = 0;
   const send = async command => {
     commands.push(command);
     return command.cmd.startsWith('create') ? { tab_id: ++tabId } : {};
   };
-  const options = { storage, getWorld: () => world, send, getQuery: () => new URLSearchParams(),
+  const options = { storage, getWorld: () => world, send, publish: async (event, payload) => events.push({ event, payload }), getQuery: () => new URLSearchParams(),
     wait: () => setImmediate(), ...overrides };
   const main = createEditorWindowSession(options);
   const child = command => createEditorWindowSession({ ...options,
     getQuery: () => new URLSearchParams(command.routePath.split('?')[1] + '&standalone=1'),
   });
-  return { storage, world, commands, main, child, send, options };
+  return { storage, world, commands, events, main, child, send, options };
 }
 const panel = { cmd: 'createPanelTab', panelId: 'Object', routePath: '/Object' };
-const camera = { cmd: 'createCameraView', sceneId: 'scene.ini', cameraId: 'camera1', cameraHandle: 1,
+const camera = { cmd: 'createCameraView', sceneId: 'scene.ini', cameraId: 'camera1', archiveSession: 'archive',
   routePath: '/CameraView?scene=scene.ini&camera=camera1' };
 
 test('main policy is Web-owned; standalone windows inherit immutable session tokens', async () => {
@@ -36,7 +36,7 @@ test('main policy is Web-owned; standalone windows inherit immutable session tok
   assert.equal(child.policy().enabled, true);
   await assert.rejects(child.prepare(false), /主窗口/);
   await child.broadcast('panel-redock-request', { panelId: 'Object' });
-  const payload = h.commands.at(-1).payload;
+  const payload = h.events.at(-1).payload;
   assert.equal(payload.tabId, result.tab_id);
   assert.equal(h.main.accepts(payload), true);
   assert.equal(h.main.accepts({ panelId: 'Object' }), false);
@@ -88,18 +88,18 @@ test('retirement waits for late creation, disposes old tab, and fences before a 
   assert.equal(h.storage.length, 1); // Only the policy remains, no resurrected window record.
 });
 
-test('native queued camera creation is fenced, and retirement never writes camera.open', async () => {
+test('completed camera creation returns its tab and retirement never writes camera.open', async () => {
   const h = harness();
   h.options.send = async command => {
     h.commands.push(command);
-    return command.cmd === 'createCameraView' ? { queued: true, existing: false } : {};
+    return command.cmd === 'createCameraView' ? { tab_id: 27, existing: false } : {};
   };
   const main = createEditorWindowSession(h.options);
   await main.prepare(true);
   h.commands.length = 0;
   await main.open(camera);
   const child = h.child(h.commands[0]);
-  assert.deepEqual(h.commands.map(command => command.cmd), ['createCameraView', 'suspendCameraViews']);
+  assert.deepEqual(h.commands.map(command => command.cmd), ['createCameraView']);
   h.world.revision++;
   const retired = main.prepare(false);
   await child.closeThis(''); // Retired camera pages leave suspension to main.
@@ -119,40 +119,16 @@ test('camera opened by a secondary window is retired by the main owner', async (
   assert.ok(h.commands.some(command => command.cmd === 'suspendCameraViews' && command.sceneId === 'scene.ini'));
 });
 
-test('close notifications carry session and tab id, never ambiguous native panel ids', async () => {
+test('a close command does not publish an optimistic native completion', async () => {
   const h = harness();
   await h.main.prepare(true);
   const { tab_id } = await h.main.open(panel);
   await h.main.closeTab(tab_id, panel.panelId);
   const close = h.commands.find(command => command.cmd === 'closePanelTab');
   assert.equal(close.panelId, '');
-  const event = h.commands.at(-1);
-  assert.equal(event.event, 'panel-closed');
-  assert.equal(event.payload.tabId, tab_id);
-  assert.equal(h.main.accepts(event.payload), true);
-  h.world.revision++;
-  await h.main.prepare(true);
-  assert.equal(h.main.accepts(event.payload), false);
-});
-
-test('timed-out native creates block retries until the late callback retires them', async () => {
-  let onLate;
-  const h = harness({ timeoutMs: 0 });
-  const send = h.options.send;
-  h.options.send = async (command, options) => {
-    if (command.cmd !== panel.cmd) return send(command);
-    onLate = options.onLateResult;
-    throw Object.assign(new Error('native timeout'), { code: 'DOCK_TIMEOUT' });
-  };
-  const main = createEditorWindowSession(h.options);
-  await main.prepare(true);
-  await assert.rejects(main.open(panel), /native timeout/);
-  h.world.revision++;
-  await assert.rejects(main.prepare(false), /取消切换/);
-  await assert.rejects(main.prepare(false), /取消切换/);
-  await onLate(null, { tab_id: 19 });
-  await main.prepare(false);
-  assert.ok(h.commands.some(command => command.cmd === 'closePanelTab' && command.tabId === 19));
+  assert.equal(h.commands.at(-1).cmd, 'closePanelTab');
+  assert.ok(h.commands.every(command => command.cmd !== 'broadcast'));
+  assert.deepEqual(h.events, []);
 });
 
 test('failed close remains registered for retry', async () => {
@@ -220,16 +196,15 @@ test('retired children stay alive until their queued operations settle', async (
   assert.ok(h.commands.some(command => command.cmd === 'closePanelTab'));
 });
 
-test('user close broadcasts identity before destroying its callback context', async () => {
+test('user close waits for native closure instead of broadcasting an optimistic completion', async () => {
   const h = harness();
   await h.main.prepare(true);
   await h.main.open(panel);
   const child = h.child(h.commands.find(command => command.cmd === panel.cmd));
   h.commands.length = 0;
   await child.closeThis(panel.panelId);
-  assert.deepEqual(h.commands.map(command => command.cmd), ['broadcast', 'closeThisTab']);
-  assert.equal(h.commands[0].payload.panelId, panel.panelId);
-  assert.equal(h.main.accepts(h.commands[0].payload), true);
+  assert.deepEqual(h.commands.map(command => command.cmd), ['closeThisTab']);
+  assert.deepEqual(h.events, []);
   assert.equal(h.storage.length, 1);
 });
 
@@ -255,7 +230,7 @@ for (const initiatedByMain of [false, true]) {
     await setImmediate();
     assert.ok(h.commands.every(command => !['closePanelTab', 'closeThisTab'].includes(command.cmd)));
     await assert.rejects(child.open(panel), /不允许/);
-    pending.resolve({ queued: true });
+    pending.resolve(true);
     await rejected;
     await closed;
     assert.equal(h.storage.length, 1);
@@ -289,4 +264,47 @@ test('secondary identity survives navigation and closed pages cannot rejoin a se
   await child.closeThis(panel.panelId);
   assert.equal(child.policy().enabled, false);
   await assert.rejects(child.open(panel), /不允许/);
+});
+
+
+test('a completed native operation needs no legacy queue barrier', async () => {
+  const h = harness();
+  const main = createEditorWindowSession(h.options);
+  await main.prepare(true);
+  h.commands.length = 0;
+  await main.open({ cmd: 'focusPanelTab', tabId: 7 });
+  assert.deepEqual(h.commands.map(command => command.cmd), ['focusPanelTab']);
+  assert.equal(h.storage.length, 1);
+});
+
+
+test('retirement flushes the old Web generation before closing native windows and preserves failures for retry', async () => {
+  const h = harness();
+  const pending = deferred();
+  let fail = true, calls = 0;
+  const main = createEditorWindowSession({ ...h.options, beforeRetire: async () => {
+    calls++;
+    if (calls === 1) return; // Initial empty-world preparation.
+    if (fail) await pending.promise;
+  } });
+  await main.prepare(true);
+  const oldGeneration = main.policy().generation;
+  await main.open(panel);
+  h.commands.length = 0;
+  h.world.revision++;
+  const retirement = main.prepare(false);
+  const rejected = assert.rejects(retirement, /graph save failed/);
+  await setImmediate();
+  assert.equal(main.policy().enabled, false);
+  const stored = JSON.parse(h.storage.getItem('corona.editorUi.policy.v1'));
+  assert.equal(stored.generation, oldGeneration, 'flush replies must retain their old transport generation until retirement ends');
+  assert.equal(h.commands.length, 0, 'native windows must stay alive while their graph saves are pending');
+  pending.reject(new Error('graph save failed'));
+  await rejected;
+  assert.equal(h.commands.length, 0);
+  fail = false;
+  await main.prepare(false);
+  assert.ok(h.commands.some(command => command.cmd === 'closePanelTab'));
+  await main.prepare(true);
+  assert.notEqual(main.policy().generation, oldGeneration);
 });

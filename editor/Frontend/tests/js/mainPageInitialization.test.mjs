@@ -14,6 +14,8 @@ import * as viewportUiMode from '../../src/utils/viewportUiMode.js';
 import * as serviceInitialization from '../../src/utils/serviceInitialization.js';
 import * as pluginManifest from '../../src/config/pluginManifest.js';
 import * as worldRenderPolicy from '../../src/services/worldRenderPolicy.js';
+import { createWebMessages } from '../../src/api/webMessages.js';
+import { createViewportControlsService } from '../../src/services/viewportControlsService.js';
 
 // Execute the complete production setup and mounted hook. Only host/service
 // boundaries are injected; scene selection, backend policy and binding stay real.
@@ -35,7 +37,9 @@ const makeComponent = new Function('modules', 'window', 'document', 'requestAnim
   'cancelAnimationFrame', 'ResizeObserver', `${setupSource}; return MainPage;`);
 
 function mountMainPage(t, visionMode = 'path_tracing') {
-  const calls = [], errors = [], mounted = [], unmounted = [], observed = [];
+  const messages = createWebMessages({ scope: crypto.randomUUID(), role: 'main', documentId: 'main' });
+  t.after(() => messages.dispose());
+  const calls = [], errors = [], mounted = [], unmounted = [], observed = [], creativeActions = {};
   const dock = {
     panels: Vue.reactive({ SceneControls: { open: false }, SceneTools: { open: false } }),
     closePanel(id) { if (this.panels[id]) this.panels[id].open = false; },
@@ -59,7 +63,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     setInterval: () => ++sequence, clearInterval: noop,
     setTimeout: () => ++sequence, clearTimeout: noop,
     coronaBridge: {
-      cameraMove: () => true,
+      cameraMove: (...args) => { calls.push(['cameraMove', ...args]); return true; },
       setCameraViewport: (...args) => { calls.push(['viewport', ...args]); return true; },
       setViewportUiMode: () => true,
       setViewportUiCalibration: (...args) => { calls.push(['calibration', ...args]); return true; },
@@ -79,7 +83,16 @@ function mountMainPage(t, visionMode = 'path_tracing') {
       isVisionAvailable: async () => ({ data: { available: true } }),
       listCameraViews: async () => ({ data: { cameras: [] } }),
     },
-    scene: { observe: async () => -1, getSnapshot: async scene => {
+    scene: { observe: async () => -1,
+      readActive: async () => ({ archive_session: 'main-archive', scene: 'scene_v3.xml' }),
+      getEnvironment: async (...args) => {
+        calls.push(['environmentRead', ...args]);
+        return { archive_session: 'main-archive', scene: 'scene_v3.xml', physics: {
+          gravity: [1, -8, 2], floor_y: 4, floor_restitution: 0.3, fixed_dt: 0.02,
+        } };
+      },
+      setEnvironment: async (...args) => { calls.push(['environmentWrite', ...args]); return {}; },
+      getSnapshot: async scene => {
       calls.push(['snapshot', scene]);
       assert.equal(scene, 'scene_v3.xml');
       return { data: { scene, active_camera_name: 'KitchenCamera', actors: [], cameras: [{
@@ -121,6 +134,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     '@/services/worldModeService.js': { worldModeState: { mode: 'creative', revision: 1 } },
     '@/services/worldRenderPolicy.js': worldRenderPolicy,
     '@/services/appService.js': { appService: { crossTabBroadcast: asyncNoop } },
+    '@/services/viewportControlsService.js': { viewportControlsService: createViewportControlsService(messages) },
     '@/composables/useErrorHandler.js': { useErrorHandler: () => ({
       error: (...args) => errors.push(args), warn: (...args) => errors.push(args),
     }) },
@@ -131,14 +145,17 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     '@/utils/eventBus.js': { coronaEventBus: bus },
     '@/services/nodeGraphReviewService.js': { reviewScopeId: value => value, subscribeNodeGraphReviews: () => noop },
     '@/services/cabbageAssistantContextService.js': {
-      cabbageContextService: { loadCurrentWorld: asyncNoop, requestProfileScoreUpdate: asyncNoop, flush: asyncNoop },
+      cabbageContextService: { loadCurrentWorld: asyncNoop, requestProfileScoreUpdate: asyncNoop, flush: asyncNoop, recordEvent: asyncNoop },
       cancelPendingTransformEvents: noop, publishCabbageAssistantContext: noop,
       readCabbageAssistantContext: noop, subscribeCabbageAssistantContext: () => noop,
       subscribeCabbagePreWarnings: () => noop,
     },
     '@/services/nodeGraphGenerationService.js': { cancelActiveNodeGraphGeneration: asyncNoop },
     '@/services/cabbageTutorialSessionService.js': { closeTutorialSessionChannel: noop },
-    '@/services/creativePanelState.js': { provideCreativePanelState: noop },
+    '@/services/creativePanelState.js': { provideCreativePanelState: (snapshot, actions) => {
+      Object.assign(creativeActions, actions);
+      assert.doesNotThrow(() => structuredClone(snapshot()), 'Web snapshots must not contain Vue proxies');
+    } },
   });
   class ResizeObserver {
     observe(element) { observed.push(element); }
@@ -152,7 +169,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
   };
   page.viewportPickSurfaceRef.value = surface;
   t.after(() => { for (const hook of unmounted) hook(); });
-  return { page, calls, errors, observed, surface, dock, bus, windowEvents, calibration,
+  return { page, calls, errors, observed, surface, dock, bus, windowEvents, calibration, api, creativeActions,
     async mount() { for (const hook of mounted) await hook(); },
     flushFrames() {
       const pending = [...frames.values()];
@@ -168,6 +185,75 @@ test('world entry retains the initialized scene controls and scene manager', asy
   assert.equal(h.dock.panels.SceneControls.open, false);
   assert.equal(h.dock.panels.SceneTools.open, false);
   assert.deepEqual(h.errors, []);
+});
+
+test('applied focus synchronizes only the matching native camera without resubmitting a pose', async t => {
+  const h = mountMainPage(t);
+  await h.mount();
+  h.flushFrames();
+  assert.equal(typeof h.page.onCameraPoseApplied, 'function');
+  const binding = { ...h.page.cameraBindingState.value };
+  const pose = { archive_session: 'main-archive', scene: binding.sceneId, camera: {
+    camera_id: binding.cameraId, position: [4, 5, -8], forward: [0, 0, 1], world_up: [0, 1, 0], fov: 55,
+  } };
+  const submissions = h.calls.filter(call => call[0] === 'cameraMove').length;
+  // An actual pending movement frame must also be canceled by an applied pose.
+  h.page.scheduleCameraUpdate();
+  assert.equal(h.page.onCameraPoseApplied(pose), true);
+  h.flushFrames();
+  assert.equal(h.calls.filter(call => call[0] === 'cameraMove').length, submissions);
+  assert.deepEqual(h.page.cameraState.value.position, [4, 5, -8]);
+  assert.deepEqual(h.page.cameraBindingState.value, binding);
+  for (const changed of [{ archive_session: 'old' }, { scene: 'other.ini' },
+    { camera: { ...pose.camera, camera_id: 'other-camera' } }]) {
+    assert.equal(h.page.onCameraPoseApplied({ ...pose, ...changed }), false);
+    assert.deepEqual(h.page.cameraState.value.position, [4, 5, -8]);
+  }
+  assert.equal(h.bus.listenerCount('camera-pose-request'), 0);
+  assert.equal(h.bus.listenerCount('camera-pose-applied'), 1);
+});
+
+test('main controls use the same scoped environment patch for light, grid and physics', async t => {
+  const h = mountMainPage(t);
+  await h.mount();
+  assert.deepEqual(await h.page.setSceneGridEnabledFromPanel(false), h.page.getEditorControlsState());
+  assert.equal(h.page.sceneGridEnabled.value, false);
+  assert.equal(await h.page.updateSceneLight(), true);
+  assert.equal(await h.page.handleApplyPhysics(), true);
+  const writes = h.calls.filter(call => call[0] === 'environmentWrite');
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes[0], ['environmentWrite', 'scene_v3.xml', { archive_session: 'main-archive', grid: { enabled: false } }]);
+  assert.deepEqual(writes[1][2], { archive_session: 'main-archive', sun: { enabled: true, direction: [1, 1, 1] } });
+  assert.equal(writes[2][2].archive_session, 'main-archive');
+  assert.ok(Array.isArray(writes[2][2].physics.gravity));
+  assert.equal(await h.page.loadPhysicsParams(), true);
+  assert.equal(h.page.physicsParams.value.gravityY, -8);
+  assert.equal(h.page.physicsParams.value.floorY, 4);
+  assert.deepEqual(h.calls.filter(call => call[0] === 'environmentRead'), [
+    ['environmentRead', 'scene_v3.xml', { archive_session: 'main-archive' }],
+  ]);
+});
+
+test('a delayed environment result cannot update controls after the observed archive changes', async t => {
+  const h = mountMainPage(t);
+  await h.mount();
+  let release;
+  h.api.scene.getEnvironment = () => new Promise(resolve => { release = resolve; });
+  const old = h.page.loadPhysicsParams();
+  assert.equal(typeof release, 'function');
+  h.page.environmentArchiveSession.value = 'replacement';
+  release({ archive_session: 'main-archive', physics: { gravity: [99, 99, 99] } });
+  assert.equal(await old, false);
+  assert.notEqual(h.page.physicsParams.value.gravityY, 99);
+});
+
+test('light actions return native failures to the shared Web request owner', async t => {
+  const h = mountMainPage(t);
+  await h.mount();
+  h.api.scene.setEnvironment = async () => { throw Object.assign(new Error('old archive'), { code: 'PROJECT_CONTEXT_CHANGED' }); };
+  assert.equal(await h.creativeActions.setSceneLightEnabled(false), false);
+  assert.equal(await h.creativeActions.setSceneLightDirection('x', 2), false);
+  assert.equal(await h.creativeActions.setSceneLightDirection('unknown', 2), false);
 });
 
 test('right dragging a DOM panel does not rotate the viewport camera', async t => {

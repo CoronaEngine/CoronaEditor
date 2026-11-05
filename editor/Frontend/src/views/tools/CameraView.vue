@@ -183,6 +183,7 @@ import { appService } from '@/services/appService.js';
 import { buildDragRegions, dragRegionsSignature } from '@/utils/cameraDragRegions.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
+import { readAppliedCameraPose } from '@/utils/viewportCameraController.js';
 import {
   normalizeVisionRenderMode, visionAccumulationFromCamera, visionDenoiseFromCamera, visionStablePlanesFromCamera, visionRenderModes,
   visionDenoisers, visionDenoiserFromCamera,
@@ -535,7 +536,7 @@ const viewportUiPointerController = createViewportUiPointerController({
 
 const cameraViewSelectionContext = () => ({
   sourceViewport: 'cameraView',
-  sourceCameraHandle: Number(camera.value?.handle || 0),
+  sourceCameraHandle: camera.value?.opaque_handle || '',
 });
 
 const cameraViewPickController = createViewportPickController({
@@ -583,7 +584,7 @@ const syncViewportGizmoSelection = async (payload = {}) => {
   if (coronaEventBus.modelNodeSelection) { viewportGizmoController.clearTarget(); return; }
   const ownsGizmo = isViewportGizmoSelectionOwner({
     viewportScope: 'cameraView',
-    cameraHandle: camera.value?.handle,
+    cameraHandle: camera.value?.opaque_handle,
     selection: payload,
   });
   if (!ownsGizmo) {
@@ -784,6 +785,17 @@ const cross = (a, b) => [
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
+
+const onCameraPoseApplied = (result = {}) => {
+  const pose = readAppliedCameraPose(result, { archiveSession: camera.value?.archive_session, sceneId, cameraId });
+  if (!pose) return false;
+  if (posePublishTimer) window.clearTimeout(posePublishTimer);
+  posePublishTimer = 0;
+  keys.clear();
+  looking = false;
+  Object.assign(camera.value, { position: pose.position, forward: pose.forward, world_up: pose.up, fov: pose.fov });
+  return true;
+};
 
 const flushPose = () => {
   posePublishTimer = 0;
@@ -1309,6 +1321,7 @@ onMounted(async () => {
   window.addEventListener('storage', handleViewportUiCalibrationStorage);
   window.addEventListener('blur', handleCameraViewBlur);
   coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
+  coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
   animationFrame = requestAnimationFrame(movementFrame);
   await pollScriptInputLock();
   scriptInputTimer = window.setInterval(pollScriptInputLock, 250);
@@ -1349,6 +1362,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('storage', handleViewportUiCalibrationStorage);
   window.removeEventListener('blur', handleCameraViewBlur);
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
+  coronaEventBus.off('camera-pose-applied', onCameraPoseApplied);
   viewportUiPointerController.dispose();
 });
 </script>

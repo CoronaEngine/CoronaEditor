@@ -4,7 +4,8 @@ const WINDOW_PREFIX = 'corona.editorUi.window.v1:';
 const uniqueId = () => `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const unwrap = value => value?.data ?? value;
 
-export function createEditorWindowSession({ storage, send, getWorld, getQuery, owner = uniqueId(),
+export function createEditorWindowSession({ storage, send, publish, getWorld, getQuery, owner = uniqueId(),
+  beforeRetire = () => {},
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)), timeoutMs = 30_000 }) {
   let queue = Promise.resolve();
   let retirement = null;
@@ -73,13 +74,11 @@ export function createEditorWindowSession({ storage, send, getWorld, getQuery, o
         await drain(item => item.source === record.id);
       }
       await send({ cmd: 'closePanelTab', tabId: record.tabId, panelId: '' });
-      if (notify) await send({ cmd: 'broadcast', event: 'panel-closed', payload: {
-        panelId: record.panelId, tabId: record.tabId, uiGeneration: record.generation,
-      } });
     }
     forget(record);
   }
   async function retire() {
+    await beforeRetire();
     await drain();
     await fence();
     for (const record of records()) await dispose(record);
@@ -94,7 +93,10 @@ export function createEditorWindowSession({ storage, send, getWorld, getQuery, o
     if (previous?.owner !== owner || previous?.revision !== revision) needsRetirement = true;
     if (!enabled || needsRetirement) {
       if (previous?.owner !== owner || previous.enabled || previous.revision !== revision) {
-        write(EDITOR_UI_POLICY_KEY, { owner, revision, generation: uniqueId(), enabled: false });
+        // Revoke UI operations immediately, but keep the old message generation
+        // alive until its archive-scoped saves and native retirement complete.
+        write(EDITOR_UI_POLICY_KEY, { owner, revision,
+          generation: previous?.owner === owner ? previous.generation : uniqueId(), enabled: false });
       }
       needsRetirement = true;
       if (!enabled && retirement && retirementRevision === revision) return retirement;
@@ -133,13 +135,12 @@ export function createEditorWindowSession({ storage, send, getWorld, getQuery, o
       record.tabId = unwrap(result)?.tab_id;
       record.status = 'settling';
       save(record);
-      if (record.kind !== 'panel') await fence(); // queued=true is not completion
       if (record.kind === 'operation') {
         forget(record);
         if (!policy().enabled || policy().generation !== current.generation) throw new Error('世界已切换，已丢弃旧窗口请求');
         return;
       }
-      if (record.kind === 'panel' && !Number.isInteger(record.tabId)) {
+      if (record.kind !== 'operation' && !Number.isInteger(record.tabId)) {
         record.status = 'uncertain'; save(record);
         throw new Error('窗口创建结果缺少 tab_id，已取消切换世界');
       }
@@ -152,21 +153,11 @@ export function createEditorWindowSession({ storage, send, getWorld, getQuery, o
     };
     try {
       if (requirePolicy().generation !== current.generation) throw new Error('世界已切换，已丢弃旧窗口请求');
-      const result = await send(request, { onLateResult: async (error, result) => {
-        if (error) { forget(record); return; }
-        record.tabId = unwrap(result)?.tab_id;
-        if (record.kind === 'panel' && !Number.isInteger(record.tabId)) return;
-        record.status = 'settling'; save(record);
-        try { await dispose(record); } // A timed-out request is never resurrected.
-        catch (failure) { record.status = 'ready'; save(record); throw failure; }
-      } });
+      const result = await send(request);
       await finish(result);
       return result;
     } catch (error) {
-      // Unknown native completion must keep the world switch blocked. The late
-      // callback cleans it up; retries cannot silently bypass this outstanding work.
-      if (error.code === 'DOCK_TIMEOUT' && record.status === 'pending') { record.status = 'uncertain'; save(record); }
-      else if (record.status === 'pending') forget(record);
+      if (record.status === 'pending') forget(record);
       else if (record.status === 'settling') { record.status = 'ready'; save(record); }
       throw error;
     }
@@ -195,11 +186,6 @@ export function createEditorWindowSession({ storage, send, getWorld, getQuery, o
       const current = read(EDITOR_UI_POLICY_KEY);
       if (!current?.enabled || current.generation !== record.generation) return;
     }
-    // Broadcast before closing: the CEF context can disappear immediately after
-    // closeThisTab, taking any later notification with it.
-    if (record) await send({ cmd: 'broadcast', event: 'panel-closed', payload: {
-      panelId, tabId: record.tabId, uiGeneration: record.generation,
-    } });
     await send({ cmd: 'closeThisTab', panelId: '' });
     if (record) forget(record);
   }
@@ -211,9 +197,9 @@ export function createEditorWindowSession({ storage, send, getWorld, getQuery, o
   async function broadcast(event, payload) {
     const current = requirePolicy();
     const record = ownRecord();
-    return send({ cmd: 'broadcast', event, payload: {
+    return publish(event, {
       ...payload, uiGeneration: current.generation, ...(record?.tabId !== undefined ? { tabId: record.tabId } : {}),
-    } });
+    });
   }
   function accepts(payload) {
     const current = policy();

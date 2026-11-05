@@ -10,7 +10,6 @@ import lanchat from '../stores/lanchat.js';
 let projectOpenQueue = Promise.resolve();
 let selectionVersion = 0;
 let runtimeCleanupRequired = false;
-const pendingWorldSaves = new Set();
 const superseded = () => ({ ok: false, status: 'superseded' });
 export const projectOpenResult = (result) => result?.data ?? result;
 export const isProjectOpenSuperseded = (result) => projectOpenResult(result)?.status === 'superseded';
@@ -79,19 +78,12 @@ export const projectLauncherService = {
     const selection = ++selectionVersion;
     const current = () => selection === selectionVersion;
     runtimeCleanupRequired ||= worldModeState.mode === 'creative';
-    const saveOldWorld = window.__coronaNodeGraphFlushSave;
-    if (saveOldWorld) pendingWorldSaves.add(saveOldWorld);
     const token = worldModeService.beginOpen(projectPath, { newProject: options.newProject === true });
     const operation = projectOpenQueue.catch(() => {}).then(async () => {
       if (!current()) return superseded();
       try {
-        // Fail closed: never restore/save an old world after replacing its scene.
-        for (const save of pendingWorldSaves) {
-          await withWorldTimeout(save(), '保存旧世界');
-          pendingWorldSaves.delete(save);
-        }
         await nextTick();
-        if (typeof window.coronaBridge?.dockCommand === 'function') {
+        if (typeof window.corona?.window?.suspendCameraViews === 'function') {
           await appService.setEditorUiEnabled(false);
         }
         await drainWorldSession();
