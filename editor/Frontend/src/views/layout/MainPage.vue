@@ -110,6 +110,7 @@ import {
   Bridge,
   editorApi,
 } from '@/api/editorApi.js';
+import { getWebMessages } from '@/api/webMessages.js';
 import { appService, isCurrentWindowEvent } from '@/services/appService.js';
 import { viewportControlsService } from '@/services/viewportControlsService.js';
 import { worldModeState } from '@/services/worldModeService.js';
@@ -245,6 +246,7 @@ const viewportUiModeItems = [
 // 光场 3D UI 标定：标定面板通过共享存储同步修改，这里用活动相机句柄下发；
 // 切到 stereo3d 自动打开标定 dock 面板并推送当前值，切回 flat2d 关闭。
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
+const webMessages = getWebMessages();
 const VIEWPORT_UI_CALIBRATION_PANEL = 'LightFieldCalibration';
 const applyViewportUiCalibration = () => {
   viewportUiCalibrationStore.applyToNative({
@@ -785,12 +787,7 @@ function onActiveProjectChanged(event) {
   applyActualProjectChange(projectPath);
 }
 
-function onEditorStorageChanged(event) {
-  if (event?.key === viewportUiCalibrationStore.keyFor({}) && viewportUiMode.value === 'stereo3d') {
-    applyViewportUiCalibration();
-    return;
-  }
-}
+let stopViewportUiCalibrationMessages = null;
 
 async function handleNodeGraphReview(result) {
   if (result?.projectScopeId && result.projectScopeId !== currentProjectReviewScopeId()) return;
@@ -2019,7 +2016,9 @@ onMounted(async () => {
   cabbageCandidateTimer = window.setInterval(() => promoteDueCabbageTasks(), 1000);
   window.addEventListener('cabbage-run-failed', onCabbageRunFailed);
   stopProjectChanged = subscribeProjectChanged(onActiveProjectChanged);
-  window.addEventListener('storage', onEditorStorageChanged);
+  stopViewportUiCalibrationMessages = webMessages.on('viewportUi.calibrationChanged', () => {
+    if (viewportUiMode.value === 'stereo3d') applyViewportUiCalibration();
+  });
 });
 
 onUnmounted(() => {
@@ -2046,7 +2045,8 @@ onUnmounted(() => {
   void cabbageContextService.flush();
   stopProjectChanged?.();
   stopProjectChanged = null;
-  window.removeEventListener('storage', onEditorStorageChanged);
+  stopViewportUiCalibrationMessages?.();
+  stopViewportUiCalibrationMessages = null;
   closeTutorialSessionChannel();
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.off('creative-panel-open', handleCreativePanelOpen);

@@ -129,6 +129,7 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
       }),
     },
     '@/api/editorApi.js': { editorApi: api },
+    '@/api/webMessages.js': { getWebMessages: () => messages },
     '@/services/worldModeService.js': { worldModeState: { mode: 'creative', revision: 1 } },
     '@/services/worldRenderPolicy.js': worldRenderPolicy,
     '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
@@ -168,7 +169,7 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
   };
   page.viewportPickSurfaceRef.value = surface;
   t.after(() => { for (const hook of unmounted) hook(); });
-  return { page, calls, errors, observed, surface, dock, bus, windowEvents, calibration, api, creativeActions,
+  return { page, calls, errors, observed, surface, dock, bus, windowEvents, messages, calibration, api, creativeActions,
     async mount() { for (const hook of mounted) await hook(); },
     flushFrames() {
       const pending = [...frames.values()];
@@ -318,13 +319,13 @@ test('calibration edits from a native panel update only an active stereo main vi
   await h.mount();
   const values = h.calibration.set({}, { pe: 24, angle: 0.5, offset: 1, parallaxScale: 2 });
   const changes = () => h.calls.filter(([kind, , , patch]) => kind === 'viewport' && patch.calibration);
-  const event = { key: h.calibration.keyFor({}) };
-  h.windowEvents.emit('storage', event);
+  await h.messages.emit('viewportUi.calibrationChanged', values);
   assert.equal(changes().length, 0);
   h.page.viewportUiMode.value = 'stereo3d';
-  h.windowEvents.emit('storage', { key: 'unrelated' });
+  await h.messages.emit('viewportUi.otherChanged', {});
   assert.equal(changes().length, 0);
-  h.windowEvents.emit('storage', event);
+  await h.messages.emit('viewportUi.calibrationChanged', values);
+  await Vue.nextTick();
   assert.deepEqual(changes(), [['viewport', 'scene_v3.xml', 'camera-1', { archive_session: 'main-archive', calibration: values }]]);
 });
 

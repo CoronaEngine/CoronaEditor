@@ -179,6 +179,7 @@ import RelaxSettings from '@/components/ui/RelaxSettings.vue';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { editorApi } from '@/api/editorApi.js';
+import { getWebMessages } from '@/api/webMessages.js';
 import { appService } from '@/services/appService.js';
 import { buildDragRegions, dragRegionsSignature } from '@/utils/cameraDragRegions.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
@@ -260,6 +261,7 @@ const outputModes = [
 ];
 const viewportUiModeStore = createViewportUiModeStore();
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
+const webMessages = getWebMessages();
 const viewportUiCalibrationDescriptor = {};
 const nativeViewportCursorEnabled = isNativeViewportCursorEnabled();
 const viewportUiModeItems = [
@@ -655,11 +657,7 @@ const selectViewportUiMode = (mode) => {
   syncViewportUiCalibration();
 };
 
-const handleViewportUiCalibrationStorage = (event) => {
-  if (event.key === viewportUiCalibrationStore.keyFor(viewportUiCalibrationDescriptor)) {
-    syncViewportUiCalibration();
-  }
-};
+let stopViewportUiCalibrationMessages = null;
 
 const saveSettings = async () => {
   try {
@@ -1200,7 +1198,7 @@ onMounted(async () => {
   window.addEventListener('resize', scheduleDragRegionSync);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('storage', handleViewportUiCalibrationStorage);
+  stopViewportUiCalibrationMessages = webMessages.on('viewportUi.calibrationChanged', syncViewportUiCalibration);
   window.addEventListener('blur', handleCameraViewBlur);
   coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
@@ -1234,7 +1232,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', scheduleDragRegionSync);
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('keyup', onKeyUp);
-  window.removeEventListener('storage', handleViewportUiCalibrationStorage);
+  stopViewportUiCalibrationMessages?.();
+  stopViewportUiCalibrationMessages = null;
   window.removeEventListener('blur', handleCameraViewBlur);
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.off('camera-pose-applied', onCameraPoseApplied);
