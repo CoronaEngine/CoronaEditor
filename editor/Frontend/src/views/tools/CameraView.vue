@@ -535,7 +535,7 @@ const viewportUiPointerController = createViewportUiPointerController({
 
 const cameraViewSelectionContext = () => ({
   sourceViewport: 'cameraView',
-  sourceCameraHandle: camera.value?.opaque_handle || '',
+  sourceCameraId: cameraId,
 });
 
 const cameraViewPickController = createViewportPickController({
