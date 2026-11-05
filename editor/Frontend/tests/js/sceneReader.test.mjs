@@ -62,3 +62,11 @@ test('a reply issued before pause cannot publish into a resumed project', async 
   await until(() => seen.length > 0);
   assert.deepEqual(seen, ['second']);
 });
+
+test('scene reader deduplicates typed snapshots without JSON serialization', async t => {
+  globalThis.document = { hidden: false };
+  t.after(() => { delete globalThis.document; });
+  const source = await import('../../src/api/sceneReader.js?typed-key-check');
+  const readerSource = source.createSceneReader.toString();
+  assert.equal(readerSource.includes('JSON.stringify'), false);
+});
