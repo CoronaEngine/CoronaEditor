@@ -63,9 +63,6 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     addEventListener: windowEvents.on.bind(windowEvents), removeEventListener: windowEvents.off.bind(windowEvents),
     setInterval: () => ++sequence, clearInterval: noop,
     setTimeout: () => ++sequence, clearTimeout: noop,
-    coronaBridge: {
-      setViewportGizmoTarget: () => true,
-    },
   };
   const document = { hidden: false, addEventListener: noop, removeEventListener: noop };
   const api = {
@@ -107,8 +104,8 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     scratch: {
       getGamePreviewStatus: async () => ({ status: 'stopped', workerActive: false }),
     },
-    events: Object.fromEntries(['onProjectOpened', 'onActorSelectionChanged', 'onActorTransformUpdated',
-      'onActorPickResult', 'onViewportGizmoPointerResult'].map(name => [name, async () => ++sequence])),
+    events: Object.fromEntries(['onProjectOpened', 'onActorSelectionChanged', 'onActorTransformUpdated']
+      .map(name => [name, async () => ++sequence])),
     off: asyncNoop,
   };
   const modules = Object.fromEntries(imports.map(node => [node.source.value, {}]));
