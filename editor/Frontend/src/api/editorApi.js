@@ -622,22 +622,15 @@ const editorApiStatic = {
     pick: (sceneName, cameraId, options) => window.corona.viewport.pick(sceneName, cameraId, options),
     configure: (sceneName, cameraId, patch) => window.corona.viewport.configure(sceneName, cameraId, patch),
   },
+  input: {
+    dispatch: (sceneName, cameraId, event) => window.corona.input.dispatch(sceneName, cameraId, event),
+  },
   scripts: {
     getStatus: () => call_manifest_editor_api('scripts.getStatus', []),
     runFile: (request) => call_manifest_editor_api('scripts.runFile', [request]),
     getRun: (requestId) => call_manifest_editor_api('scripts.getRun', [{ requestId }]),
     stop: (runId, restoreState = true, requestId) =>
       call_manifest_editor_api('scripts.stop', [{ runId, requestId, restore_state: restoreState }]),
-    sendKeyEvent: (key, modifiers, displayKey) =>
-      call_manifest_editor_api('scripts.sendKeyEvent', [key, modifiers || '', displayKey || key]),
-    sendKeyUpEvent: (key, displayKey) =>
-      call_manifest_editor_api('scripts.sendKeyUpEvent', [key, displayKey || key]),
-    sendMouseEvent: (eventType, button, x, y, viewportX, viewportY, viewportWidth, viewportHeight, pickedActor = '') =>
-      call_manifest_editor_api('scripts.sendMouseEvent', [
-        eventType, button || '', x || 0, y || 0,
-        viewportX ?? x ?? 0, viewportY ?? y ?? 0,
-        viewportWidth ?? 0, viewportHeight ?? 0, pickedActor || '',
-      ]),
   },
   projectFiles: {
     save: request => call_manifest_editor_api('projectFiles.save', [request]),

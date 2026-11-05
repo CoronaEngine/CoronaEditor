@@ -112,7 +112,6 @@ function onProjectStorageChanged(event) {
 let gcTimer = null;
 let stopNativeCloseRequested;
 let lanChatEventCallbackToken = null;
-const SCRATCH_KEY_FORWARDED = '__coronaScratchKeyForwarded';
 
 function isEscapeKey(event) {
   const modifierKeys = new Set([
@@ -136,29 +135,6 @@ function isEditableTarget(target) {
   );
 }
 
-function forwardScratchKey(event, released = false) {
-  // Inside the native editor SDL already feeds the engine input queue.
-  // Forwarding the same DOM event would duplicate every gameplay input.
-  if (window.coronaBridge) return;
-  if (event[SCRATCH_KEY_FORWARDED]) return;
-  if (!released && isEditableTarget(event.target)) return;
-
-  const code = event.code || event.key || '';
-  const displayKey = event.key || event.code || '';
-  if (!code) return;
-
-  event[SCRATCH_KEY_FORWARDED] = true;
-  if (released) {
-    editorApi.scripts.sendKeyUpEvent(code, displayKey).catch(() => {});
-    return;
-  }
-  const modifiers = [
-    event.ctrlKey || event.metaKey ? 'Ctrl' : '',
-    event.shiftKey ? 'Shift' : '',
-    event.altKey ? 'Alt' : '',
-  ].filter(Boolean).join(',');
-  editorApi.scripts.sendKeyEvent(code, modifiers, displayKey).catch(() => {});
-}
 
 function isGameplayKey(event) {
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
@@ -196,7 +172,6 @@ function onGlobalKeyDown(event) {
   }
   if (isLauncherRoute.value || !editorUiAllowed() || !worldReady.value) return;
   consumeNativeGameplayDomEvent(event);
-  forwardScratchKey(event, false);
   if (event.defaultPrevented) return;
   if (!isEscapeKey(event)) return;
   if (isStandalonePanel.value && route.path === '/SetUp') {
@@ -217,7 +192,6 @@ function onGlobalKeyDown(event) {
 function onGlobalKeyUp(event) {
   if (isLauncherRoute.value || !editorUiAllowed() || !worldReady.value) return;
   consumeNativeGameplayDomEvent(event);
-  forwardScratchKey(event, true);
 }
 
 function onLanChatEvent(payload) {

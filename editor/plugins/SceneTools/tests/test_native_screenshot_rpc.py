@@ -2510,10 +2510,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         expected = {
             "AITool.submit_request": ("kObjectPayloadParam", "EditorApiValueType::Any"),
             "Scripts.get_status": ("kNoParams", "EditorApiValueType::Object"),
-            "Scripts.key_event": ("kScriptKeyEventParams", "EditorApiValueType::Any"),
-            "Scripts.key_release": ("kScriptKeyReleaseParams", "EditorApiValueType::Any"),
             "ProjectFiles.load": ("kObjectPayloadParam", "EditorApiValueType::Object"),
-            "Scripts.mouse_event": ("kScriptMouseEventParams", "EditorApiValueType::Any"),
             "ProjectFiles.save": ("kObjectPayloadParam", "EditorApiValueType::Object"),
         }
         for api_name, (params_name, return_type) in expected.items():
@@ -2539,11 +2536,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "save: request => call_manifest_editor_api('projectFiles.save', [request])",
             "load: request => call_manifest_editor_api('projectFiles.load', [request])",
             "getStatus: () => call_manifest_editor_api('scripts.getStatus', [])",
-            "sendKeyEvent: (key, modifiers, displayKey) =>",
-            "sendKeyUpEvent: (key, displayKey) =>",
-            "sendMouseEvent: (eventType, button, x, y, viewportX, viewportY, viewportWidth, viewportHeight, pickedActor = '') =>",
             "saveBlocklyTarget: (payload) => saveBlocklyTarget(payload)",
-            "sendKeyEvent: (key, modifiers, displayKey) =>\n    editorApi.scripts.sendKeyEvent",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, bridge_source)
@@ -2560,14 +2553,14 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "projectFiles.save",
             "projectFiles.load",
             "scripts.getStatus",
-            "scripts.sendKeyEvent",
-            "scripts.sendKeyUpEvent",
-            "scripts.sendMouseEvent",
         )
         for wrapper in expected_wrappers:
             with self.subTest(wrapper=wrapper):
                 self.assertIn(f"call_manifest_editor_api('{wrapper}'", scratch_section)
         self.assertNotIn("ScratchTool.", scratch_section)
+        self.assertIn('window.corona.input.dispatch(sceneName, cameraId, event)', bridge_source)
+        for retired in ('scripts.sendKeyEvent', 'scripts.sendKeyUpEvent', 'scripts.sendMouseEvent'):
+            self.assertNotIn(retired, bridge_source)
 
     def test_script_facade_ai_frontend_wrappers_are_manifest_driven(self):
         bridge_source = self._frontend_bridge_source()

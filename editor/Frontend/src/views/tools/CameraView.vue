@@ -189,6 +189,7 @@ import {
   visionDenoisers, visionDenoiserFromCamera,
 } from '@/utils/visionRenderModes.js';
 import { createViewportPickController, indexActorsByHandle } from '@/utils/viewportPick.js';
+import { createScriptInputSender } from '@/utils/scriptInput.js';
 import {
   createViewportGizmoController,
   isViewportGizmoSelectionOwner,
@@ -912,12 +913,6 @@ const movementCode = (event) => {
   }[key] || '';
 };
 
-const keyModifiers = (event) => [
-  event.ctrlKey ? 'Ctrl' : '',
-  event.altKey ? 'Alt' : '',
-  event.shiftKey ? 'Shift' : '',
-  event.metaKey ? 'Meta' : '',
-].filter(Boolean).join(',');
 const isTextInputEvent = (event) => {
   const target = event.target;
   return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"]'));
@@ -936,18 +931,7 @@ const onKeyDown = (event) => {
     return;
   }
   if (isTextInputEvent(event)) return;
-  // The native editor already delivers SDL keyboard events to CEF. Sending the
-  // same movement key through the manifest API re-enters the Scratch runtime on
-  // its slow path; with a loaded large scene that duplicate Q event can block the
-  // UI while the native input path is still active.
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyEvent(
-      event.code || event.key || '',
-      keyModifiers(event),
-      event.key || event.code || '',
-    ).catch(() => {});
-  }
+  // Native SDL owns Scratch keyboard delivery.
   if (isEditorInputLocked()) {
     keys.clear();
     event.preventDefault();
@@ -974,61 +958,21 @@ const onKeyUp = (event) => {
     if (posePublishTimer) window.clearTimeout(posePublishTimer);
     flushPose();
   }
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyUpEvent(
-      event.code || event.key || '',
-      event.key || event.code || '',
-    ).catch(() => {});
-  }
 };
-const scratchMouseButton = (button) => ({
-  0: 'LeftButton',
-  1: 'MiddleButton',
-  2: 'RightButton',
-}[button] || '');
-const sendScratchMouse = (
-  eventType,
-  button,
-  x,
-  y,
-  viewportX,
-  viewportY,
-  viewportWidth,
-  viewportHeight,
-  pickedActor = '',
-) => {
-  editorApi.scripts.sendMouseEvent(
-    eventType,
-    button,
-    x,
-    y,
-    viewportX,
-    viewportY,
-    viewportWidth,
-    viewportHeight,
-    pickedActor,
-  ).catch(() => {});
+const sendScriptInput = createScriptInputSender({ api: editorApi,
+  getBinding: () => ({ sceneId, cameraId, archiveSession: camera.value?.archive_session }),
+  getRenderRect: getCameraRenderRect });
+const sendScratchMouse = (type, event, pickedActor = '') => {
+  sendScriptInput(type, event, pickedActor).catch(error => console.warn('Script input failed', error));
 };
 const finishPendingScratchClick = (pickedActor = '') => {
   const pending = pendingScratchClick;
   if (!pending) return;
   pendingScratchClick = null;
-  sendScratchMouse(
-    'click',
-    pending.button,
-    pending.x,
-    pending.y,
-    pending.viewportX,
-    pending.viewportY,
-    pending.viewportWidth,
-    pending.viewportHeight,
-    pickedActor,
-  );
+  pending.send(pickedActor).catch(error => console.warn('Script input failed', error));
 };
 
 const handleScratchClick = (event) => {
-  const rect = getCameraRenderRect();
   const snapshot = {
     clientX: Number(event?.clientX || 0),
     clientY: Number(event?.clientY || 0),
@@ -1037,13 +981,7 @@ const handleScratchClick = (event) => {
   // Replace an unfinished pick with the newest click. Older GPU completions
   // remain harmless because the controller matches the latest requestId.
   pendingScratchClick = {
-    button: scratchMouseButton(snapshot.button),
-    x: snapshot.clientX,
-    y: snapshot.clientY,
-    viewportX: snapshot.clientX - Number(rect.left || 0),
-    viewportY: snapshot.clientY - Number(rect.top || 0),
-    viewportWidth: Number(rect.width || 0),
-    viewportHeight: Number(rect.height || 0),
+    send: sendScriptInput.capture('click', snapshot),
     requestId: '',
   };
 
@@ -1104,58 +1042,15 @@ const handleViewportGizmoPointerResult = (payload = {}) => {
 };
 
 const forwardScratchMouse = (eventType, event) => {
-  const button = scratchMouseButton(event.button);
-  const x = Number(event.clientX || 0);
-  const y = Number(event.clientY || 0);
-  // Native CameraView renders behind the 34px toolbar across the whole
-  // browser surface. The input layer only starts below that toolbar, so using
-  // its bounds shifts projected picking upward. Keep event capture on the
-  // input layer, but express Scratch coordinates in the full render surface.
-  const rect = getCameraRenderRect();
-  const viewportX = x - Number(rect.left || 0);
-  const viewportY = y - Number(rect.top || 0);
-  const viewportWidth = Number(rect.width || 0);
-  const viewportHeight = Number(rect.height || 0);
-  const scratchEvent = {
-    button,
-    x,
-    y,
-    viewportX,
-    viewportY,
-    viewportWidth,
-    viewportHeight,
-  };
-  if (eventType !== 'move') {
-    sendScratchMouse(
-      eventType,
-      scratchEvent.button,
-      scratchEvent.x,
-      scratchEvent.y,
-      scratchEvent.viewportX,
-      scratchEvent.viewportY,
-      scratchEvent.viewportWidth,
-      scratchEvent.viewportHeight,
-    );
-    return;
-  }
-  pendingScratchMouseMove = scratchEvent;
+  const snapshot = { clientX: event.clientX, clientY: event.clientY, button: event.button };
+  if (eventType !== 'move') { sendScratchMouse(eventType, snapshot); return; }
+  pendingScratchMouseMove = sendScriptInput.capture('move', snapshot);
   if (scratchMouseMoveFrame) return;
   scratchMouseMoveFrame = window.requestAnimationFrame(() => {
     scratchMouseMoveFrame = 0;
     const pending = pendingScratchMouseMove;
     pendingScratchMouseMove = null;
-    if (pending) {
-      sendScratchMouse(
-        'move',
-        pending.button,
-        pending.x,
-        pending.y,
-        pending.viewportX,
-        pending.viewportY,
-        pending.viewportWidth,
-        pending.viewportHeight,
-      );
-    }
+    if (pending) pending().catch(error => console.warn('Script input failed', error));
   });
 };
 const beginLook = (event) => {
@@ -1324,6 +1219,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  sendScriptInput.dispose();
   cancelAnimationFrame(animationFrame);
   if (posePublishTimer) window.clearTimeout(posePublishTimer);
   posePublishTimer = 0;

@@ -121,6 +121,7 @@ import { PLUGIN_MANIFEST } from '@/config/pluginManifest.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
 import { createViewportPickController, indexActorsByHandle } from '@/utils/viewportPick.js';
+import { createScriptInputSender } from '@/utils/scriptInput.js';
 import { cameraMovementKey, createViewportCameraController, readAppliedCameraPose } from '@/utils/viewportCameraController.js';
 import {
   createViewportGizmoController,
@@ -1320,22 +1321,10 @@ const restoreCameraViews = async (sceneId) => {
   }
 };
 
-const scratchMouseButton = (button) => ({ 0: 'LeftButton', 1: 'MiddleButton', 2: 'RightButton' }[button] || '');
+const sendScriptInput = createScriptInputSender({ api: editorApi,
+  getBinding: () => cameraBindingState.value, getRenderRect: getViewportRenderRect });
 const sendScratchPointerEvent = (type, event, pickedActor = '') => {
-  const renderRect = getViewportRenderRect();
-  const localX = Number(event.clientX || 0) - Number(renderRect.left || 0);
-  const localY = Number(event.clientY || 0) - Number(renderRect.top || 0);
-  editorApi.scripts.sendMouseEvent(
-    type,
-    scratchMouseButton(event.button),
-    event.clientX || 0,
-    event.clientY || 0,
-    localX,
-    localY,
-    renderRect.width || 0,
-    renderRect.height || 0,
-    pickedActor || ''
-  ).catch(() => {});
+  sendScriptInput(type, event, pickedActor).catch(error => logError('Script input failed', error));
 };
 const vectorDistance = (left = [], right = []) => Math.sqrt(
   left.reduce((sum, value, index) => sum + ((Number(value) || 0) - (Number(right[index]) || 0)) ** 2, 0)
@@ -1381,21 +1370,6 @@ const handleKeyDown = (event) => {
     viewportGizmoController.cancel('escape');
     return;
   }
-  const modifiers = [
-    event.ctrlKey ? 'Ctrl' : '',
-    event.altKey ? 'Alt' : '',
-    event.shiftKey ? 'Shift' : '',
-    event.metaKey ? 'Meta' : '',
-  ].filter(Boolean).join(',');
-  // Native SDL is authoritative in the editor; this is browser-dev fallback.
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyEvent(
-      event.code || event.key || '',
-      modifiers,
-      event.key || event.code || ''
-    ).catch(() => {});
-  }
   if (isEditorInputLocked()) {
     resetRealtimeCameraInput();
     return;
@@ -1421,13 +1395,6 @@ const handleKeyUp = (event) => {
   cameraControls.keyUp(event);
   const tag = event.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyUpEvent(
-      event.code || event.key || '',
-      event.key || event.code || ''
-    ).catch(() => {});
-  }
   if (isEditorInputLocked()) {
     resetRealtimeCameraInput();
     return;
@@ -1586,7 +1553,7 @@ const finishPendingScratchClick = (pickedActor = '') => {
   const pending = pendingScratchClick;
   if (!pending) return;
   pendingScratchClick = null;
-  sendScratchPointerEvent('click', pending.event, pickedActor);
+  pending.send(pickedActor).catch(error => logError('Script input failed', error));
 };
 
 const handleViewportScratchClick = (event) => {
@@ -1607,7 +1574,7 @@ const handleViewportScratchClick = (event) => {
   // entry. This keeps a later blank click from being swallowed by a slow pick.
   pendingScratchClick = {
     requestId,
-    event: eventSnapshot,
+    send: sendScriptInput.capture('click', eventSnapshot),
   };
 };
 
@@ -2070,6 +2037,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  sendScriptInput.dispose();
   viewDisposed = true;
   ++cabbageWorldLoadGeneration;
   ++cameraInputLockReconcileToken;
