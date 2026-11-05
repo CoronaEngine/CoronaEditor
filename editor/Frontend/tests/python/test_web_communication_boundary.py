@@ -10,6 +10,15 @@ def sources():
     return sorted(path for path in SOURCE_ROOT.rglob("*") if path.suffix in {".js", ".vue"})
 
 
+def test_screenshot_has_one_direct_binding_and_no_old_web_picker_save_or_offscreen_facades():
+    api = (SOURCE_ROOT / 'api/editorApi.js').read_text(encoding='utf-8-sig')
+    assert 'window.corona.scene.captureScreenshot(sceneName, cameraId, options)' in api
+    for path in sources():
+        text = path.read_text(encoding='utf-8-sig')
+        for retired in ['selectScreenshotPath', 'saveScreenshot', 'viewport.capture', 'SceneTools.select_screenshot_path']:
+            assert retired not in text, (path, retired)
+
+
 def test_actor_transform_has_one_v8_facade_without_the_old_manifest_route():
     api = (SOURCE_ROOT / 'api/editorApi.js').read_text(encoding='utf-8-sig')
     assert 'window.corona.scene.setActorTransform(sceneName, actorName, transform)' in api

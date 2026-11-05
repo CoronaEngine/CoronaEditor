@@ -41,7 +41,7 @@ class EditorApiAggregateWrapperTests(unittest.TestCase):
             "saveActor: (sceneName, actorName, session)",
             "selectModelFile: (sceneName, actorName, fileType = 'model')",
             "setActorProperties: (sceneName, actorName, patch)",
-            "capture: (sceneName, cameraName, camera, outputPath)",
+            "captureScreenshot: (sceneName, cameraId, options)",
             "setCameraPose: (sceneName, cameraName, camera)",
         ):
             self.assertIn(marker, self.api_source)

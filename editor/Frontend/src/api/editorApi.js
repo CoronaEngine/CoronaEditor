@@ -19,7 +19,6 @@ const INTERACTIVE_FILE_PICKER_APIS = new Set([
   'ProjectLauncher.browse_folder',
   'SceneTools.select_model_file',
   'MainView.import_resource_file',
-  'SceneTools.select_screenshot_path',
 ]);
 
 // How long a non-interactive manifest-backed request waits for a native reply before failing.
@@ -617,12 +616,11 @@ const editorApiStatic = {
     setActorProperties: (sceneName, actorName, patch) =>
       window.corona.scene.setActorProperties(sceneName, actorName, patch),
     focusActor: (sceneName, actorName, cameraId, scope) => window.corona.scene.focusActor(sceneName, actorName, cameraId, scope),
+    captureScreenshot: (sceneName, cameraId, options) => window.corona.scene.captureScreenshot(sceneName, cameraId, options),
     getEnvironment: (sceneName, scope) => window.corona.scene.getEnvironment(sceneName, scope),
     setEnvironment: (sceneName, patch) => window.corona.scene.setEnvironment(sceneName, patch),
   },
   viewport: {
-    capture: (sceneName, cameraName, camera, outputPath) =>
-      call_manifest_editor_api('viewport.capture', [sceneName, cameraName, camera, outputPath]),
     setCameraPose: (sceneName, cameraName, camera) =>
       call_manifest_editor_api('viewport.setCameraPose', [sceneName, cameraName, camera]),
   },
@@ -704,10 +702,6 @@ const editorApiStatic = {
       call_manifest_editor_api('sceneTools.updateCameraView', [sceneName, cameraId, state]),
     deleteCamera: (sceneName, cameraId) =>
       call_manifest_editor_api('sceneTools.deleteCamera', [sceneName, cameraId]),
-    selectScreenshotPath: (sceneName, cameraName) =>
-      call_manifest_editor_api('sceneTools.selectScreenshotPath', [sceneName, cameraName]),
-    saveScreenshot: (sceneName, path, cameraName) =>
-      call_manifest_editor_api('sceneTools.saveScreenshot', [sceneName, path, cameraName]),
     setOutputMode: (sceneName, cameraName, mode) =>
       call_manifest_editor_api('sceneTools.setOutputMode', [sceneName, cameraName, mode]),
     getOutputMode: (sceneName, cameraName) =>
