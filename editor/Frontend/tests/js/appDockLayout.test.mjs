@@ -69,7 +69,7 @@ async function renderApp({ path = '/', standalone = false } = {}) {
     '@/stores/dockStore.js': { useDockStore: () => useDockStore(pinia) },
     '@/config/pluginManifest.js': manifests,
     '@/services/appService.js': { appService },
-    '@/services/editorWindowSession.js': { EDITOR_UI_POLICY_KEY: 'policy' },
+    '@/api/webMessages.js': { getWebMessages: () => ({ on: () => noop }) },
     '@/services/worldModeService.js': {
       LAUNCHER_ROUTES: new Set(['/StartScreen', '/NewGame', '/JoinGame', '/RecentGames']),
       normalizeProjectPath: value => value,

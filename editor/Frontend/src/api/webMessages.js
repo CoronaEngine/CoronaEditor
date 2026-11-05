@@ -221,6 +221,11 @@ export function createWebMessages({ scope, documentId = uniqueId(), role = 'peer
 
   const api = {
     documentId,
+    role,
+    setGeneration(provider) {
+      if (typeof provider !== 'function') throw failure('INVALID_ARGUMENT', 'Generation provider must be a function');
+      getGeneration = provider;
+    },
     on(topic, handler) {
       if (closed) throw failure('MESSAGES_CLOSED');
       if (!subscriptions.has(topic)) subscriptions.set(topic, new Set());
@@ -321,14 +326,7 @@ export function getWebMessages(surface = window) {
   const generation = detached ? query.get('uiSession') : null;
   const messages = createWebMessages({ scope, role: detached ? 'peer' : 'main',
     documentId: uniqueId(),
-    getGeneration: () => {
-      if (detached) return generation;
-      // This is persistent policy, not an active-message storage transport.
-      try {
-        const policy = JSON.parse(surface.localStorage?.getItem('corona.editorUi.policy.v1') || 'null');
-        return policy?.owner === scope ? policy.generation : null;
-      } catch { return null; }
-    },
+    getGeneration: () => generation,
   });
   const dispose = messages.dispose;
   messages.dispose = () => {
