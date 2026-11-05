@@ -238,7 +238,6 @@ let scriptInputTimer = 0;
 let scratchMouseMoveFrame = 0;
 let pendingScratchMouseMove = null;
 let actorPickIndex = new Map();
-let actorPickResultCallbackToken = null;
 let actorSelectionCallbackToken = null;
 let gizmoPointerResultCallbackToken = null;
 let pendingScratchClick = null;
@@ -540,14 +539,15 @@ const cameraViewSelectionContext = () => ({
 });
 
 const cameraViewPickController = createViewportPickController({
-  getBridge: () => window.coronaBridge,
+  api: editorApi,
   getCameraBinding: () => ({
     sceneId,
-    cameraHandle: camera.value?.handle,
+    cameraId,
+    archiveSession: camera.value?.archive_session,
   }),
   getHitRect: getCameraViewHitRect,
   getRenderRect: getCameraRenderRect,
-  getActorIndex: () => actorPickIndex,
+  onResult: (payload, result) => handleCameraViewActorPickResult(payload, result),
   emitActorChange: (type, scene, actorName, nodeContext) =>
     editorApi.sceneTools.selectActor(scene, type, actorName, { ...cameraViewSelectionContext(), ...nodeContext }),
 });
@@ -1074,17 +1074,11 @@ const handleViewportClick = (event) => {
 const finishCameraViewClickFromPick = (payload, result) => {
   if (!pendingScratchClick || payload?.requestId !== pendingScratchClick.requestId) return;
   if (result?.status === 'stale') return;
-  const pickedActor =
-    result?.actor?.name ||
-    payload?.actorName ||
-    payload?.name ||
-    payload?.actor?.name ||
-    '';
+  const pickedActor = result?.actor?.name || '';
   finishPendingScratchClick(pickedActor);
 };
 
-const handleCameraViewActorPickResult = (payload) => {
-  const result = cameraViewPickController.handlePickResult(payload);
+const handleCameraViewActorPickResult = (payload, result) => {
   if (result.status === 'selected') coronaEventBus.emit('model-node-picked', { ...payload, actor_name: payload?.actor_name || result.actor?.name });
   if (result.status === 'miss') coronaEventBus.emit('model-node-picked', payload);
   if (result.status === 'miss') {
@@ -1308,7 +1302,6 @@ onMounted(async () => {
   try {
     await loadCamera();
     await refreshCameraViewActorPickIndex().catch(() => false);
-    actorPickResultCallbackToken = await editorApi.scene.observe('actorPickResult', handleCameraViewActorPickResult);
     actorSelectionCallbackToken = await editorApi.scene.observe('selection', syncViewportGizmoSelection);
     gizmoPointerResultCallbackToken =
       await editorApi.scene.observe('viewportGizmoPointerResult', handleViewportGizmoPointerResult);
@@ -1344,10 +1337,6 @@ onBeforeUnmount(() => {
   viewportGizmoController.cancel('cancel');
   viewportGizmoController.clearTarget();
   cameraViewPickController.dispose();
-  if (actorPickResultCallbackToken) {
-    editorApi.off(actorPickResultCallbackToken).catch(() => {});
-    actorPickResultCallbackToken = null;
-  }
   if (actorSelectionCallbackToken) {
     editorApi.off(actorSelectionCallbackToken).catch(() => {});
     actorSelectionCallbackToken = null;

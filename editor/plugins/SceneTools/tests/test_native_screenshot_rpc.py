@@ -1055,7 +1055,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "events.onActorChanged",
             "events.onActorSelectionChanged",
             "events.onActorTransformUpdated",
-            "events.onActorPickResult",
             "events.onFocusPoseResult",
             "events.onNetworkActorDeleteSyncBroadcastRequested",
             "events.onNetworkActorOwnershipClaimed",
@@ -1569,40 +1568,20 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("coronaEventBus.on('lanchat-event'", app_source)
         self.assertNotIn("coronaEventBus.off('lanchat-event'", app_source)
 
-    def test_orphan_focus_result_is_removed_while_pick_retains_its_pending_queue(self):
-        source = self._editor_api_source()
-        realtime_source = (
-            self._engine_root()
-            / "src"
-            / "systems"
-            / "ui"
-            / "cef"
-            / "cef_realtime_bridge.cpp"
-        ).read_text(encoding="utf-8")
-        bridge_source = self._frontend_bridge_source()
-        python_api_source = (
-            self._repo_root()
-            / "editor"
-            / "api"
-            / "editor_api.py"
-        ).read_text(encoding="utf-8")
+    def test_web_pick_uses_owned_v8_results_without_legacy_events_or_json_broker(self):
+        root = self._engine_root()
+        realtime = (root / "src/systems/ui/cef/cef_realtime_bridge.cpp").read_text(encoding="utf-8")
+        v8 = (root / "src/systems/ui/cef/cef_v8_binding.cpp").read_text(encoding="utf-8")
+        frontend = self._frontend_bridge_source()
+        for retired in ("actorPickResult", "onActorPickResult", "focusPoseResult"):
+            self.assertNotIn(retired, self._editor_api_source() + realtime + frontend)
+        self.assertNotIn('"ViewportPick"', realtime)
+        self.assertFalse((root / "src/systems/ui/cef/request_response_broker.cpp").exists())
+        self.assertIn('viewport_pick_value', v8)
+        self.assertIn('begin_viewport_pick', v8)
+        self.assertIn('window.corona.viewport.pick', frontend)
 
-        for snippet in (
-            '{"SceneTools.actorPickResult", EditorApiValueType::Object, all_callers(), '
-            '"events.onActorPickResult", "events.on_actor_pick_result"}',
-            "onActorPickResult: (callback) => register_manifest_editor_api_callback("
-            "'events.onActorPickResult', callback)",
-        ):
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source + bridge_source + python_api_source)
-
-        self.assertNotIn('focusPoseResult', source + bridge_source + realtime_source)
-        self.assertNotIn('computeActorFocusPose', realtime_source)
-        self.assertIn('retain_viewport_result(frame, session, "actorPickResult"', realtime_source)
-        self.assertNotIn('emit_editor_api_event_to_frame(', realtime_source)
-
-
-    def test_realtime_focus_and_pick_frontend_consumers_use_cpp_defined_event_wrappers(self):
+    def test_focus_and_pick_frontend_consumers_use_direct_native_results(self):
         scene_bar_source = (
             self._repo_root()
             / "editor"
@@ -1630,8 +1609,8 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("coronaEventBus.on('focus-pose-result'", scene_bar_source)
         self.assertNotIn("coronaEventBus.off('focus-pose-result'", scene_bar_source)
 
-        self.assertIn("subscribeWhileCurrent(callback => editorApi.scene.observe('actorPickResult', callback), handleActorPickResult)", main_page_source)
-        self.assertIn("editorApi.off(actorPickResultCallbackToken)", main_page_source)
+        self.assertIn("onResult: (payload, result) => handleActorPickResult(payload, result)", main_page_source)
+        self.assertNotIn("actorPickResultCallbackToken", main_page_source)
         self.assertNotIn("coronaEventBus.on('actor-pick-result'", main_page_source)
         self.assertNotIn("coronaEventBus.off('actor-pick-result'", main_page_source)
 
@@ -1945,7 +1924,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "sceneTools.setSsaoEnabled",
             "sceneTools.getSsaoEnabled",
             "sceneTools.isVisionAvailable",
-            "sceneTools.pickActor",
             "sceneTools.playAudio",
             "sceneTools.stopAudio",
             "sceneTools.actorPlayAudio",
@@ -2009,7 +1987,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "setSsaoEnabled: (sceneName, cameraName, enabled) =>\n    editorApi.sceneTools.setSsaoEnabled",
             "getSsaoEnabled: (sceneName, cameraName) =>\n    editorApi.sceneTools.getSsaoEnabled",
             "isVisionAvailable: () => editorApi.sceneTools.isVisionAvailable()",
-            "pickActor: (sceneName, x, y, vpWidth, vpHeight) =>\n    editorApi.sceneTools.pickActor",
             "playAudio: (resourceId, loop) =>\n    editorApi.sceneTools.playAudio",
             "stopAudio: (resourceId) =>\n    editorApi.sceneTools.stopAudio",
             "actorPlayAudio: (actorName, loop = false) =>\n    editorApi.sceneTools.actorPlayAudio",
@@ -3075,7 +3052,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("bool /*simplify_mesh*/", parse_common_source)
         self.assertIn("if (!simplify_mesh)", parse_common_source)
 
-    def test_camera_view_click_uses_native_actor_pick_and_cleans_up_callback(self):
+    def test_camera_view_click_uses_native_pick_promise_and_disposes_controller(self):
         repo_root = self._repo_root()
         source = (
             repo_root / "editor" / "Frontend" / "src" / "views" / "tools" / "CameraView.vue"
@@ -3085,10 +3062,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "createViewportPickController",
             "indexActorsByHandle",
             "editorApi.sceneTools.listSceneTree(sceneId)",
-            "editorApi.scene.observe('actorPickResult', handleCameraViewActorPickResult)",
+            "onResult: (payload, result) => handleCameraViewActorPickResult(payload, result)",
             "cameraViewPickController.pickAt(snapshot)",
             "pickedActor",
-            "editorApi.off(actorPickResultCallbackToken)",
             "cameraViewPickController.dispose()",
         ):
             with self.subTest(snippet=snippet):

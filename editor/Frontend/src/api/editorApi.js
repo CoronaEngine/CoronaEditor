@@ -460,7 +460,6 @@ const editorApiStatic = {
     onActorChanged: (callback) => register_manifest_editor_api_callback('events.onActorChanged', callback),
     onActorSelectionChanged: (callback) => register_manifest_editor_api_callback('events.onActorSelectionChanged', callback),
     onActorTransformUpdated: (callback) => register_manifest_editor_api_callback('events.onActorTransformUpdated', callback),
-    onActorPickResult: (callback) => register_manifest_editor_api_callback('events.onActorPickResult', callback),
     onViewportGizmoPointerResult: (callback) => register_manifest_editor_api_callback('events.onViewportGizmoPointerResult', callback),
     onNetworkActorDeleteSyncBroadcastRequested: (callback) => register_manifest_editor_api_callback('events.onNetworkActorDeleteSyncBroadcastRequested', callback),
     onNetworkActorOwnershipClaimed: (callback) => register_manifest_editor_api_callback('events.onNetworkActorOwnershipClaimed', callback),
@@ -620,6 +619,7 @@ const editorApiStatic = {
     setEnvironment: (sceneName, patch) => window.corona.scene.setEnvironment(sceneName, patch),
   },
   viewport: {
+    pick: (sceneName, cameraId, options) => window.corona.viewport.pick(sceneName, cameraId, options),
     configure: (sceneName, cameraId, patch) => window.corona.viewport.configure(sceneName, cameraId, patch),
   },
   scripts: {
@@ -703,8 +703,6 @@ const editorApiStatic = {
     getOutputMode: (sceneName, cameraName) =>
       call_manifest_editor_api('sceneTools.getOutputMode', [sceneName, cameraName]),
     isVisionAvailable: () => call_manifest_editor_api('sceneTools.isVisionAvailable', []),
-    pickActor: (sceneName, x, y, vpWidth, vpHeight) =>
-      call_manifest_editor_api('sceneTools.pickActor', [sceneName, x, y, vpWidth, vpHeight]),
     playAudio: (resourceId, loop) =>
       call_manifest_editor_api('sceneTools.playAudio', [resourceId, loop]),
     stopAudio: (resourceId) =>

@@ -220,7 +220,6 @@ const cameraBindingState = ref({
   archiveSession: '',
 });
 let actorPickIndex = new Map();
-let actorPickResultCallbackToken = null;
 let actorSelectionCallbackToken = null;
 let gizmoPointerResultCallbackToken = null;
 let actorTransformCallbackToken = null;
@@ -436,11 +435,11 @@ const handleActorSelectionForObjectDock = async (payload = {}, maybeSceneId = ''
 };
 
 const viewportPickController = createViewportPickController({
-  getBridge: () => window.coronaBridge,
+  api: editorApi,
   getCameraBinding: () => cameraBindingState.value,
   getHitRect: getViewportHitRect,
   getRenderRect: getViewportRenderRect,
-  getActorIndex: () => actorPickIndex,
+  onResult: (payload, result) => handleActorPickResult(payload, result),
   emitActorChange: (type, sceneId, actorName, nodeContext) => emitActorChangeFast(type, sceneId, actorName, nodeContext),
 });
 
@@ -1631,12 +1630,7 @@ const handleViewportClick = (event) => {
 const finishScratchClickFromPick = (payload, result) => {
   if (!pendingScratchClick || payload?.requestId !== pendingScratchClick.requestId) return;
   if (result?.status === 'stale') return;
-  const pickedActor =
-    result?.actor?.name ||
-    payload?.actorName ||
-    payload?.name ||
-    payload?.actor?.name ||
-    '';
+  const pickedActor = result?.actor?.name || '';
   finishPendingScratchClick(pickedActor);
 };
 
@@ -1687,30 +1681,11 @@ const applyActorPickResult = (result, payload = result?.payload) => {
   if (result.status === 'selected') coronaEventBus.emit('model-node-picked', { ...payload, actor_name: payload?.actor_name || result.actor?.name });
   if (result.status === 'miss') coronaEventBus.emit('model-node-picked', payload);
 
-  if (result.status !== 'selected') {
-    const fallbackActorHandle = Number(payload?.actorHandle || 0);
-    if (
-      result.status === 'unknown' &&
-      payload?.status === 'success' &&
-      Number.isFinite(fallbackActorHandle) &&
-      fallbackActorHandle > 0
-    ) {
-      emitActorChangeFast(
-        payload?.actorType || 'actor',
-        payload?.sceneId || cameraBindingState.value.sceneId || DEFAULT_SCENE_NAME,
-        payload?.actorName || `Actor ${fallbackActorHandle}`
-      );
-      return;
-    }
-    return;
-  }
-
   // 选中结果已由 viewportPickController 内部 emitActorChange 驱动属性面板，
   // 此处无需额外处理。
 };
 
-const handleActorPickResult = (payload) => {
-  const result = viewportPickController.handlePickResult(payload);
+const handleActorPickResult = (payload, result) => {
   applyActorPickResult(result, payload);
   // Gizmo synchronization is owned exclusively by actorSelectionChanged.
   // A miss still publishes the empty scene selection so that the same
@@ -1718,7 +1693,7 @@ const handleActorPickResult = (payload) => {
   if (result.status === 'miss') {
     emitActorChangeFast(
       'scene',
-      payload?.sceneId || cameraBindingState.value.sceneId || DEFAULT_SCENE_NAME,
+      payload?.scene || cameraBindingState.value.sceneId || DEFAULT_SCENE_NAME,
       '',
     );
   }
@@ -2067,8 +2042,6 @@ onMounted(async () => {
   if (!viewCurrent()) return;
   actorTransformCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('transform', callback), handleActorTransformForCabbage);
   if (!viewCurrent()) return;
-  actorPickResultCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('actorPickResult', callback), handleActorPickResult);
-  if (!viewCurrent()) return;
   gizmoPointerResultCallbackToken =
     await subscribeWhileCurrent(callback => editorApi.scene.observe('viewportGizmoPointerResult', callback), handleViewportGizmoPointerResult);
     if (!viewCurrent()) return;
@@ -2129,12 +2102,6 @@ onUnmounted(() => {
   gizmoClickTimer = 0;
   viewportGizmoController.cancel('cancel');
   viewportGizmoController.clearTarget();
-  if (actorPickResultCallbackToken) {
-    editorApi.off(actorPickResultCallbackToken).catch((error) => {
-      logError('Failed to unregister actor pick result callback', error);
-    });
-    actorPickResultCallbackToken = null;
-  }
   if (actorSelectionCallbackToken) {
     editorApi.off(actorSelectionCallbackToken).catch((error) => {
       logError('Failed to unregister actor selection callback', error);
