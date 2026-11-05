@@ -9,6 +9,7 @@ import * as projectLauncher from '../../src/services/projectLauncherService.js';
 import * as visionRenderModes from '../../src/utils/visionRenderModes.js';
 import * as viewportCamera from '../../src/utils/viewportCameraController.js';
 import * as viewportPick from '../../src/utils/viewportPick.js';
+import * as scriptInput from '../../src/utils/scriptInput.js';
 import * as viewportGizmo from '../../src/utils/viewportGizmo.js';
 import * as viewportUiMode from '../../src/utils/viewportUiMode.js';
 import * as serviceInitialization from '../../src/utils/serviceInitialization.js';
@@ -101,7 +102,8 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
       }] } };
     } },
     project: { getProjectLoadStatus: async () => ({ active: true, loading: false }) },
-    scripts: { getStatus: async () => ({ status: 'stopped', threadAlive: false }), sendMouseEvent: asyncNoop },
+    scripts: { getStatus: async () => ({ status: 'stopped', threadAlive: false }) },
+    input: { dispatch: asyncNoop },
     scratch: {
       getGamePreviewStatus: async () => ({ status: 'stopped', workerActive: false }),
     },
@@ -118,6 +120,7 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     '@/services/projectLauncherService.js': projectLauncher,
     '@/utils/visionRenderModes.js': visionRenderModes,
     '@/utils/viewportPick.js': viewportPick,
+    '@/utils/scriptInput.js': scriptInput,
     '@/utils/viewportGizmo.js': viewportGizmo,
     '@/utils/viewportUiMode.js': { ...viewportUiMode, createViewportUiCalibrationStore: () => calibration,
       isNativeViewportCursorEnabled: () => nativeCursor },

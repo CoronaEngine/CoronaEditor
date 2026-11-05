@@ -28,7 +28,6 @@ SANCTIONED = set()
 # Known deviations in the view/presentation layer, pending convergence into the adapters
 # above. Recorded so the ratchet starts from the measured status quo rather than from zero.
 KNOWN_DEVIATIONS = {
-    "App.vue",
     "views/layout/MainPage.vue",
     "views/tools/CameraView.vue",
 }
