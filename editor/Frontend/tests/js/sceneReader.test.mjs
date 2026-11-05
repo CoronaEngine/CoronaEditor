@@ -11,6 +11,39 @@ async function until(predicate) {
   assert.fail('scene reader timed out');
 }
 
+test('orphan mesh result listeners do not start the native viewport result poll', async t => {
+  globalThis.document = { hidden: false };
+  t.after(() => { delete globalThis.document; });
+  const calls = [];
+  const reader = createSceneReader(async method => {
+    calls.push(method);
+    return method === 'readActive' ? { archive_session: 'A' } : [];
+  }, 3);
+  const token = reader.observe('meshMoveResult', () => assert.fail('orphan result delivered'));
+  t.after(() => reader.off(token));
+  await until(() => calls.filter(method => method === 'readActive').length >= 2);
+  reader.pause();
+  assert.equal(calls.includes('takeViewportResults'), false);
+});
+
+for (const kind of ['actorPickResult', 'viewportGizmoPointerResult']) {
+  test(`${kind} still polls and delivers scoped viewport results`, async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const seen = [];
+    const reader = createSceneReader(async (method, scope) => {
+      if (method === 'readActive') return { archive_session: 'A' };
+      assert.equal(method, 'takeViewportResults');
+      assert.deepEqual(scope, { archive_session: 'A' });
+      return [{ kind, payload: { status: 'success', requestId: 'request' } }];
+    }, 3);
+    const token = reader.observe(kind, value => seen.push(value));
+    t.after(() => reader.off(token));
+    await until(() => seen.length > 0);
+    assert.deepEqual(seen[0], { status: 'success', requestId: 'request' });
+  });
+}
+
 test('paused windows issue no queries and resume independently', async t => {
   globalThis.document = { hidden: false };
   t.after(() => { delete globalThis.document; });

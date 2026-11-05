@@ -167,6 +167,14 @@ test('retired log subscription is absent before and after loading native events'
   await editorApi.off(extensionToken);
 });
 
+test('orphan mesh movement subscription is absent before and after loading native events', async () => {
+  const { editorApi } = await loadEditorApi();
+  assert.equal(editorApi.events.onMeshMoveResult, undefined);
+  const token = await editorApi.events.onActorChanged(() => {});
+  assert.equal(editorApi.events.onMeshMoveResult, undefined);
+  await editorApi.off(token);
+});
+
 test('model node wrappers preserve actor and numeric node identity in native requests', async () => {
   const { editorApi, host } = await loadEditorApi();
   await editorApi.sceneTools.getModelNodes('scene.ini', 'Temple', -1, 0, 50);
