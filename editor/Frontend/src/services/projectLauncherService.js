@@ -6,6 +6,7 @@ import { editorApi } from '../api/editorApi.js';
 import { worldModeService, worldModeState } from './worldModeService.js';
 import { drainWorldSession, withWorldTimeout } from './worldSessionLifecycle.js';
 import lanchat from '../stores/lanchat.js';
+import { publishProjectChanged } from './projectMessages.js';
 
 let projectOpenQueue = Promise.resolve();
 let selectionVersion = 0;
@@ -106,9 +107,7 @@ export const projectLauncherService = {
         const session = await worldModeService.resolve(activeProjectPath, { force: true });
         if (!current() || !session) return superseded();
         window.localStorage?.setItem('corona.activeProjectPath', activeProjectPath);
-        window.dispatchEvent(new CustomEvent('corona-active-project-changed', {
-          detail: { projectPath: activeProjectPath },
-        }));
+        await publishProjectChanged(activeProjectPath);
         return result;
       } catch (error) {
         if (!current()) return superseded();
