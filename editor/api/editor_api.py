@@ -978,10 +978,11 @@ class _SceneToolsApi(_DynamicApiNamespace):
 
 
     @staticmethod
-    def save_screenshot(scene_name, path, camera_name=None):
-        return _invoke_manifest_cpp_api(
-            "scene_tools.save_screenshot", [scene_name, path, camera_name]
-        )
+    def save_screenshot(scene_name, path, camera_name=None, options=None):
+        args = [scene_name, path, camera_name]
+        if options is not None:
+            args.append(options)
+        return _invoke_manifest_cpp_api("scene_tools.save_screenshot", args)
 
 
 def get_scene_tools_adapter(native_engine=None):

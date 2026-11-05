@@ -187,11 +187,13 @@ class SceneTools(PluginBase):
             return {"status": "error", "message": str(exc)}
 
     @staticmethod
-    def save_screenshot(scene_name: str, path: str, camera_name: str = None) -> dict:
+    def save_screenshot(scene_name: str, path: str, camera_name: str = None,
+                        options: dict = None) -> dict:
         try:
-            result = CoronaEditorApi.scene_tools.save_screenshot(
-                scene_name, path, camera_name
-            )
+            args = [scene_name, path, camera_name]
+            if options is not None:
+                args.append(options)
+            result = CoronaEditorApi.scene_tools.save_screenshot(*args)
             logger.info("Screenshot saved for scene %s camera %s to %s",
                         scene_name, camera_name, path)
             return result
