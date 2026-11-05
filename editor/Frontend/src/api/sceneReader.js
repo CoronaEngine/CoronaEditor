@@ -46,7 +46,7 @@ export function createSceneReader(query, intervalMs = 180) {
           publish('transform', session + JSON.stringify(actor), { ...actor, ...scope }, epoch);
         }
       }
-      if (epoch === generation && ['actorPickResult', 'viewportGizmoPointerResult', 'meshMoveResult'].some(k => kinds.has(k))) {
+      if (epoch === generation && ['actorPickResult', 'viewportGizmoPointerResult'].some(k => kinds.has(k))) {
         for (const result of await query('takeViewportResults', scope)) publish(result.kind, null, result.payload, epoch);
       }
     } catch (error) {

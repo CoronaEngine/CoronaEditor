@@ -30,14 +30,16 @@ class EditorAggregateApiTest(unittest.TestCase):
             scene_tools = type(CoronaEditorApi.scene_tools)()
             self.assertFalse(callable(getattr(scene_tools, "get_frame_timing", None)))
 
-    def test_retired_log_event_has_no_python_subscription(self):
+    def test_retired_log_and_mesh_move_events_have_no_python_subscription(self):
         with patch("api.editor_api._CPP_EDITOR_API_METHODS", {}), patch(
             "api.editor_api._CPP_EDITOR_API_EVENTS", {
-                "SceneTools.meshMoveResult": {"python_wrapper": "events.on_mesh_move_result"},
+                "SceneTools.actorPickResult": {"python_wrapper": "events.on_actor_pick_result"},
             },
         ):
-            self.assertFalse(hasattr(CoronaEditorApi.events, "on_log_batch"))
-            self.assertTrue(callable(CoronaEditorApi.events.on_mesh_move_result))
+            events = type(CoronaEditorApi.events)()
+            self.assertFalse(hasattr(events, "on_log_batch"))
+            self.assertFalse(hasattr(events, "on_mesh_move_result"))
+            self.assertTrue(callable(events.on_actor_pick_result))
 
     def test_script_runtime_manifest_lookup_uses_script_channel(self):
         import api.editor_api as editor_api_module
