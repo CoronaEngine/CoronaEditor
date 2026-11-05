@@ -1,6 +1,8 @@
 import { worldModeState, editorUiAllowed } from './worldModeService.js';
 import { trackWorldSessionWork } from './worldSessionLifecycle.js';
 import { aiService } from '@/services/aiService.js';
+import { editorApi } from '../api/editorApi.js';
+import { AI_SETTINGS_CHANGED } from './aiSessionService.js';
 import { createServiceResponseError } from '@/utils/serviceInitialization.js';
 
 const CHANNEL_NAME = 'corona-cabbage-assistant-context-v2';
@@ -20,12 +22,18 @@ let writeChain = Promise.resolve();
 let activeScoreUpdateTaskId = '';
 const activeGoalPlanPolls = new Map();
 const pendingTransforms = new Map();
+const pendingActorEvents = [];
 const localSubscribers = new Set();
 const localPreWarningSubscribers = new Set();
 
 function getChannel() {
   if (typeof BroadcastChannel === 'undefined') return null;
-  if (!channel) channel = new BroadcastChannel(CHANNEL_NAME);
+  if (!channel) {
+    channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.addEventListener('message', ({ data }) => {
+      if (data?.type === 'scene-saved') flushActorEvents(data.projectPath);
+    });
+  }
   return channel;
 }
 
@@ -174,7 +182,7 @@ async function sendEvent(event) {
     timestamp: Number(event?.timestamp) || Date.now(),
   });
   const context = responseContext(response);
-  if (context) publishBackendContext(context);
+  if (context && (!event.projectPath || event.projectPath===currentProjectPath()) && (event.projectRevision==null || event.projectRevision===worldModeState.revision)) publishBackendContext(context);
   if (response?.success === true && (
     Array.isArray(response.completedTaskKeys) && response.completedTaskKeys.length
     || ['run_started', 'run_succeeded', 'run_failed', 'node_issue_found', 'node_issue_fixed'].includes(event?.type)
@@ -233,10 +241,12 @@ export function readCabbageAssistantContext(projectScopeId = '') {
 export async function loadCurrentWorld() {
   cancelPendingTransformEvents();
   const expectedWorldId = currentWorldId();
-  const response = await aiService.loadCabbageContext({ worldId: expectedWorldId });
+  const expectedPath=currentProjectPath(),revision=worldModeState.revision;
+  const response = await aiService.loadCabbageContext({ worldId: expectedWorldId,projectPath:expectedPath,projectRevision:revision });
   if (response?.success !== true || !response?.context) {
     throw createServiceResponseError(response, '加载当前世界的包菜上下文失败');
   }
+  if(revision!==worldModeState.revision || expectedPath!==currentProjectPath())return null;
   const loadedWorldId = String(response.context.worldId || '');
   if (expectedWorldId && loadedWorldId !== expectedWorldId) {
     throw new Error(`后端返回了其他世界的上下文（${loadedWorldId || '未知'}），已拒绝加载`);
@@ -315,8 +325,29 @@ async function initializeWorldTasksNow({ prompt = '', mode = 'story', waitForCom
   return trackGoalPlan(taskId, expectedScopeId);
 }
 
-export function recordEvent(event = {}) {
-  const normalized = { ...clone(event, {}), timestamp: Number(event.timestamp) || Date.now() };
+function flushActorEvents(projectPath) {
+  if (projectPath.toLowerCase() !== currentProjectPath().toLowerCase()) return;
+  const events = pendingActorEvents.splice(0).filter(event =>
+    event.projectPath === currentProjectPath() && event.projectRevision === worldModeState.revision);
+  for (const event of events) enqueue(() => sendEvent(event));
+}
+
+function notifySceneSaved(filepath) {
+  if (!filepath) return;
+  const projectPath = filepath.replaceAll('\\', '/').replace(/\/[^/]+$/, '');
+  flushActorEvents(projectPath);
+  getChannel()?.postMessage({ type: 'scene-saved', projectPath });
+}
+
+export function recordEvent(event = {}, { onSceneSave = false } = {}) {
+  const normalized = { ...clone(event, {}),projectPath:currentProjectPath(),projectRevision:worldModeState.revision, timestamp: Number(event.timestamp) || Date.now() };
+  if (onSceneSave) {
+    // Actor edits and trial runs must not modify the project's assistant document.
+    getChannel();
+    pendingActorEvents.push(normalized);
+    if (pendingActorEvents.length > 200) pendingActorEvents.shift();
+    return Promise.resolve({ success: true, status: 'queued' });
+  }
   if (['transform_position', 'transform_rotation', 'transform_scale'].includes(normalized.type)) {
     const key = transformKey(normalized);
     const previous = pendingTransforms.get(key);
@@ -335,33 +366,37 @@ export function recordEvent(event = {}) {
 }
 
 export function updateTask(payload = {}) {
+  payload={...payload,projectPath:currentProjectPath(),projectRevision:worldModeState.revision};
   return enqueue(async () => {
     const response = await aiService.updateCabbageTask({
       ...payload,
       worldId: String(payload?.worldId || latestSnapshot?.worldId || ''),
     });
     const context = responseContext(response);
-    if (context) publishBackendContext(context);
+    if (context && payload.projectPath===currentProjectPath() && payload.projectRevision===worldModeState.revision) publishBackendContext(context);
     return response;
   });
 }
 
 export function appendMessage(message = {}) {
+  message={...message,projectPath:currentProjectPath(),projectRevision:worldModeState.revision};
   return enqueue(async () => {
     const response = await aiService.appendCabbageMessage({
       ...message,
       worldId: String(message?.worldId || latestSnapshot?.worldId || ''),
     });
     const context = responseContext(response);
-    if (context) publishBackendContext(context);
+    if (context && message.projectPath===currentProjectPath() && message.projectRevision===worldModeState.revision) publishBackendContext(context);
     return response;
   });
 }
 
 async function pollScoreUpdate(taskId) {
+  const scope=currentScopeId(),revision=worldModeState.revision;
   while (activeScoreUpdateTaskId === taskId) {
     const response = await aiService.getCabbageProfileScoreStatus(taskId);
-    if (response?.success !== true) break;
+    if(revision!==worldModeState.revision || scope!==currentScopeId()){activeScoreUpdateTaskId='';return null;}
+    if (response?.success !== true){activeScoreUpdateTaskId='';break;}
     if (response.status === 'completed') {
       activeScoreUpdateTaskId = '';
       const result = response.result || {};
@@ -491,6 +526,7 @@ export const cabbageContextService = {
   loadCurrentWorld,
   initializeWorldTasks,
   recordEvent,
+  notifySceneSaved,
   updateTask,
   appendMessage,
   requestProfileScoreUpdate,
@@ -498,3 +534,17 @@ export const cabbageContextService = {
   subscribePreWarnings: subscribeCabbagePreWarnings,
   flush,
 };
+
+// Configuring a session key after entering a world retries an earlier unconfigured plan.
+window.addEventListener(AI_SETTINGS_CHANGED,()=>{
+  if(!editorUiAllowed())return;
+  const query=new URLSearchParams((window.location?.hash||'').split('?')[1]||'');
+  if(query.get('standalone')==='1')return;
+  const revision=worldModeState.revision;
+  void editorApi.projectSettings.getActiveProjectInfo().then(response=>{
+    if(revision!==worldModeState.revision||!editorUiAllowed())return;
+    const info=response?.data??response;
+    const prompt=String(info?.world_prompt||info?.prompt||'').trim();
+    if(prompt)return initializeWorldTasks({prompt,mode:info.mode||'creative',waitForCompletion:false});
+  }).catch(error=>console.warn('[CabbageContext] session planning retry failed',error?.message||error));
+});

@@ -11,13 +11,17 @@
         <span class="ng-badge">节点</span>
       </div>
       <div class="ng-modes">
+        <select aria-label="运行目标" :value="actorName" :disabled="runBusy || codeRunning"
+                @change="selectRunTarget">
+          <option value="">项目</option>
+          <option v-for="actor in sceneActorContext.actors" :key="actor.name" :value="actor.name">{{ actor.name }}</option>
+        </select>
         <button
           type="button"
           class="ng-run"
           data-guidance="node-run"
           :class="{ running: codeRunning }"
-          :disabled="runBusy || (globalPreviewActive && !codeRunning)"
-          :title="globalPreviewActive && !codeRunning ? globalPreviewRunLabel : ''"
+          :disabled="runBusy"
           @click.stop="handleRunButtonClick"
         >
           {{ codeRunning ? '停止' : '运行' }}
@@ -308,8 +312,10 @@
 </template>
 
 <script setup>
+import { saveBlocklyTarget, loadBlocklyTarget } from '@/blockly/targetArchive.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import MiniBlocklyWorkspace from '@/blockly/components/MiniBlocklyWorkspace.vue';
+import { readScriptProject, startScriptFile } from '@/services/scriptFileService.js';
 import BlocklyToolboxPalette from '@/blockly/components/BlocklyToolboxPalette.vue';
 import { useErrorHandler } from '@/composables/useErrorHandler.js';
 import { editorApi } from '@/api/editorApi.js';
@@ -318,7 +324,7 @@ import { coronaEventBus } from '@/utils/eventBus.js';
 import { nodeGraphToCode, validateNodeGraph } from '@/blockly/generators/index.js';
 import { generatedNodeGraphRevision, registerGeneratedNodeGraphConsumer } from '@/blockly/node-editor/aiNodeGraphService.js';
 import { actorContextNameKey, actorContextRevision, actorRecordsFromSceneTree, normalizeActorContextName } from '@/blockly/utils/actorContext.js';
-import { nextSaveAction, shouldResumeBlockedSave } from '@/blockly/utils/saveRetryPolicy.js';
+import { nextSaveAction } from '@/blockly/utils/saveRetryPolicy.js';
 import { graphRevision as reviewGraphRevision, reviewScopeId, startNodeGraphReview } from '@/services/nodeGraphReviewService.js';
 import { useCabbageAssistantStore } from '@/stores/cabbageAssistantStore.js';
 import {
@@ -341,6 +347,7 @@ const props = defineProps({
   targetType: { type: String, default: 'actor' },
   reviewActive: { type: Boolean, default: true },
 });
+const emit = defineEmits(['select-target']);
 const { error: logError } = useErrorHandler('NodeGraphWorkspace');
 const cabbageAssistant = useCabbageAssistantStore();
 const NODE_WIDTH = 170,
@@ -374,18 +381,11 @@ const connectionPointer = reactive({ active: false, x: 0, y: 0 });
 const graph = reactive({ version: 1, nodes: [], edges: [], globalVariablesWorkspace: {} });
 const codeRunning = ref(false);
 const runBusy = ref(false);
-const globalPreviewActive = ref(false);
-const globalPreviewScope = ref('');
 const runStatus = ref('');
 const runDetail = ref('');
 const runDetailVisible = ref(false);
 const currentRunNodeId = ref('');
 const runWarnings = ref([]);
-const globalPreviewRunLabel = computed(() =>
-  globalPreviewScope.value === 'scene'
-    ? '当前节点图正在由全局运行执行'
-    : '当前节点图正在由项目预览执行'
-);
 const NODE_GRAPH_INPUT_LOCK = 'node_graph';
 function setEditorInputLock(reason, locked) {
   const locks = window.__coronaEditorInputLocks instanceof Set
@@ -394,7 +394,6 @@ function setEditorInputLock(reason, locked) {
   window.__coronaEditorInputLocks = locks;
   if (locked) locks.add(reason);
   else locks.delete(reason);
-  window.__coronaGamePreviewInputLocked = locks.size > 0;
 }
 function setNodeGraphInputLocked(locked) {
   setEditorInputLock(NODE_GRAPH_INPUT_LOCK, Boolean(locked));
@@ -506,8 +505,9 @@ let isLoading = false,
   macroPointerDrag = null,
   layoutResizeState = null,
   runPollTimer = null,
-  gamePreviewGuardTimer = null,
   startedRunForTarget = false,
+  fileRunId = '',
+  pendingFileRequest = '',
   panelClosing = false,
   panelCloseStopPromise = null,
   unregisterAiNodeGraphConsumer = null,
@@ -523,12 +523,12 @@ let isLoading = false,
   tutorialObservationTimer = null,
   lastTutorialObservationSignature = '',
   loadedProjectPath = '',
+  loadedArchiveSession = '',
   componentMounted = false,
   initialLoadComplete = false,
   graphDirty = false,
   saveInFlight = null,
-  saveQueued = false,
-  saveBlockedProjectPath = '';
+  saveQueued = false;
 const targetEnabledByKey = new Map();
 const nodeRunLifecycle = { active: false, terminalReported: false };
 const sceneActorContext = reactive({
@@ -585,7 +585,7 @@ function reportNodeRunClicked() {
     category: 'tutorial',
     success: true,
     details: { source: 'user' },
-  });
+  }, { onSceneSave: !isProjectTarget.value });
 }
 function reportNodeRunStarted() {
   if (nodeRunLifecycle.active) return;
@@ -595,7 +595,7 @@ function reportNodeRunStarted() {
     category: 'runtime',
     success: true,
     details: { source: 'node_graph' },
-  });
+  }, { onSceneSave: !isProjectTarget.value });
 }
 function reportNodeRunTerminal(success, error = '') {
   if (nodeRunLifecycle.terminalReported) return;
@@ -607,8 +607,8 @@ function reportNodeRunTerminal(success, error = '') {
     category: 'runtime',
     success,
     details: { source: 'node_graph', error: String(error || '').slice(0, 500) },
-  });
-  if (!success) {
+  }, { onSceneSave: !isProjectTarget.value });
+  if (!success && isProjectTarget.value) {
     requestNodeGraphReview(0);
     window.dispatchEvent(new CustomEvent('cabbage-run-failed', {
       detail: { source: 'node_graph', error: String(error || ''), contextRecorded: true },
@@ -621,34 +621,6 @@ function resetNodeRunLifecycle() {
 }
 function readActiveProjectPath() {
   return String(window.localStorage?.getItem('corona.activeProjectPath') || '').trim();
-}
-function extractProjectPath(response) {
-  const candidates = [
-    response,
-    response?.data,
-    response?.result,
-    response?.data?.data,
-    response?.result?.data,
-  ];
-  for (const item of candidates) {
-    const value = String(item?.project_path || item?.projectPath || '').trim();
-    if (value) return value;
-  }
-  return '';
-}
-async function refreshActiveProjectPath() {
-  try {
-    const response = await editorApi.projectSettings.getActiveProjectInfo();
-    const projectPath = extractProjectPath(response);
-    if (projectPath) {
-      activeProjectPath.value = projectPath;
-      window.localStorage?.setItem('corona.activeProjectPath', projectPath);
-      return projectPath;
-    }
-  } catch (error) {
-    console.warn('\u8bfb\u53d6\u5f53\u524d\u9879\u76ee\u8def\u5f84\u5931\u8d25\uff0c\u5c06\u4f7f\u7528\u5df2\u6709\u9879\u76ee\u4e0a\u4e0b\u6587:', error);
-  }
-  return activeProjectPath.value || readActiveProjectPath();
 }
 function normalizeProjectPath(value) {
   return String(value || '')
@@ -2332,9 +2304,10 @@ function scheduleSave() {
   graphDirty = true;
   saveLabel.value = '正在保存到当前世界...';
   if (saveTimer) clearTimeout(saveTimer);
+  const target = currentTarget();
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    saveNow();
+    saveNow(target);
   }, SAVE_DELAY);
 }
 
@@ -2349,21 +2322,38 @@ function currentTarget(projectPathOverride = '') {
     targetType: normalizedTargetType.value,
     sceneName: isProjectTarget.value ? '' : props.sceneName || '',
     actorName: isProjectTarget.value ? '' : props.actorName || '',
+    archiveSession: loadedArchiveSession,
     projectPath: projectPathOverride || loadedProjectPath || activeProjectPath.value || readActiveProjectPath(),
   };
 }
+async function selectRunTarget(event) {
+  const actorName = event.target.value;
+  event.target.value = props.actorName;
+  if (!initialLoadComplete || !(await saveNow())) return;
+  try {
+    const scene = bridgeResult(await editorApi.scene.getSnapshot(props.sceneName || ''));
+    const route = scene.scene || scene.id;
+    if (actorName && (!route || !scene.actors?.some(actor => actor.name === actorName))) {
+      throw new Error('运行目标已不在当前场景');
+    }
+    emit('select-target', { actorName, sceneName: route || '' });
+  } catch (error) {
+    runStatus.value = error.message;
+  }
+}
 async function saveNow(targetOverride = null, { force = false } = {}) {
   if (isLoading || (!initialLoadComplete && !force)) return false;
+  const target = { ...currentTarget(), ...(targetOverride || {}) };
+  if (!target.archiveSession || target.archiveSession !== loadedArchiveSession) return false;
   if (!graphDirty && !force) return true;
   if (saveInFlight) {
     saveQueued = true;
     const currentSaveSucceeded = await saveInFlight;
     if (!currentSaveSucceeded) return false;
-    if (graphDirty) return saveNow(targetOverride, { force });
+    if (force || graphDirty) return saveNow(target, { force });
     return true;
   }
 
-  const target = { ...currentTarget(), ...(targetOverride || {}) };
   const expectedProjectPath = normalizeProjectPath(target.projectPath);
   const currentProjectPath = normalizeProjectPath(activeProjectPath.value || readActiveProjectPath());
   if (expectedProjectPath && currentProjectPath && expectedProjectPath !== currentProjectPath) {
@@ -2389,19 +2379,21 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
     validationErrors.push(String(error?.message || error));
   }
   try {
-    window.localStorage?.setItem(storageKeyForTarget(target), snapshotFingerprint);
+    window.localStorage?.setItem(storageKeyForTarget(target), JSON.stringify({
+      archive_session: target.archiveSession, workspace: snapshot,
+    }));
   } catch (error) {
     logError('保存本地节点图失败', error);
   }
 
   saveInFlight = (async () => {
     try {
-      const response = bridgeResult(await editorApi.scratch.saveBlocklyTarget({
+      const response = bridgeResult(await saveBlocklyTarget({
         target_type: target.targetType === 'model' ? 'actor' : target.targetType || 'actor',
         scene_name: isProject ? '' : target.sceneName || '',
         actor_name: isProject ? '' : target.actorName || '',
         script_kind: 'node_graph',
-        project_path: target.projectPath || '',
+        project_path: target.projectPath, archive_session: target.archiveSession,
         workspace: snapshot,
         code,
         enabled: targetEnabledByKey.get(storageKeyForTarget(target)) ?? true,
@@ -2409,18 +2401,16 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
         validation_errors: validationErrors,
       }));
       if (response?.status === 'error') {
-        if (response.code === 'NO_ACTIVE_PROJECT' || response.code === 'PROJECT_CONTEXT_CHANGED') {
-          saveBlockedProjectPath = String(response.project_path || target.projectPath || '').trim();
-        }
         throw new Error(response.message || '保存节点图失败');
       }
+      if (target.archiveSession !== loadedArchiveSession) return false;
       graphDirty = JSON.stringify(graphSnapshot()) !== snapshotFingerprint;
-      saveBlockedProjectPath = '';
       saveLabel.value = runnable
         ? `已实时保存到当前世界 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
         : `已实时保存（不可运行：${validationErrors[0]}）`;
-      return true;
+      return response;
     } catch (error) {
+      if (target.archiveSession !== loadedArchiveSession) return false;
       graphDirty = true;
       logError('保存项目节点图失败', error);
       saveLabel.value = '项目保存失败（本地副本已保留）';
@@ -2436,6 +2426,7 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
     saveInFlight = null;
     const action = nextSaveAction({
       succeeded: saveSucceeded,
+      session: target.archiveSession, currentSession: loadedArchiveSession,
       saveQueued,
       graphDirty,
     });
@@ -2443,7 +2434,7 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
     if (action === 'resave' && componentMounted && initialLoadComplete && !saveTimer) {
       saveTimer = setTimeout(() => {
         saveTimer = null;
-        saveNow();
+        saveNow(target);
       }, SAVE_DELAY);
     }
   }
@@ -2451,6 +2442,7 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
 
 async function loadGraphForCurrentTarget() {
   const loadSequence = ++graphLoadSequence;
+  loadedArchiveSession = '';
   resetZoom();
   initialLoadComplete = false;
   if (!targetReady.value) {
@@ -2465,69 +2457,38 @@ async function loadGraphForCurrentTarget() {
   let shouldMigrateLocal = false;
   let loadCancelled = false;
   try {
-    await refreshActiveProjectPath();
+    const scope = await readScriptProject();
     if (!componentMounted || loadSequence !== graphLoadSequence) return;
-    let requestProjectPath = activeProjectPath.value || readActiveProjectPath();
-    let target = null;
-    let response = null;
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      target = currentTarget(requestProjectPath);
-      const isProject = (target.targetType === 'model' ? 'actor' : target.targetType || 'actor') === 'project';
-      response = bridgeResult(await editorApi.scratch.loadBlocklyTarget({
-        target_type: target.targetType === 'model' ? 'actor' : target.targetType || 'actor',
-        scene_name: isProject ? '' : target.sceneName || '',
-        actor_name: isProject ? '' : target.actorName || '',
-        script_kind: 'node_graph',
-        project_path: requestProjectPath,
-      }));
-      if (!componentMounted || loadSequence !== graphLoadSequence) return;
-
-      if (response?.status === 'error' && response?.code === 'PROJECT_CONTEXT_CHANGED' && attempt === 0) {
-        const backendProjectPath = String(response.project_path || '').trim();
-        if (backendProjectPath) {
-          requestProjectPath = backendProjectPath;
-          activeProjectPath.value = backendProjectPath;
-          window.localStorage?.setItem('corona.activeProjectPath', backendProjectPath);
-          continue;
-        }
-      }
-      break;
-    }
-
-    const responseProjectPath = String(response?.project_path || requestProjectPath || '').trim();
-    const currentProjectPath = activeProjectPath.value || readActiveProjectPath();
-    if (normalizeProjectPath(responseProjectPath) !== normalizeProjectPath(currentProjectPath)) return;
-
-    activeProjectPath.value = responseProjectPath;
-    loadedProjectPath = responseProjectPath;
-    window.localStorage?.setItem('corona.activeProjectPath', responseProjectPath);
-    target.projectPath = responseProjectPath;
-
-    if (response?.status === 'error') throw new Error(response.message || '\u8282\u70b9\u56fe\u52a0\u8f7d\u5931\u8d25');
+    const target = currentTarget(scope.project_path);
+    target.archiveSession = scope.archive_session;
+    const isProject = target.targetType === 'project';
+    const response = bridgeResult(await loadBlocklyTarget({
+      ...scope, target_type: target.targetType, script_kind: 'node_graph',
+      scene_name: isProject ? '' : target.sceneName || '', actor_name: isProject ? '' : target.actorName || '',
+    }));
+    if (!componentMounted || loadSequence !== graphLoadSequence) return;
+    if (response?.status === 'error') throw new Error(response.message || '节点图加载失败');
+    loadedArchiveSession = scope.archive_session;
+    loadedProjectPath = activeProjectPath.value = scope.project_path;
+    window.localStorage?.setItem('corona.activeProjectPath', scope.project_path);
     if (response?.status === 'loaded') {
       targetEnabledByKey.set(storageKeyForTarget(target), response.target?.enabled !== false);
       shouldMigrateLocal = applyGraph(normalizeGraph(response.workspace || {}));
       saveLabel.value = '\u9879\u76ee\u8282\u70b9\u56fe\u5df2\u52a0\u8f7d';
     } else {
       targetEnabledByKey.set(storageKeyForTarget(target), true);
-      const raw = window.localStorage?.getItem(storageKeyForTarget(target));
-      const portsRedistributed = applyGraph(normalizeGraph(raw ? JSON.parse(raw) : {}));
-      shouldMigrateLocal = Boolean(raw) || portsRedistributed;
-      saveLabel.value = raw ? '\u5df2\u52a0\u8f7d\u5f53\u524d\u9879\u76ee\u7684\u672c\u5730\u8282\u70b9\u56fe\uff0c\u6b63\u5728\u8fc1\u79fb...' : '\u65b0\u8282\u70b9\u56fe';
+      let draft = JSON.parse(window.localStorage?.getItem(storageKeyForTarget(target)) || 'null');
+      // Older editors stored the workspace directly. New drafts belong to one opening.
+      if (draft?.archive_session) draft = draft.archive_session === scope.archive_session ? draft.workspace : null;
+      const portsRedistributed = applyGraph(normalizeGraph(draft || {}));
+      shouldMigrateLocal = Boolean(draft) || portsRedistributed;
+      saveLabel.value = draft ? '已加载当前项目的本地节点图，正在迁移...' : '新节点图';
     }
   } catch (error) {
     logError('\u52a0\u8f7d\u9879\u76ee\u8282\u70b9\u56fe\u5931\u8d25', error);
-    try {
-      const target = currentTarget(activeProjectPath.value || readActiveProjectPath());
-      const raw = window.localStorage?.getItem(storageKeyForTarget(target));
-      const portsRedistributed = applyGraph(normalizeGraph(raw ? JSON.parse(raw) : {}));
-      shouldMigrateLocal = Boolean(raw) || portsRedistributed;
-      saveLabel.value = raw ? '\u9879\u76ee\u52a0\u8f7d\u5931\u8d25\uff0c\u5df2\u4f7f\u7528\u5f53\u524d\u9879\u76ee\u672c\u5730\u526f\u672c' : '\u8282\u70b9\u56fe\u52a0\u8f7d\u5931\u8d25';
-    } catch (_) {
-      applyGraph(normalizeGraph({}));
-      saveLabel.value = '\u8282\u70b9\u56fe\u52a0\u8f7d\u5931\u8d25';
-    }
+    if (!componentMounted || loadSequence !== graphLoadSequence) return;
+    applyGraph(normalizeGraph({}));
+    saveLabel.value = '项目节点图加载失败';
   } finally {
     loadCancelled = !componentMounted || loadSequence !== graphLoadSequence;
     if (!loadCancelled) {
@@ -2558,9 +2519,10 @@ function normalizeNodeGraphScriptStatus(response = {}) {
   return {
     ...status,
     status: String(status.status || status.state || '').trim().toLowerCase(),
-    currentNodeId: String(status.currentNodeId || status.current_node_id || ''),
-    waitingEdgeId: String(status.waitingEdgeId || status.waiting_edge_id || ''),
-    waitingEdgeName: String(status.waitingEdgeName || status.waiting_edge_name || ''),
+    currentNodeId: String(status.marker?.id || ''),
+    currentNodeName: String(status.marker?.name || ''),
+    waitingEdgeId: String(status.waiting?.id || ''),
+    waitingEdgeName: String(status.waiting?.name || ''),
   };
 }
 
@@ -2797,7 +2759,15 @@ function startRunPoll() {
   runPollTimer = window.setInterval(async () => {
     if (!codeRunning.value) return;
     try {
-      const status = normalizeNodeGraphScriptStatus(await editorApi.scratch.getScriptStatus());
+      const status = normalizeNodeGraphScriptStatus(await editorApi.scripts.getStatus());
+      if (fileRunId && status.runId !== fileRunId) {
+        fileRunId = '';
+        clearRunPoll();
+        codeRunning.value = false;
+        startedRunForTarget = false;
+        setNodeGraphInputLocked(false);
+        return;
+      }
       currentRunNodeId.value = status?.currentNodeId || '';
       setNodeGraphInputLocked(Boolean(status?.inputLocked));
       runStatus.value = formatRunState(status);
@@ -2807,7 +2777,7 @@ function startRunPoll() {
         else if (status?.status === 'error') reportNodeRunTerminal(false, status?.error || runStatus.value);
         else resetNodeRunLifecycle();
         clearRunPoll();
-        codeRunning.value = false;
+        codeRunning.value = Boolean(fileRunId && status.snapshotCaptured);
         runBusy.value = false;
         startedRunForTarget = false;
         setNodeGraphInputLocked(false);
@@ -2824,34 +2794,14 @@ function startRunPoll() {
     }
   }, 300);
 }
-function scriptStatusBelongsToCurrentTarget(status = {}) {
-  const backendTargetType = String(status?.targetType || '').trim().toLowerCase();
-  return !backendTargetType || backendTargetType === normalizedTargetType.value;
-}
-function scriptStatusNeedsStop(status = {}) {
-  const state = String(status?.status || '').trim().toLowerCase();
-  return ['starting', 'running', 'stopping'].includes(state)
-    || Boolean(status?.threadAlive)
-    || Boolean(status?.inputLocked)
-    || Boolean(status?.snapshotCaptured ?? status?.hasSnapshot ?? status?.has_snapshot);
-}
-async function stopNodeGraphRun(statusText = '已停止', restoreState = false, verifyBackend = false) {
+async function stopNodeGraphRun(statusText = '已停止', restoreState = false) {
   clearRunPoll();
-  let shouldStop = startedRunForTarget || codeRunning.value || runBusy.value;
-  if (verifyBackend && !shouldStop) {
-    try {
-      const status = bridgeResult(await editorApi.scratch.getScriptStatus()) || {};
-      shouldStop = scriptStatusBelongsToCurrentTarget(status) && scriptStatusNeedsStop(status);
-    } catch (error) {
-      // This endpoint only controls the standalone node/script executor, not game preview.
-      // If status lookup fails while closing, stopping is the safer fallback.
-      shouldStop = true;
-      logError('关闭节点窗口前查询运行状态失败', error);
-    }
-  }
   try {
-    if (shouldStop) {
-      const response = bridgeResult(await editorApi.scratch.stopScriptExecution(Boolean(restoreState)));
+    if (fileRunId || pendingFileRequest) {
+      const response = bridgeResult(await editorApi.scripts.stop(fileRunId, true, pendingFileRequest));
+      if (response.status === 'error' || response.restoreError) throw new Error(response.message || response.restoreError);
+      fileRunId = '';
+      pendingFileRequest = '';
       if (restoreState) {
         if (response?.restored) {
           runStatus.value = '已停止并恢复运行前状态';
@@ -2871,7 +2821,7 @@ async function stopNodeGraphRun(statusText = '已停止', restoreState = false, 
     logError('停止节点图失败', error);
   } finally {
     startedRunForTarget = false;
-    codeRunning.value = false;
+    codeRunning.value = Boolean(fileRunId || pendingFileRequest);
     runBusy.value = false;
     currentRunNodeId.value = '';
     setNodeGraphInputLocked(false);
@@ -2884,67 +2834,12 @@ async function stopForPanelClose() {
     // Closing can be reported by the title bar, pagehide, beforeunload and both
     // parent/child unmount hooks. Keep one promise for the rest of this component
     // lifetime so the backend stop and input unlock are never issued repeatedly.
-    panelCloseStopPromise = stopNodeGraphRun('\u8282\u70b9\u7a97\u53e3\u5df2\u5173\u95ed\uff0c\u8fd0\u884c\u5df2\u505c\u6b62', false, true);
+    panelCloseStopPromise = stopNodeGraphRun('\u8282\u70b9\u7a97\u53e3\u5df2\u5173\u95ed\uff0c\u8fd0\u884c\u5df2\u505c\u6b62', false);
   }
   return panelCloseStopPromise;
 }
 
 defineExpose({ stopForPanelClose });
-
-function normalizeGamePreviewStatus(payload = {}) {
-  const status = payload?.data ?? payload ?? {};
-  const runningCount = Number(status.runningCount ?? status.running_count ?? 0);
-  const hasSnapshot = Boolean(status.hasSnapshot ?? status.has_snapshot);
-  const active = ['starting', 'running', 'stopping'].includes(status.status)
-    || runningCount > 0
-    || hasSnapshot;
-  return { ...status, active, scope: status.scope || 'project' };
-}
-function applyGamePreviewGuard(payload = {}) {
-  const preview = normalizeGamePreviewStatus(payload);
-  const previousLabel = globalPreviewRunLabel.value;
-  const wasPreviewMessage = runStatus.value === previousLabel;
-  globalPreviewActive.value = preview.active;
-  globalPreviewScope.value = preview.active ? preview.scope : '';
-  if (preview.active && !codeRunning.value) {
-    runStatus.value = globalPreviewRunLabel.value;
-    const errors = Array.isArray(preview.errors) ? preview.errors : [];
-    const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
-    runDetail.value = [...errors, ...warnings].filter(Boolean).join('\n');
-  } else if (!preview.active && wasPreviewMessage) {
-    runStatus.value = '';
-    runDetail.value = '';
-  }
-  return preview;
-}
-function onGamePreviewStatus(event) {
-  applyGamePreviewGuard(event?.detail || {});
-}
-function onViewportControlsState(state = {}) {
-  if (state?.preview && typeof state.preview === 'object') {
-    applyGamePreviewGuard(state.preview);
-  }
-}
-function startGamePreviewGuardPoll() {
-  if (gamePreviewGuardTimer) window.clearInterval(gamePreviewGuardTimer);
-  gamePreviewGuardTimer = window.setInterval(() => {
-    refreshGamePreviewGuard().catch(() => {});
-  }, 800);
-}
-async function refreshGamePreviewGuard() {
-  if (window.__coronaPreviewActionPending) {
-    return applyGamePreviewGuard({
-      status: 'starting',
-      scope: window.__coronaPreviewPendingScope || 'project',
-    });
-  }
-  try {
-    return applyGamePreviewGuard(await editorApi.scratch.getGamePreviewStatus());
-  } catch (error) {
-    logError('查询全局运行状态失败', error);
-    return { active: false, scope: '' };
-  }
-}
 
 function handleRunButtonClick() {
   if (!codeRunning.value) reportNodeRunClicked();
@@ -2965,13 +2860,6 @@ async function handleToggleRun() {
       reportNodeRunTerminal(false, runStatus.value);
       return;
     }
-    const preview = await refreshGamePreviewGuard();
-    if (panelClosing || !componentMounted) return;
-    if (preview.active) {
-      runStatus.value = globalPreviewRunLabel.value;
-      resetNodeRunLifecycle();
-      return;
-    }
     // A terminal error is a diagnostic, not a latch. Keep it visible until the
     // next click, then rebuild from the current workspaces and start a fresh run.
     clearRunPoll();
@@ -2983,49 +2871,47 @@ async function handleToggleRun() {
     runDetailVisible.value = false;
     setNodeGraphInputLocked(false);
     refreshEmbeddedWorkspaceStates();
-    await saveNow();
-    if (panelClosing || !componentMounted) return;
-    let code;
+    const runTarget = currentTarget();
     try {
       const snapshot = graphSnapshot();
       const analysis = validateNodeGraph(snapshot);
       runWarnings.value = analysis.warnings || [];
-      code = nodeGraphToCode(snapshot);
     } catch (error) {
       runStatus.value = `生成失败：${error?.message || error}`;
       reportNodeRunTerminal(false, error?.message || error);
       logError('生成节点图代码失败', error);
       return;
     }
+    const saved = await saveNow(runTarget, { force: true });
+    if (panelClosing || !componentMounted || loadedArchiveSession !== runTarget.archiveSession || storageKeyForTarget(currentTarget()) !== storageKeyForTarget(runTarget)) return;
+    if (!saved?.target?.runnable || !saved.target.revision) {
+      throw new Error(saved?.target?.validation_errors?.[0] || '未能保存可运行的脚本');
+    }
     runStatus.value = '启动中...';
+    const requestId = crypto.randomUUID();
+    pendingFileRequest = requestId;
     const response = bridgeResult(
-      await editorApi.scratch.executePythonCode(
-        code,
-        0,
-        isProjectTarget.value ? '' : props.sceneName || '',
-        isProjectTarget.value ? '' : props.actorName,
-        normalizedTargetType.value
-      )
+      await startScriptFile({
+        requestId,
+        archive_session: runTarget.archiveSession, project_path: saved.project_path, path: saved.target.code_path, revision: saved.target.revision,
+        target_type: saved.target.target_type, scene_name: saved.target.scene_name, actor_name: saved.target.actor_name,
+      })
     );
-    if (panelClosing || !componentMounted) {
-      await editorApi.scratch.stopScriptExecution(false).catch(() => {});
+    pendingFileRequest = '';
+    if (panelClosing || !componentMounted || loadedArchiveSession !== runTarget.archiveSession || storageKeyForTarget(currentTarget()) !== storageKeyForTarget(runTarget)) {
+      if (response.runId) await editorApi.scripts.stop(response.runId);
       setNodeGraphInputLocked(false);
       return;
     }
-    if (response?.outcome === 'preview_running') {
-      // A global preview owns this target. Treat the race as an ownership handoff
-      // instead of leaving a misleading node-graph execution error.
-      resetNodeRunLifecycle();
-      applyGamePreviewGuard({
-        status: response.previewStatus || 'running',
-        scope: response.previewScope || 'project',
-        runningCount: 1,
-      });
-      return;
-    }
-    if (response?.status === 'error' || response?.success === false) {
+    if ((response?.status === 'error' && !response.runId) || response?.success === false) {
       throw new Error(response?.message || '后端拒绝执行节点图');
     }
+    if (!response.runId) throw new Error('脚本运行实例未创建');
+    if (['stopped', 'finished', 'completed'].includes(response.status) && !response.snapshotCaptured) {
+      runStatus.value = '本次运行已结束';
+      return;
+    }
+    fileRunId = response.runId;
     startedRunForTarget = true;
     codeRunning.value = true;
     reportNodeRunStarted();
@@ -3034,11 +2920,13 @@ async function handleToggleRun() {
     startRunPoll();
   } catch (error) {
     startedRunForTarget = false;
-    codeRunning.value = false;
+    // After a lost acknowledgement the Stop button can still cancel by requestId.
+    if (!error.scriptRunUnconfirmed) pendingFileRequest = '';
+    codeRunning.value = Boolean(pendingFileRequest);
     clearRunPoll();
     currentRunNodeId.value = '';
     setNodeGraphInputLocked(false);
-    runStatus.value = `执行失败：${error?.message || error}`;
+    runStatus.value = pendingFileRequest ? '启动回执未确认，可点击停止并恢复' : `执行失败：${error?.message || error}`;
     reportNodeRunTerminal(false, error?.message || error);
     logError('执行节点图失败', error);
   } finally {
@@ -3193,6 +3081,9 @@ function onNodeGraphActorChanged(payload, maybeSceneId) {
   scheduleSceneActorOptionsRefresh(80);
 }
 function onNodeGraphSceneTreeChanged(payload) {
+  if (loadedArchiveSession && payload?.archive_session && payload.archive_session !== loadedArchiveSession) {
+    void loadGraphForCurrentTarget();
+  }
   const changedScene = typeof payload === 'string'
     ? payload
     : payload?.scene ?? payload?.sceneName ?? '';
@@ -3210,14 +3101,6 @@ async function onActiveProjectChanged(event) {
   const nextProjectPath = String(event?.detail?.projectPath || readActiveProjectPath()).trim();
   if (!nextProjectPath) return;
   if (normalizeProjectPath(nextProjectPath) === normalizeProjectPath(activeProjectPath.value)) {
-    if (shouldResumeBlockedSave({
-      dirty: graphDirty,
-      blockedProjectPath: saveBlockedProjectPath,
-      eventProjectPath: nextProjectPath,
-    })) {
-      saveBlockedProjectPath = '';
-      await saveNow(null, { force: true });
-    }
     return;
   }
   if (saveTimer) {
@@ -3271,6 +3154,7 @@ watch(
     }
 
     const oldTarget = {
+      archiveSession: loadedArchiveSession, projectPath: loadedProjectPath,
       targetType: oldTargetType,
       sceneName: old?.[0] || '',
       actorName: old?.[1] || '',
@@ -3289,15 +3173,20 @@ watch(
     if (componentMounted) await loadGraphForCurrentTarget();
   }
 );
+function flushSessionGraph(session) {
+  if (!session || session !== loadedArchiveSession) return false;
+  return saveNow();
+}
+
 function registerNodeGraphFlusher() {
   const flushers = window.__coronaNodeGraphFlushers instanceof Set
     ? window.__coronaNodeGraphFlushers
     : new Set();
   window.__coronaNodeGraphFlushers = flushers;
-  flushers.add(saveNow);
-  window.__coronaNodeGraphFlushSave = async () => {
+  flushers.add(flushSessionGraph);
+  window.__coronaNodeGraphFlushSave = async session => {
     const results = await Promise.all(
-      Array.from(window.__coronaNodeGraphFlushers || []).map((flush) => Promise.resolve().then(() => flush()))
+      Array.from(window.__coronaNodeGraphFlushers || []).map((flush) => Promise.resolve().then(() => flush(session)))
     );
     if (results.some((result) => result === false)) {
       throw new Error('\u8282\u70b9\u56fe\u4fdd\u5b58\u5931\u8d25\uff0c\u5df2\u53d6\u6d88\u5168\u5c40\u8fd0\u884c');
@@ -3306,7 +3195,7 @@ function registerNodeGraphFlusher() {
   };
 }
 function unregisterNodeGraphFlusher() {
-  window.__coronaNodeGraphFlushers?.delete?.(saveNow);
+  window.__coronaNodeGraphFlushers?.delete?.(flushSessionGraph);
   if (!window.__coronaNodeGraphFlushers?.size) {
     delete window.__coronaNodeGraphFlushSave;
     delete window.__coronaNodeGraphFlushers;
@@ -3350,8 +3239,8 @@ onMounted(async () => {
   // first graph paint. Some native bridge shutdown/startup transitions can make an
   // event registration noticeably slower than loading the saved graph itself.
   Promise.allSettled([
-    editorApi.events.onActorChanged(onNodeGraphActorChanged),
-    editorApi.events.onSceneTreeChanged(onNodeGraphSceneTreeChanged),
+    editorApi.scene.observe('selection', onNodeGraphActorChanged),
+    editorApi.scene.observe('tree', onNodeGraphSceneTreeChanged),
   ]).then((subscriptionResults) => {
     const [actorSubscription, sceneTreeSubscription] = subscriptionResults;
     if (actorSubscription.status === 'fulfilled') {
@@ -3403,19 +3292,15 @@ onMounted(async () => {
     });
     requestNodeGraphReview(500);
   }
-  window.addEventListener('corona-game-preview-status', onGamePreviewStatus);
   window.addEventListener('keydown', handleFullscreenKey);
-  coronaEventBus.on('viewport-controls-state', onViewportControlsState);
-  if (window.__coronaGamePreviewState) {
-    applyGamePreviewGuard(window.__coronaGamePreviewState);
-  }
-  refreshGamePreviewGuard();
-  startGamePreviewGuardPoll();
   registerNodeGraphFlusher();
   if (isProjectTarget.value) {
-    unregisterProjectNodeGraphSaveHandler = registerProjectNodeGraphSaveHandler(saveNow);
+    unregisterProjectNodeGraphSaveHandler = registerProjectNodeGraphSaveHandler(flushSessionGraph);
     unregisterProjectNodeGraphRuntimeHandler = registerProjectNodeGraphRuntimeHandler({
-      toggle: handleToggleRun,
+      toggle: session => {
+        if (!session || session !== loadedArchiveSession) throw new Error('项目会话已切换');
+        return handleToggleRun();
+      },
       getState: currentProjectNodeGraphRuntimeState,
     });
     syncProjectNodeGraphRuntimeState();
@@ -3452,16 +3337,10 @@ onBeforeUnmount(() => {
   unregisterProjectNodeGraphSaveHandler = null;
   unregisterAiNodeGraphConsumer?.();
   unregisterAiNodeGraphConsumer = null;
-  window.removeEventListener('corona-game-preview-status', onGamePreviewStatus);
   window.removeEventListener('keydown', handleFullscreenKey);
   if (isFullscreen.value) {
     appService.redockPanel().catch(() => {});
     isFullscreen.value = false;
-  }
-  coronaEventBus.off('viewport-controls-state', onViewportControlsState);
-  if (gamePreviewGuardTimer) {
-    window.clearInterval(gamePreviewGuardTimer);
-    gamePreviewGuardTimer = null;
   }
   unregisterNodeGraphFlusher();
   if (saveTimer) clearTimeout(saveTimer);

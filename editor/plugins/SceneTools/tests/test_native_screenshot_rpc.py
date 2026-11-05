@@ -579,7 +579,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         source = self._editor_api_source()
         expected = {
             "AITool.submit_request": "kObjectPayloadParam",
-            "ScratchTool.execute_python_code": "kScratchExecutePythonCodeParams",
         }
         for api_name, params_name in expected.items():
             module, method = api_name.split(".", 1)
@@ -643,7 +642,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         for snippet in (
             "getAppVersion: () => call_manifest_editor_api('project.getAppVersion', [])",
             "listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName])",
-            "sceneSave: (sceneName) => call_manifest_editor_api('main.sceneSave', [sceneName])",
+            "sceneSave: (sceneName, session) => call_manifest_editor_api('main.sceneSave', [sceneName, { archive_session: session }])",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, bridge_source)
@@ -969,8 +968,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("EDITOR_API_METHOD(", registry_body)
         self.assertRegex(
             source,
-            r"EDITOR_API_METHOD_SCHEMA(?:_WRAPPED)?\(ScratchTool, execute_python_code, "
-            r"kScratchExecutePythonCodeParams, .*EditorApiValueType::Any\)",
+            r'EDITOR_API_METHOD_SCHEMA_WRAPPED_CALLERS\(Scripts, run_file, kObjectPayloadParam, ',
         )
         validation_start = source.find("NativeResult validate_editor_api_args")
         self.assertGreaterEqual(validation_start, 0)
@@ -1028,7 +1026,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         bridge_source = self._frontend_bridge_source()
 
         for snippet in (
-            "off: (callbackToken)",
+            "off: async (callbackToken)",
             "events: {",
             "register_typed_editor_api_callback",
             "eventSpec?.js_wrapper !== wrapperName",
@@ -1078,59 +1076,15 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             with self.subTest(event_prefix=event_prefix):
                 self.assertNotIn(event_prefix, events_section)
 
-    def test_scene_tree_changed_event_is_defined_and_emitted_by_cpp(self):
-        source = self._editor_api_source()
-        handler_source = self._handler_source()
-        bridge_source = self._frontend_bridge_source()
+    def test_tree_reads_are_scoped_and_revision_checked(self):
+        source = self._handler_source()
+        self.assertIn('query.at("known_revision") == scene->tree_revision', source)
+        self.assertIn('data["archive_session"] = scene->archive_session', source)
+        self.assertNotIn('emit_editor_api_event("SceneTools.sceneTreeChanged"', source)
 
-        for snippet in (
-            '{"SceneTools.sceneTreeChanged", EditorApiValueType::Object, all_callers(), '
-            '"events.onSceneTreeChanged", "events.on_scene_tree_changed"}',
-            "onSceneTreeChanged: (callback) => register_manifest_editor_api_callback("
-            "'events.onSceneTreeChanged', callback)",
-        ):
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source + bridge_source)
-
-        emit_body = re.search(
-            r"void emit_scene_tree_changed\(const std::string& scene_route\) \{.*?\n\}",
-            handler_source,
-            re.S,
-        )
-        self.assertIsNotNone(emit_body)
-        body = emit_body.group(0)
-        self.assertIn('emit_editor_api_event("SceneTools.sceneTreeChanged"', body)
-        self.assertIn('{"scene", scene_route}', body)
-        self.assertNotIn("__coronaEmit", body)
-        self.assertNotIn("scene-tree-changed", body)
-
-        event_bus_source = (
-            self._repo_root()
-            / "editor"
-            / "Frontend"
-            / "src"
-            / "utils"
-            / "eventBus.js"
-        ).read_text(encoding="utf-8")
-        self.assertNotIn("event === 'scene-tree-changed'", event_bus_source)
-
-    def test_actor_changed_event_is_emitted_by_cpp_callback_registry(self):
-        handler_source = self._handler_source()
-
-        emit_body = re.search(
-            r"void emit_actor_change\(const NativeContext& context,.*?\n\}",
-            handler_source,
-            re.S,
-        )
-        self.assertIsNotNone(emit_body)
-        body = emit_body.group(0)
-        self.assertIn('emit_editor_api_event("SceneTools.actorChanged"', body)
-        self.assertIn('{"actor_type", actor.actor_type}', body)
-        self.assertIn('{"scene", scene.route}', body)
-        self.assertIn('{"actor", actor.name}', body)
-        self.assertIn("(void)context;", body)
-        self.assertNotIn("__coronaEmit", body)
-        self.assertNotIn("actor-change", body)
+    def test_scene_mutations_do_not_dispatch_actor_state_to_either_client(self):
+        self.assertNotIn('emit_editor_api_event("SceneTools.actorChanged"', self._handler_source())
+        self.assertIn("if (pull_only_event(event_name)) return 0;", self._editor_api_source())
 
     def test_actor_selection_is_cpp_defined_api_and_event(self):
         source = self._editor_api_source()
@@ -1192,14 +1146,14 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                 self.assertIn(snippet, source + bridge_source + python_api_source)
 
         self.assertIn('{"select_actor", [](const NativeRequest& request, const NativeContext&)', handler_source)
-        self.assertIn('emit_editor_api_event("SceneTools.actorSelectionChanged"', handler_source)
+        self.assertIn("scene->selection = payload;", handler_source)
         self.assertIn('{"actor_type", actor_type}', handler_source)
         self.assertIn('{"scene", scene_name}', handler_source)
         self.assertIn('{"actor", actor_name}', handler_source)
 
         self.assertIn("editorApi.sceneTools.selectActor(sceneId, type, actorName, {", main_page_source)
         self.assertIn(".selectActor(currentSceneName.value, scene.type || 'actor', scene.name)", scene_bar_source)
-        self.assertIn("editorApi.events.onActorSelectionChanged(handleSelection)", object_source)
+        self.assertIn("editorApi.scene.observe('selection', handleSelection)", object_source)
         self.assertIn("editorApi.off(selectionToken)", object_source)
         for source_name, frontend_source in (
             ("MainPage", main_page_source),
@@ -1249,15 +1203,11 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onActorTransformUpdated: (callback) => register_manifest_editor_api_callback("
             "'events.onActorTransformUpdated', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_actor_transform_updated", callback)',
-            '"transform-update": ("events.on_actor_transform_updated", lambda values: {',
-            '"position": values[2] if len(values) > 2 else {},',
-            '"rotation": values[3] if len(values) > 3 else {},',
-            '"scale": values[4] if len(values) > 4 else {},',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
 
-        self.assertIn("editorApi.events.onActorTransformUpdated(handleTransform)", object_source)
+        self.assertIn("editorApi.scene.observe('transform', handleTransform)", object_source)
         self.assertIn("editorApi.off(transformToken)", object_source)
         self.assertNotIn("coronaEventBus.on('transform-update'", object_source)
         self.assertNotIn("coronaEventBus.off('transform-update'", object_source)
@@ -1293,8 +1243,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onNetworkActorOwnershipClaimed: (callback) => register_manifest_editor_api_callback("
             "'events.onNetworkActorOwnershipClaimed', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_network_actor_ownership_claimed", callback)',
-            '"actor-ownership-claim": ("events.on_network_actor_ownership_claimed", lambda values: {',
-            '"actor_guid": (values[0] if len(values) > 0 else {}).get("actor_guid", "")',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
@@ -1331,8 +1279,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onNetworkSyncPauseRequested: (callback) => register_manifest_editor_api_callback("
             "'events.onNetworkSyncPauseRequested', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_network_sync_pause_requested", callback)',
-            '"network-sync-pause-request": ("events.on_network_sync_pause_requested", lambda values: {',
-            '"paused": bool((values[0] if len(values) > 0 else {}).get("paused", False))',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
@@ -1369,10 +1315,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onNetworkFileSyncStatusChanged: (callback) => register_manifest_editor_api_callback("
             "'events.onNetworkFileSyncStatusChanged', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_network_file_sync_status_changed", callback)',
-            '"file-sync-status": ("events.on_network_file_sync_status_changed", lambda values: {',
-            '"status": (values[0] if len(values) > 0 else {}).get("status", ""),',
-            '"model_path": (values[0] if len(values) > 0 else {}).get("model_path", ""),',
-            '"progress": (values[0] if len(values) > 0 else {}).get("progress", 0),',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
@@ -1409,7 +1351,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onNetworkAssetImportCompleted: (callback) => register_manifest_editor_api_callback("
             "'events.onNetworkAssetImportCompleted', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_network_asset_import_completed", callback)',
-            '"import-asset-complete": ("events.on_network_asset_import_completed", lambda values: values[0] if len(values) > 0 else {}),',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
@@ -1446,7 +1387,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onNetworkActorSyncBroadcastRequested: (callback) => register_manifest_editor_api_callback("
             "'events.onNetworkActorSyncBroadcastRequested', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_network_actor_sync_broadcast_requested", callback)',
-            '"actor-sync-broadcast": ("events.on_network_actor_sync_broadcast_requested", lambda values: values[0] if len(values) > 0 else {}),',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
@@ -1513,7 +1453,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                     f'return _register_manifest_editor_api_event_callback("{python_wrapper}", callback)',
                     python_api_source,
                 )
-                self.assertIn(
+                self.assertNotIn(
                     f'"{legacy_name}": ("{python_wrapper}", lambda values: values[0] if len(values) > 0 else {{}}),',
                     corona_editor_source,
                 )
@@ -1556,27 +1496,17 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "onAiChunk: (callback) => register_manifest_editor_api_callback("
             "'events.onAiChunk', callback)",
             'return _register_manifest_editor_api_event_callback("events.on_ai_chunk", callback)',
-            '"ai-chunk": ("events.on_ai_chunk", lambda values: values[0] if len(values) > 0 else ""),',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source + corona_editor_source)
 
         self.assertNotIn("event === 'ai-chunk'", event_bus_source)
 
-    def test_project_opened_event_is_emitted_by_cpp_callback_registry(self):
-        handler_source = self._handler_source()
-        start = handler_source.find('{"open_project", [](const NativeRequest& request, const NativeContext&)')
-        self.assertGreaterEqual(start, 0)
-        end = handler_source.find('{"open_project_file"', start)
-        self.assertGreater(end, start)
-        body = handler_source[start:end]
-
-        self.assertIn('emit_editor_api_event("ProjectLauncher.projectOpened"', body)
-        self.assertIn('{"path", state.project_path}', body)
-        self.assertLess(
-            body.find('emit_editor_api_event("ProjectLauncher.projectOpened"'),
-            body.rfind('return native_success({'),
-        )
+    def test_project_open_is_visible_through_active_scene_query(self):
+        source = self._handler_source()
+        self.assertIn('{"read_active_scene",', source)
+        self.assertIn('{"project_path", native_editor_state().project_path}', source)
+        self.assertNotIn('emit_editor_api_event("ProjectLauncher.projectOpened"', source)
 
     def test_lanchat_event_is_defined_and_emitted_by_cpp_callback_registry(self):
         source = self._editor_api_source()
@@ -1679,24 +1609,10 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         )
         self.assertIsNotNone(focus_body)
         focus_source = focus_body.group(0)
-        self.assertIn('emit_editor_api_event("SceneTools.focusPoseResult", event_payload)', focus_source)
-        self.assertIn('event_payload["request_id"] = request_id;', focus_source)
-        self.assertIn("(void)frame;", focus_source)
-        self.assertNotIn("if (!frame)", focus_source)
-        self.assertNotIn("__coronaEmit", focus_source)
-        self.assertNotIn("focus-pose-result", focus_source)
+        self.assertIn('retain_viewport_result(frame, current_viewport_session(), "focusPoseResult"', focus_source)
+        self.assertIn('retain_viewport_result(frame, session, "actorPickResult"', realtime_source)
+        self.assertNotIn('emit_editor_api_event_to_frame(', realtime_source)
 
-        pick_body = re.search(
-            r"void send_viewport_pick_result\(const CefRefPtr<CefFrame>& frame,.*?\n\}",
-            realtime_source,
-            re.S,
-        )
-        self.assertIsNotNone(pick_body)
-        pick_source = pick_body.group(0)
-        self.assertIn('emit_editor_api_event_to_frame("SceneTools.actorPickResult", payload, frame)', pick_source)
-        self.assertNotIn("if (!frame)", pick_source)
-        self.assertNotIn("__coronaEmit", pick_source)
-        self.assertNotIn("actor-pick-result", pick_source)
 
     def test_realtime_focus_and_pick_frontend_consumers_use_cpp_defined_event_wrappers(self):
         scene_bar_source = (
@@ -1724,7 +1640,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("coronaEventBus.on('focus-pose-result'", scene_bar_source)
         self.assertNotIn("coronaEventBus.off('focus-pose-result'", scene_bar_source)
 
-        self.assertIn("subscribeWhileCurrent(editorApi.events.onActorPickResult, handleActorPickResult)", main_page_source)
+        self.assertIn("subscribeWhileCurrent(callback => editorApi.scene.observe('actorPickResult', callback), handleActorPickResult)", main_page_source)
         self.assertIn("editorApi.off(actorPickResultCallbackToken)", main_page_source)
         self.assertNotIn("coronaEventBus.on('actor-pick-result'", main_page_source)
         self.assertNotIn("coronaEventBus.off('actor-pick-result'", main_page_source)
@@ -1763,7 +1679,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             / "SceneBar.vue"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("editorApi.events.onSceneTreeChanged(onSceneTreeChangedEvent)", scene_bar_source)
+        self.assertIn("editorApi.scene.observe('tree', onSceneTreeChangedEvent)", scene_bar_source)
         self.assertIn("editorApi.off(sceneTreeChangedCallbackToken)", scene_bar_source)
         self.assertIn("const sceneName = payload?.scene ?? payload;", scene_bar_source)
         self.assertNotIn("coronaEventBus.on('scene-tree-changed', onSceneTreeChangedEvent)", scene_bar_source)
@@ -1826,9 +1742,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "set_linear_lock",
             "set_angular_lock",
             "camera_lock_position_offset",
-            "persist_native_scene_actors",
         ):
             self.assertIn(token, state)
+        self.assertNotIn("persist_native_scene_actors", state)
 
         create_start = source.find("apply_pending_network_actor_create(")
         create_end = source.find("apply_pending_network_actor_transform(", create_start)
@@ -1883,7 +1799,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             / "SceneBar.vue"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("editorApi.events.onActorChanged(onActorChangeEvent)", scene_bar_source)
+        self.assertIn("editorApi.scene.observe('selection', onActorChangeEvent)", scene_bar_source)
         self.assertIn("editorApi.off(actorChangedCallbackToken)", scene_bar_source)
         self.assertIn("const type = payload?.actor_type ?? payload?.type ?? payload;", scene_bar_source)
         self.assertIn("const sceneId = payload?.scene ?? maybeSceneId;", scene_bar_source)
@@ -1911,7 +1827,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         source = self._editor_api_source()
 
         expected = {
-            "SceneTools.list_scene_tree": ("kSceneNameParam", "EditorApiValueType::Object"),
+            "SceneTools.list_scene_tree": ("kReadTreeParams", "EditorApiValueType::Object"),
             "SceneTools.reload_scene": ("kSceneToolsReloadSceneParams", "EditorApiValueType::Object"),
             "SceneTools.create_camera_view": ("kSceneToolsCreateCameraViewParams", "EditorApiValueType::Object"),
             "SceneTools.open_camera_view": ("kSceneCameraParams", "EditorApiValueType::Object"),
@@ -1979,9 +1895,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
 
         for snippet in (
             "listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName])",
-            "listSceneTree: (sceneName) => call_manifest_editor_api('sceneTools.listSceneTree', [sceneName])",
+            "listSceneTree: (sceneName, query) => call_manifest_editor_api('sceneTools.listSceneTree', query ? [sceneName, query] : [sceneName])",
             "createActor: (sceneName, objPath, actorType = 'model', actorData = null) =>",
-            "call_manifest_editor_api('sceneTools.createActor',",
+            "callProjectAssetOperation('sceneTools.createActor',",
             "removeActor: (sceneName, actorName) =>",
             "call_manifest_editor_api('sceneTools.removeActor', [sceneName, actorName])",
             "openActor: (sceneName, actorName) =>",
@@ -1997,7 +1913,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
     def test_scene_tools_frontend_wrappers_are_manifest_driven(self):
         bridge_source = self._frontend_bridge_source()
         scene_start = bridge_source.find("scene: {")
-        scene_end = bridge_source.find("scratch: {", scene_start)
+        scene_end = bridge_source.find("scripts: {", scene_start)
         self.assertGreaterEqual(scene_start, 0)
         self.assertGreater(scene_end, scene_start)
         scene_section = bridge_source[scene_start:scene_end]
@@ -2050,8 +1966,8 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         )
         for wrapper in expected_wrappers:
             with self.subTest(wrapper=wrapper):
-                if wrapper == "sceneTools.selectActor":
-                    self.assertIn("'sceneTools.selectActor',", scene_tools_section)
+                if wrapper in ("sceneTools.selectActor", "sceneTools.createActor"):
+                    self.assertIn(f"'{wrapper}',", scene_tools_section)
                 else:
                     self.assertIn(f"call_manifest_editor_api('{wrapper}'", scene_tools_section)
         self.assertNotIn("SceneTools.", scene_tools_section)
@@ -2134,8 +2050,8 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("\n  sceneDatas: {", bridge_source)
         self.assertNotIn("sceneDatas.", bridge_source)
         self.assertIn("getScene: (sceneId) => editorApi.scene.getSnapshot(sceneId)", bridge_source)
-        self.assertIn("getActor: async (sceneName, actorName) =>", bridge_source)
-        self.assertIn("editorApi.scene.getSnapshot(sceneName)", bridge_source)
+        self.assertIn("getActor: async (sceneName, actorName, session) =>", bridge_source)
+        self.assertIn("editorApi.scene.readActor(session, actorName)", bridge_source)
 
     def test_scene_datas_legacy_manifest_is_removed(self):
         bridge_source = self._frontend_bridge_source()
@@ -2205,7 +2121,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
     def test_project_launcher_frontend_wrappers_are_manifest_driven(self):
         bridge_source = self._frontend_bridge_source()
         start = bridge_source.find("project: {")
-        end = bridge_source.find("scratch: {", start)
+        end = bridge_source.find("scripts: {", start)
         self.assertGreaterEqual(start, 0)
         self.assertGreater(end, start)
         project_section = bridge_source[start:end]
@@ -2245,7 +2161,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                 )
                 self.assertTrue(
                     plain_schema in source
-                    or (wrapped_schema_prefix in source and return_type in source),
+                    or (any(prefix in source for prefix in (wrapped_schema_prefix, wrapped_schema_prefix.replace("WRAPPED(", "WRAPPED_CALLERS("))) and return_type in source),
                     f"{api_name} must keep an explicit C++ schema",
                 )
 
@@ -2296,9 +2212,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         source = self._editor_api_source()
 
         expected = {
-            "FileManager.create_file": ("kFileManagerCreateFileParams", "EditorApiValueType::Boolean"),
+            "FileManager.create_file": ("kFileManagerCreateFileParams", "EditorApiValueType::Object"),
             "FileManager.create_folder": ("kFileManagerCreateFolderParams", "EditorApiValueType::Boolean"),
-            "FileManager.delete_item": ("kPathParam", "EditorApiValueType::Boolean"),
+            "FileManager.delete_item": ("kFileManagerDeleteParams", "EditorApiValueType::Boolean"),
             "FileManager.get_file_tree": ("kPathOptionalParam", "EditorApiValueType::Object"),
             "FileManager.get_files": ("kPathOptionalParam", "EditorApiValueType::Array"),
             "FileManager.get_project_info": ("kNoParams", "EditorApiValueType::Object"),
@@ -2314,7 +2230,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                 )
                 self.assertTrue(
                     plain_schema in source
-                    or (wrapped_schema_prefix in source and return_type in source),
+                    or (any(prefix in source for prefix in (wrapped_schema_prefix, wrapped_schema_prefix.replace("WRAPPED(", "WRAPPED_CALLERS("))) and return_type in source),
                     f"{api_name} must keep an explicit C++ schema",
                 )
 
@@ -2328,7 +2244,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "getFileTree: (relPath = '') =>",
             "createFolder: (path, folderName) =>",
             "createFile: (path, fileName, type) =>",
-            "deleteItem: (path) => call_manifest_editor_api('files.deleteItem', [path])",
+            "deleteItem: (path, scope) => callProjectFileMutation('files.deleteItem', [path], scope)",
             "renameItem: (oldPath, newName) =>",
             "openFile: (filePath, fileType) =>",
             "getProjectInfo: () => editorApi.files.getProjectInfo()",
@@ -2443,7 +2359,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                 )
                 self.assertTrue(
                     plain_schema in source
-                    or (wrapped_schema_prefix in source and return_type in source),
+                    or (any(prefix in source for prefix in (wrapped_schema_prefix, wrapped_schema_prefix.replace("WRAPPED(", "WRAPPED_CALLERS("))) and return_type in source),
                     f"{api_name} must keep an explicit C++ schema",
                 )
 
@@ -2556,7 +2472,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                 )
                 self.assertTrue(
                     plain_schema in source
-                    or (wrapped_schema_prefix in source and return_type in source),
+                    or (any(prefix in source for prefix in (wrapped_schema_prefix, wrapped_schema_prefix.replace("WRAPPED(", "WRAPPED_CALLERS("))) and return_type in source),
                     f"{api_name} must keep an explicit C++ schema",
                 )
 
@@ -2631,17 +2547,12 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
 
         expected = {
             "AITool.submit_request": ("kObjectPayloadParam", "EditorApiValueType::Any"),
-            "ScratchTool.execute_python_code": ("kScratchExecutePythonCodeParams", "EditorApiValueType::Any"),
-            "ScratchTool.get_game_preview_status": ("kNoParams", "EditorApiValueType::Any"),
-            "ScratchTool.get_script_status": ("kNoParams", "EditorApiValueType::Any"),
-            "ScratchTool.key_event": ("kScratchKeyEventParams", "EditorApiValueType::Any"),
-            "ScratchTool.key_release": ("kScratchKeyReleaseParams", "EditorApiValueType::Any"),
-            "ScratchTool.load_blockly_target": ("kObjectPayloadParam", "EditorApiValueType::Any"),
-            "ScratchTool.mouse_event": ("kScratchMouseEventParams", "EditorApiValueType::Any"),
-            "ScratchTool.save_blockly_target": ("kObjectPayloadParam", "EditorApiValueType::Any"),
-            "ScratchTool.start_game_preview": ("kObjectPayloadParam", "EditorApiValueType::Any"),
-            "ScratchTool.stop_game_preview": ("kNoParams", "EditorApiValueType::Any"),
-            "ScratchTool.stop_script_execution": ("kScratchStopScriptParams", "EditorApiValueType::Any"),
+            "Scripts.get_status": ("kNoParams", "EditorApiValueType::Object"),
+            "Scripts.key_event": ("kScriptKeyEventParams", "EditorApiValueType::Any"),
+            "Scripts.key_release": ("kScriptKeyReleaseParams", "EditorApiValueType::Any"),
+            "ProjectFiles.load": ("kObjectPayloadParam", "EditorApiValueType::Object"),
+            "Scripts.mouse_event": ("kScriptMouseEventParams", "EditorApiValueType::Any"),
+            "ProjectFiles.save": ("kObjectPayloadParam", "EditorApiValueType::Object"),
         }
         for api_name, (params_name, return_type) in expected.items():
             module, method = api_name.split(".", 1)
@@ -2652,7 +2563,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                 )
                 self.assertTrue(
                     plain_schema in source
-                    or (wrapped_schema_prefix in source and return_type in source),
+                    or (any(prefix in source for prefix in (wrapped_schema_prefix, wrapped_schema_prefix.replace("WRAPPED(", "WRAPPED_CALLERS("))) and return_type in source),
                     f"{api_name} must keep an explicit C++ schema",
                 )
 
@@ -2662,47 +2573,34 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         for snippet in (
             "ai: {",
             "submitRequest: (payload) => call_manifest_editor_api('ai.submitRequest', [payload || {}])",
-            "scratch: {",
-            "executePythonCode: (code, mode, sceneName, actorName, targetType = 'actor') =>",
-            "saveBlocklyTarget: (payload) => call_manifest_editor_api('scratch.saveBlocklyTarget', [payload || {}])",
-            "loadBlocklyTarget: (payload) => call_manifest_editor_api('scratch.loadBlocklyTarget', [payload || {}])",
-            "startGamePreview: (payload = { scope: 'project' }) =>",
-            "stopGamePreview: () => call_manifest_editor_api('scratch.stopGamePreview', [])",
-            "getGamePreviewStatus: () => call_manifest_editor_api('scratch.getGamePreviewStatus', [])",
-            "stopScriptExecution: (restoreState = false) =>",
-            "call_manifest_editor_api('scratch.stopScriptExecution', [Boolean(restoreState)])",
-            "getScriptStatus: () => call_manifest_editor_api('scratch.getScriptStatus', [])",
+            "scripts: {",
+            "save: request => call_manifest_editor_api('projectFiles.save', [request])",
+            "load: request => call_manifest_editor_api('projectFiles.load', [request])",
+            "getStatus: () => call_manifest_editor_api('scripts.getStatus', [])",
             "sendKeyEvent: (key, modifiers, displayKey) =>",
             "sendKeyUpEvent: (key, displayKey) =>",
             "sendMouseEvent: (eventType, button, x, y, viewportX, viewportY, viewportWidth, viewportHeight, pickedActor = '') =>",
-            "executePythonCode: (code, mode, sceneName, actorName, targetType = 'actor') =>\n    editorApi.scratch.executePythonCode",
-            "saveBlocklyTarget: (payload) => editorApi.scratch.saveBlocklyTarget(payload)",
-            "startGamePreview: (payload = { scope: 'project' }) => editorApi.scratch.startGamePreview(payload)",
-            "sendKeyEvent: (key, modifiers, displayKey) =>\n    editorApi.scratch.sendKeyEvent",
+            "saveBlocklyTarget: (payload) => saveBlocklyTarget(payload)",
+            "sendKeyEvent: (key, modifiers, displayKey) =>\n    editorApi.scripts.sendKeyEvent",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, bridge_source)
 
     def test_script_facade_scratch_frontend_wrappers_are_manifest_driven(self):
         bridge_source = self._frontend_bridge_source()
-        start = bridge_source.find("scratch: {")
+        start = bridge_source.find("scripts: {")
         end = bridge_source.find("sceneTools: {", start)
         self.assertGreaterEqual(start, 0)
         self.assertGreater(end, start)
         scratch_section = bridge_source[start:end]
 
         expected_wrappers = (
-            "scratch.executePythonCode",
-            "scratch.saveBlocklyTarget",
-            "scratch.loadBlocklyTarget",
-            "scratch.startGamePreview",
-            "scratch.stopGamePreview",
-            "scratch.getGamePreviewStatus",
-            "scratch.stopScriptExecution",
-            "scratch.getScriptStatus",
-            "scratch.sendKeyEvent",
-            "scratch.sendKeyUpEvent",
-            "scratch.sendMouseEvent",
+            "projectFiles.save",
+            "projectFiles.load",
+            "scripts.getStatus",
+            "scripts.sendKeyEvent",
+            "scripts.sendKeyUpEvent",
+            "scripts.sendMouseEvent",
         )
         for wrapper in expected_wrappers:
             with self.subTest(wrapper=wrapper):
@@ -2724,12 +2622,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         source = self._editor_api_source()
 
         expected = {
-            "MainView.get_menu_data": ("kNoParams", "EditorApiValueType::Object"),
             "MainView.import_resource_file": ("kMainViewImportResourceFileParams", "EditorApiValueType::Object"),
             "MainView.on_init": ("kPathOptionalParam", "EditorApiValueType::Object"),
-            "MainView.run_project": ("kPathOptionalParam", "EditorApiValueType::Object"),
             "MainView.scene_save": ("kSceneSaveParams", "EditorApiValueType::Object"),
-            "MainView.update_view_tool_state": ("kMainViewUpdateViewToolStateParams", "EditorApiValueType::Object"),
         }
         for api_name, (params_name, return_type) in expected.items():
             module, method = api_name.split(".", 1)
@@ -2746,17 +2641,11 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
 
         for snippet in (
             "main: {",
-            "getMenuData: () => call_manifest_editor_api('main.getMenuData', [])",
             "importResourceFile: (sceneName, fileType) =>",
             "onInit: (projectPath = '') =>",
-            "runProject: (scenePath = '') =>",
-            "sceneSave: (sceneName) => call_manifest_editor_api('main.sceneSave', [sceneName])",
-            "updateViewToolState: (toolId, enabled) =>",
+            "sceneSave: (sceneName, session) => call_manifest_editor_api('main.sceneSave', [sceneName, { archive_session: session }])",
             "OnInit: (projectPath = window.localStorage?.getItem('corona.activeProjectPath') || '') =>\n    editorApi.main.onInit",
             "importResourceFileByDialog: (sceneName, fileType) =>\n    editorApi.main.importResourceFile",
-            "getMenuData: () => editorApi.main.getMenuData()",
-            "updateViewToolState: (toolId, enabled) =>\n    editorApi.main.updateViewToolState",
-            "runProject: (scenePath) =>\n    editorApi.main.runProject",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, bridge_source)
@@ -2769,7 +2658,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertGreater(end, start)
         main_section = bridge_source[start:end]
 
-        self.assertIn("call_manifest_editor_api('main.getMenuData'", main_section)
         self.assertIn("call_manifest_editor_api('main.sceneSave'", main_section)
         self.assertNotIn("MainView.", main_section)
 
@@ -2921,11 +2809,11 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
     def test_native_actor_save_load_preserves_common_optics_fields(self):
         source = self._handler_source()
         for snippet in (
-            '".optics.diffuse = "',
-            '".optics.metallic = "',
-            '".optics.roughness = "',
-            '".optics.emission = "',
-            '".material.texture = "',
+            'optics["diffuse"]',
+            'optics["metallic"]',
+            'optics["roughness"]',
+            'optics["emission"]',
+            'item["material"]["texture"]',
             'item.optics->set_diffuse',
             'item.optics->set_metallic',
             'item.optics->set_roughness',
@@ -2957,8 +2845,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "int actor_version{1};",
             'item["entity_id"] = actor.runtime_entity_id;',
             'item["actor_version"] = std::max(actor.actor_version, 1);',
-            '".runtime.entity_id = "',
-            '".runtime.actor_version = "',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source)
@@ -2986,28 +2872,12 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             transform_body.group(0),
         )
 
-    def test_native_actor_serializer_does_not_reappend_owned_runtime_fields(self):
+    def test_native_actor_save_delivers_typed_values_to_the_python_writer(self):
         source = self._handler_source()
-        normalized_fields = re.search(
-            r"static const std::set<std::string> normalized_fields\{(.*?)\};",
-            source,
-            re.S,
-        )
-        self.assertIsNotNone(normalized_fields)
-
-        for field in (
-            "runtime.entity_id",
-            "runtime.asset_id",
-            "runtime.model_ref",
-            "runtime.entity_type",
-            "runtime.semantic_role",
-            "runtime.source_plan_id",
-            "runtime.source_batch_id",
-            "runtime.source_scene_version",
-            "runtime.actor_version",
-        ):
-            with self.subTest(field=field):
-                self.assertIn(f'"{field}"', normalized_fields.group(1))
+        save = source.split("NativeResult save_editor_scene", 1)[1].split("\n}", 1)[0]
+        self.assertIn('archive_scene_values(scene)', save)
+        self.assertIn('project_archive_call("save"', save)
+        self.assertNotIn('SceneDocumentStore', save)
 
     def test_actor_file_transfer_uses_runtime_asset_identity_without_wire_changes(self):
         source = self._network_system_source()
@@ -3038,9 +2908,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
     def test_native_camera_save_load_preserves_vision_render_settings(self):
         source = self._handler_source()
         for snippet in (
-            '".vision_spp = "',
-            '".vision_max_depth = "',
-            '".vision_denoise = "',
+            'item["vision_spp"]',
+            'item["vision_max_depth"]',
+            'item["vision_denoise"]',
             'section_value("vision_spp"',
             'section_value("vision_max_depth"',
             'section_value("vision_denoise"',
@@ -3230,7 +3100,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "createViewportPickController",
             "indexActorsByHandle",
             "editorApi.sceneTools.listSceneTree(sceneId)",
-            "editorApi.events.onActorPickResult(handleCameraViewActorPickResult)",
+            "editorApi.scene.observe('actorPickResult', handleCameraViewActorPickResult)",
             "cameraViewPickController.pickAt(snapshot)",
             "pickedActor",
             "editorApi.off(actorPickResultCallbackToken)",
@@ -3260,7 +3130,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
     def test_scratch_mouse_click_does_not_latch_held_state(self):
         repo_root = self._repo_root()
         source = (
-            repo_root / "editor" / "script_runtime" / "engine" / "corona_engine.py"
+            repo_root / "editor" / "Frontend" / "src" / "blockly" / "generators" / "runtime" / "block_program.py"
         ).read_text(encoding="utf-8")
         start = source.find("def handle_mouse_event(")
         end = source.find("\ndef ", start + 1)
@@ -3272,16 +3142,10 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertIn('normalized_event in ("mouseup", "pointerup", "up")', body)
         self.assertNotIn('normalized_event in ("click",', body)
 
-    def test_python_settings_hydrates_native_last_project(self):
-        repo_root = pathlib.Path(__file__).resolve().parents[4]
-        settings_source = (
-            repo_root / "editor" / "config" / "project_state.py"
-        ).read_text(encoding="utf-8")
-
-        self.assertIn("def _hydrate_active_project_from_last_project", settings_source)
-        self.assertIn('self.config.get("General", "last_project"', settings_source)
-        self.assertIn("self._active_project_path = project_path", settings_source)
-        self.assertIn("self.active_project_config = proj_cfg", settings_source)
+    def test_launcher_history_is_not_used_as_a_live_scene(self):
+        settings_source = (self._repo_root() / "editor/config/project_state.py").read_text(encoding="utf-8")
+        self.assertNotIn("_hydrate_active_project_from_last_project", settings_source)
+        self.assertNotIn("set_active_project_path", settings_source)
 
     def test_actor_body_type_is_persisted_through_native_and_editor(self):
         hub = (self._engine_root() / "include/corona/shared_data_hub.h").read_text(encoding="utf-8")
@@ -3289,7 +3153,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertIn("enum class BodyType", hub)
         for value in ("Dynamic", "Kinematic", "Static", "Phantom"):
             self.assertIn("BodyType::" + value, hub)
-        self.assertIn(".mechanics.body_type", self._handler_source())
+        self.assertIn('item["body_type"]', self._handler_source())
         self.assertIn("set_body_type", self._handler_source())
         self.assertIn("normalizeBodyType", panel)
         self.assertIn("{ body_type: next }", panel)
@@ -3327,7 +3191,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             editor_root / "editor" / "Frontend" / "src" / "api" / "editorApi.js"
         ).read_text(encoding="utf-8")
         self.assertIn('#include "scene_folder.h"', handler_source)
-        self.assertIn('detect_scene_folder(project_dir)', handler_source)
+        self.assertIn('project_archive_call("project_info"', handler_source)
         self.assertIn('L"scene.ini;*.xml;*.pbrt"', handler_source)
         self.assertNotIn('L"*.json"', handler_source)
         self.assertIn('ProjectLauncher, open_project', api_source)
@@ -3345,7 +3209,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         create_start = handler_source.index('{"create_project"')
         create_end = handler_source.index('{"create_world_project"', create_start)
         create_body = handler_source[create_start:create_end]
-        self.assertIn("create_scene_folder(target, name)", create_body)
+        self.assertIn("project_archive_call(\"create_project\"", create_body)
         self.assertNotIn('data.value("mode"', create_body)
         self.assertNotIn("create_project_from_template_native", create_body)
 
@@ -3376,10 +3240,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertIn("ActorLoadStatus", source)
         self.assertIn("UNSUPPORTED_RESOURCE_TYPE", source)
         self.assertIn('item.actor_type != "audio"', source)
-        self.assertIn("actor.persisted_snapshot.value(", source)
-        self.assertIn('"persisted_fields", nlohmann::json::object()', source)
         self.assertIn("actor.load_status != ActorLoadStatus::Loaded", source)
-        self.assertIn("allow_missing", source)
         self.assertIn('{"rebind_actor_resource"', source)
         self.assertIn("load_status = ActorLoadStatus::Loaded", source)
         self.assertIn('"decision_required"', source)
@@ -3504,7 +3365,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
     def test_main_on_init_reuses_the_committed_scene_and_checks_requested_path(self):
         source = self._handler_source()
         start = source.index('{"on_init"', source.index("void register_main_view_api_handlers"))
-        end = source.index('{"run_project"', start)
+        end = source.index('{"scene_save"', start)
         handler = source[start:end]
         self.assertIn("auto& state = native_editor_state()", handler)
         self.assertIn("absolute_normalized_path(state.scene->project_root)", handler)
@@ -3609,28 +3470,14 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertIn(".placeholder-warning", object_panel)
 
 
-    def test_project_settings_does_not_write_project_section_into_portable_scene(self):
-        repo_root = self._repo_root()
-        settings_source = (
-            repo_root / "editor" / "plugins" / "ProjectSettings" / "main.py"
-        ).read_text(encoding="utf-8")
-        self.assertIn("CoronaEditorApi.project_settings.get_active_project_info", settings_source)
-        self.assertIn("CoronaEditorApi.project_settings.save_active_project_info", settings_source)
-        self.assertNotIn("configparser", settings_source)
-
     def test_retired_python_scene_writer_is_removed(self):
         self.assertFalse((self._repo_root() / 'editor/runtime/legacy/entities/scene.py').exists())
 
-    def test_portable_scene_has_one_native_transactional_save_path(self):
-        handlers = self._handler_source()
-        self.assertIn('SceneDocumentStore document_store(scene.project_root)', handlers)
-        self.assertIn('document_store.replace_sections(sections, write_diagnostics)', handlers)
-        self.assertIn('sections["scene"] = {"[scene]"}', handlers)
-        self.assertIn('scene_metadata["name"] = scene.name', handlers)
-        settings = (self._repo_root() / 'editor/plugins/ProjectSettings/main.py').read_text(encoding='utf-8')
-        self.assertIn('get_active_project_info', settings)
-        self.assertIn('save_active_project_info', settings)
-        self.assertNotIn('scene_save', settings)
+    def test_actor_edits_have_no_implicit_native_save_path(self):
+        source = self._handler_source()
+        self.assertNotIn("persist_native_scene_", source)
+        self.assertIn("save_editor_scene(*scene, false, metadata)", source)
+        self.assertIn("save_editor_scene(*scene, true)", source)
 
     def test_portable_scene_validation_import_and_cleanup_apis_are_exposed(self):
         repo_root = self._repo_root()
@@ -3660,7 +3507,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         start = handler_source.index("NativeResult create_native_editor_actor")
         end = handler_source.index("NativeResult remove_native_editor_actor", start)
         body = handler_source[start:end]
-        self.assertLess(body.index("skip_if_exists"), body.index("portable_store.emplace"))
+        self.assertLess(body.index("skip_if_exists"), body.index("SceneAssetStore store"))
 
     def test_scene_save_returns_structured_portable_validation_diagnostics(self):
         repo_root = self._repo_root()
@@ -3668,10 +3515,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             self._engine_root() / "src" / "systems" / "ui" / "cef" / "cef_editor_native_api_handlers.cpp"
         ).read_text(encoding="utf-8")
         start = source.index('{"scene_save"')
-        end = source.index('{"update_view_tool_state"', start)
+        end = source.index('registry.register_module("MainView"', start)
         body = source[start:end]
-        self.assertIn("PortableSceneValidationError", body)
-        self.assertIn('{"diagnostics", error.diagnostics()}', body)
+        self.assertIn('if (!saved.success || !saved.data.value("ok", false)) return saved', body)
         self.assertIn('{"ok", false}', body)
 
 

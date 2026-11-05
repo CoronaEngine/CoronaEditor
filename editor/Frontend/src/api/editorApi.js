@@ -1,3 +1,4 @@
+import { createSceneReader } from './sceneReader.js';
 /**
  * Bridge Utility for QWebChannel
  * 封装了与 C++ Editor API 的通信，支持 Promise 调用
@@ -27,6 +28,22 @@ const INTERACTIVE_FILE_PICKER_APIS = new Set([
 // How long a non-interactive manifest-backed request waits for a native reply before failing.
 // Exposed so an embedding host can tune it without reaching into module internals; native CEF
 // calls have no built-in deadline, so an unanswered non-interactive request would hang forever.
+async function scopedAssetPayload(payload = {}) {
+  if (payload?.archive_session) return payload;
+  const state = (await editorApi.scene.readActive()).data;
+  if (!state?.archive_session || state.read_only) throw new Error('没有可写的活动项目');
+  return { ...payload, archive_session: state.archive_session };
+}
+
+async function callProjectAssetOperation(wrapper, payload = {}, args = []) {
+  return call_manifest_editor_api(wrapper, [...args, await scopedAssetPayload(payload)]);
+}
+
+async function callProjectFileMutation(wrapper, args, scope) {
+  if (scope && !scope.archive_session) throw new Error('项目会话已失效');
+  return callProjectAssetOperation(wrapper, scope, args);
+}
+
 export const editorApiTransportLimits = {
   responseTimeoutMs: 30_000,
 };
@@ -342,7 +359,7 @@ const call_editor_api = async (apiName, args) => {
           }
         },
         onFailure: (error_code, error_message) => {
-          fail(new Error(`Editor API Error (${error_code}): ${error_message}`));
+          fail(Object.assign(new Error(`Editor API Error (${error_code}): ${error_message}`), { code: error_code }));
         },
       });
     } catch (error) {
@@ -479,10 +496,20 @@ const create_dynamic_editor_api_namespace = (wrapperPath, target = {}) => {
   });
 };
 
+export const sceneReader = createSceneReader(async (method, payload) => {
+  const result = await call_manifest_editor_api('scene.' + method, payload ? [payload] : []);
+  return result.data ?? result;
+});
+if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => sceneReader.visibilityChanged());
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('pagehide', () => sceneReader.pause());
+  window.addEventListener?.('pageshow', () => sceneReader.resume());
+}
+
 const editorApiStatic = {
   listMethods: () => call_editor_api('EditorApi.list_methods', []),
   listEvents: () => call_editor_api('EditorApi.list_events', []),
-  off: (callbackToken) => unregister_callback(callbackToken),
+  off: async (callbackToken) => callbackToken < 0 ? sceneReader.off(callbackToken) : unregister_callback(callbackToken),
   editor: {
     listMethods: () => call_editor_api('EditorApi.list_methods', []),
     listEvents: () => call_editor_api('EditorApi.list_events', []),
@@ -491,7 +518,6 @@ const editorApiStatic = {
     unregisterCallback: (callbackToken) => unregister_callback(callbackToken),
   },
   events: {
-    onAiChunk: (callback) => register_manifest_editor_api_callback('events.onAiChunk', callback),
     onActorChanged: (callback) => register_manifest_editor_api_callback('events.onActorChanged', callback),
     onActorSelectionChanged: (callback) => register_manifest_editor_api_callback('events.onActorSelectionChanged', callback),
     onActorTransformUpdated: (callback) => register_manifest_editor_api_callback('events.onActorTransformUpdated', callback),
@@ -515,20 +541,17 @@ const editorApiStatic = {
   app: {
     closeProcess: () => call_manifest_editor_api('app.closeProcess', []),
   },
-  ai: {
-    submitRequest: (payload) => call_manifest_editor_api('ai.submitRequest', [payload || {}]),
-  },
   files: {
     getProjectInfo: () => call_manifest_editor_api('files.getProjectInfo', []),
     getFiles: (relPath = '') => call_manifest_editor_api('files.getFiles', [relPath || '']),
     getFileTree: (relPath = '') => call_manifest_editor_api('files.getFileTree', [relPath || '']),
-    createFolder: (path, folderName) =>
-      call_manifest_editor_api('files.createFolder', [path, folderName]),
-    createFile: (path, fileName, type) =>
-      call_manifest_editor_api('files.createFile', [path, fileName, type]),
-    deleteItem: (path) => call_manifest_editor_api('files.deleteItem', [path]),
-    renameItem: (oldPath, newName) =>
-      call_manifest_editor_api('files.renameItem', [oldPath, newName]),
+    createFolder: (path, folderName, scope) =>
+      callProjectFileMutation('files.createFolder', [path, folderName], scope),
+    createFile: (path, fileName, type, scope) =>
+      callProjectFileMutation('files.createFile', [path, fileName, type], scope),
+    deleteItem: (path, scope) => callProjectFileMutation('files.deleteItem', [path], scope),
+    renameItem: (oldPath, newName, scope) =>
+      callProjectFileMutation('files.renameItem', [oldPath, newName], scope),
     openFile: (filePath, fileType) =>
       call_manifest_editor_api('files.openFile', [filePath, fileType]),
   },
@@ -622,9 +645,9 @@ const editorApiStatic = {
     validatePortableScene: (payload) =>
       call_manifest_editor_api('project.validatePortableScene', [payload || {}]),
     importPortableAsset: (payload) =>
-      call_manifest_editor_api('project.importPortableAsset', [payload || {}]),
+      callProjectAssetOperation('project.importPortableAsset', payload),
     cleanupPortableSceneAssets: (payload) =>
-      call_manifest_editor_api('project.cleanupPortableSceneAssets', [payload || {}]),
+      callProjectAssetOperation('project.cleanupPortableSceneAssets', payload),
     getAppVersion: () => call_manifest_editor_api('project.getAppVersion', []),
     getDefaultProjectPath: () => call_manifest_editor_api('project.getDefaultProjectPath', []),
     getProjectLoadStatus: () => call_manifest_editor_api('project.getProjectLoadStatus', []),
@@ -634,21 +657,22 @@ const editorApiStatic = {
     openProjectFile: () => call_manifest_editor_api('project.openProjectFile', []),
   },
   scene: {
+    observe: async (kind, callback) => sceneReader.observe(kind, callback),
     listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName]),
     getSnapshot: (sceneName = '') => call_manifest_editor_api('scene.getSnapshot', [sceneName]),
-    getActor: async (sceneName, actorName) => {
-      const result = await editorApi.scene.getSnapshot(sceneName);
-      const snapshot = result?.data ?? result ?? {};
-      const actor = Array.isArray(snapshot.actors)
-        ? snapshot.actors.find((item) => item?.name === actorName)
-        : null;
-      if (!actor) {
-        return {
-          success: false,
-          data: { status: 'error', message: `Actor not found: ${actorName}` },
-        };
+    readActive: () => call_manifest_editor_api('scene.readActive', []),
+    readActor: (session, actor) => call_manifest_editor_api('scene.readActor', [{ archive_session: session, actor }]),
+    readTransforms: (session, actors) => call_manifest_editor_api('scene.readTransforms', [{ archive_session: session, actors }]),
+    readArchive: session => call_manifest_editor_api('scene.readArchive', [{ archive_session: session }]),
+    takeViewportResults: session => call_manifest_editor_api('scene.takeViewportResults', [{ archive_session: session }]),
+    getActor: async (sceneName, actorName, session) => {
+      if (!session) {
+        const response = await editorApi.scene.readActive();
+        const state = response.data ?? response;
+        if (state.scene !== sceneName || !state.archive_session) throw new Error('PROJECT_CONTEXT_CHANGED');
+        session = state.archive_session;
       }
-      return { ...result, data: actor };
+      return editorApi.scene.readActor(session, actorName);
     },
     setActorTransform: (sceneName, actorName, transform) =>
       call_manifest_editor_api('scene.setActorTransform', [sceneName, actorName, transform]),
@@ -659,47 +683,38 @@ const editorApiStatic = {
     setCameraPose: (sceneName, cameraName, camera) =>
       call_manifest_editor_api('viewport.setCameraPose', [sceneName, cameraName, camera]),
   },
-  scratch: {
-    executePythonCode: (code, mode, sceneName, actorName, targetType = 'actor') =>
-      call_manifest_editor_api('scratch.executePythonCode', [
-        code,
-        mode ?? 0,
-        sceneName ?? '',
-        actorName ?? '',
-        targetType || 'actor',
-      ]),
-    saveBlocklyTarget: (payload) => call_manifest_editor_api('scratch.saveBlocklyTarget', [payload || {}]),
-    loadBlocklyTarget: (payload) => call_manifest_editor_api('scratch.loadBlocklyTarget', [payload || {}]),
-    startGamePreview: (payload = { scope: 'project' }) =>
-      call_manifest_editor_api('scratch.startGamePreview', [payload || { scope: 'project' }]),
-    stopGamePreview: () => call_manifest_editor_api('scratch.stopGamePreview', []),
-    getGamePreviewStatus: () => call_manifest_editor_api('scratch.getGamePreviewStatus', []),
-    stopScriptExecution: (restoreState = false) => call_manifest_editor_api('scratch.stopScriptExecution', [Boolean(restoreState)]),
-    getScriptStatus: () => call_manifest_editor_api('scratch.getScriptStatus', []),
+  scripts: {
+    getStatus: () => call_manifest_editor_api('scripts.getStatus', []),
+    runFile: (request) => call_manifest_editor_api('scripts.runFile', [request]),
+    getRun: (requestId) => call_manifest_editor_api('scripts.getRun', [{ requestId }]),
+    stop: (runId, restoreState = true, requestId) =>
+      call_manifest_editor_api('scripts.stop', [{ runId, requestId, restore_state: restoreState }]),
     sendKeyEvent: (key, modifiers, displayKey) =>
-      call_manifest_editor_api('scratch.sendKeyEvent', [key, modifiers || '', displayKey || key]),
+      call_manifest_editor_api('scripts.sendKeyEvent', [key, modifiers || '', displayKey || key]),
     sendKeyUpEvent: (key, displayKey) =>
-      call_manifest_editor_api('scratch.sendKeyUpEvent', [key, displayKey || key]),
+      call_manifest_editor_api('scripts.sendKeyUpEvent', [key, displayKey || key]),
     sendMouseEvent: (eventType, button, x, y, viewportX, viewportY, viewportWidth, viewportHeight, pickedActor = '') =>
-      call_manifest_editor_api('scratch.sendMouseEvent', [
+      call_manifest_editor_api('scripts.sendMouseEvent', [
         eventType, button || '', x || 0, y || 0,
         viewportX ?? x ?? 0, viewportY ?? y ?? 0,
         viewportWidth ?? 0, viewportHeight ?? 0, pickedActor || '',
       ]),
   },
+  projectFiles: {
+    save: request => call_manifest_editor_api('projectFiles.save', [request]),
+    load: request => call_manifest_editor_api('projectFiles.load', [request]),
+  },
   sceneTools: {
-    listSceneTree: (sceneName) => call_manifest_editor_api('sceneTools.listSceneTree', [sceneName]),
+    listSceneTree: (sceneName, query) => call_manifest_editor_api('sceneTools.listSceneTree', query ? [sceneName, query] : [sceneName]),
     getEnvironment: (sceneName) => call_manifest_editor_api('sceneTools.getEnvironment', [sceneName]),
     setEnvironment: (sceneName, state) =>
       call_manifest_editor_api('sceneTools.setEnvironment', [sceneName, state || {}]),
     reloadScene: (sceneName, projectPath = '') =>
       call_manifest_editor_api('sceneTools.reloadScene', projectPath ? [sceneName, projectPath] : [sceneName]),
-    rebindActorResource: (sceneName, actorGuid, path) =>
-      call_manifest_editor_api('sceneTools.rebindActorResource', [sceneName, actorGuid, path]),
+    rebindActorResource: (sceneName, actorGuid, path, scope) =>
+      callProjectFileMutation('sceneTools.rebindActorResource', [sceneName, actorGuid, path], scope),
     createActor: (sceneName, objPath, actorType = 'model', actorData = null) =>
-      call_manifest_editor_api('sceneTools.createActor',
-        actorData ? [sceneName, objPath, actorType, actorData] : [sceneName, objPath, actorType],
-      ),
+      callProjectAssetOperation('sceneTools.createActor', actorData || {}, [sceneName, objPath, actorType]),
     removeActor: (sceneName, actorName) =>
       call_manifest_editor_api('sceneTools.removeActor', [sceneName, actorName]),
     renameActor: (sceneName, actorName, name) =>
@@ -714,11 +729,13 @@ const editorApiStatic = {
     focusActor: (sceneName, actorName, cameraName) =>
       call_manifest_editor_api('sceneTools.focusActor', [sceneName, actorName, cameraName]),
     setActorState: (sceneName, actorName, state) =>
-      call_manifest_editor_api('sceneTools.setActorState', [sceneName, actorName, state]),
+      state?.animation_sources
+        ? callProjectAssetOperation('sceneTools.setActorState', state, [sceneName, actorName])
+        : call_manifest_editor_api('sceneTools.setActorState', [sceneName, actorName, state || {}]),
     setActorAnimation: (sceneName, actorName, animation, blendSeconds = 0.2) =>
       call_manifest_editor_api('sceneTools.setActorAnimation', [sceneName, actorName, animation, blendSeconds]),
-    saveActor: (sceneName, actorName) =>
-      call_manifest_editor_api('sceneTools.saveActor', [sceneName, actorName]),
+    saveActor: (sceneName, actorName, session) =>
+      call_manifest_editor_api('sceneTools.saveActor', [sceneName, actorName, { archive_session: session }]),
     selectModelFile: (sceneName, actorName, fileType = 'model') =>
       call_manifest_editor_api('sceneTools.selectModelFile', [sceneName, actorName, fileType]),
     setActorPhysics: (sceneName, actorName, physics) =>
@@ -801,18 +818,15 @@ const editorApiStatic = {
         : [sceneName, actorName, chains, expectedRevision]),
   },
   main: {
-    getMenuData: () => call_manifest_editor_api('main.getMenuData', []),
     importResourceFile: (sceneName, fileType) =>
       call_manifest_editor_api('main.importResourceFile', [sceneName, fileType]),
     onInit: (projectPath = '') =>
       call_manifest_editor_api('main.onInit', projectPath ? [projectPath] : []),
-    runProject: (scenePath = '') =>
-      call_manifest_editor_api('main.runProject', scenePath ? [scenePath] : []),
-    sceneSave: (sceneName) => call_manifest_editor_api('main.sceneSave', [sceneName]),
-    updateViewToolState: (toolId, enabled) =>
-      call_manifest_editor_api('main.updateViewToolState', [toolId, !!enabled]),
+    sceneSave: (sceneName, session) => call_manifest_editor_api('main.sceneSave', [sceneName, { archive_session: session }]),
   },
   projectSettings: {
+    readProjectDocument: (request) => call_manifest_editor_api('projectSettings.readProjectDocument', [request]),
+    commitProjectDocument: (request) => call_manifest_editor_api('projectSettings.commitProjectDocument', [request]),
     getActiveProjectInfo: () => call_manifest_editor_api('projectSettings.getActiveProjectInfo', []),
     saveActiveProjectInfo: (settings) =>
       call_manifest_editor_api('projectSettings.saveActiveProjectInfo', [settings || {}]),

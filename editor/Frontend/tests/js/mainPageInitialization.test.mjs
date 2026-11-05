@@ -79,7 +79,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
       isVisionAvailable: async () => ({ data: { available: true } }),
       listCameraViews: async () => ({ data: { cameras: [] } }),
     },
-    scene: { getSnapshot: async scene => {
+    scene: { observe: async () => -1, getSnapshot: async scene => {
       calls.push(['snapshot', scene]);
       assert.equal(scene, 'scene_v3.xml');
       return { data: { scene, active_camera_name: 'KitchenCamera', actors: [], cameras: [{
@@ -91,8 +91,8 @@ function mountMainPage(t, visionMode = 'path_tracing') {
       }] } };
     } },
     project: { getProjectLoadStatus: async () => ({ active: true, loading: false }) },
+    scripts: { getStatus: async () => ({ status: 'stopped', threadAlive: false }) },
     scratch: {
-      getScriptStatus: async () => ({ status: 'stopped', threadAlive: false }),
       getGamePreviewStatus: async () => ({ status: 'stopped', workerActive: false }),
     },
     events: Object.fromEntries(['onProjectOpened', 'onActorSelectionChanged', 'onActorTransformUpdated',

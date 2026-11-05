@@ -1,21 +1,15 @@
 /** Canonical Blockly and role-script runtime service facade. */
 
+import { saveBlocklyTarget, loadBlocklyTarget } from '@/blockly/targetArchive.js';
 import { editorApi } from '../api/editorApi.js';
 
 export const scriptingService = {
-  executePythonCode: (code, mode, sceneName, actorName, targetType = 'actor') =>
-    editorApi.scratch.executePythonCode(code, mode, sceneName, actorName, targetType),
-  saveBlocklyTarget: (payload) => editorApi.scratch.saveBlocklyTarget(payload),
-  loadBlocklyTarget: (payload) => editorApi.scratch.loadBlocklyTarget(payload),
-  startGamePreview: (payload = { scope: 'project' }) => editorApi.scratch.startGamePreview(payload),
-  stopGamePreview: () => editorApi.scratch.stopGamePreview(),
-  getGamePreviewStatus: () => editorApi.scratch.getGamePreviewStatus(),
-  stopScriptExecution: (restoreState = false) =>
-    editorApi.scratch.stopScriptExecution(restoreState),
-  getScriptStatus: () => editorApi.scratch.getScriptStatus(),
+  saveBlocklyTarget: (payload) => saveBlocklyTarget(payload),
+  loadBlocklyTarget: (payload) => loadBlocklyTarget(payload),
+  getScriptStatus: () => editorApi.scripts.getStatus(),
   sendKeyEvent: (key, modifiers, displayKey) =>
-    editorApi.scratch.sendKeyEvent(key, modifiers, displayKey),
-  sendKeyUpEvent: (key, displayKey) => editorApi.scratch.sendKeyUpEvent(key, displayKey),
+    editorApi.scripts.sendKeyEvent(key, modifiers, displayKey),
+  sendKeyUpEvent: (key, displayKey) => editorApi.scripts.sendKeyUpEvent(key, displayKey),
   sendMouseEvent: (
     eventType,
     button,
@@ -27,7 +21,7 @@ export const scriptingService = {
     viewportHeight,
     pickedActor = ''
   ) =>
-    editorApi.scratch.sendMouseEvent(
+    editorApi.scripts.sendMouseEvent(
       eventType,
       button,
       x,

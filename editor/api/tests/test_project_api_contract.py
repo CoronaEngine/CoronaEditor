@@ -20,11 +20,8 @@ def test_project_lifecycle_manifest_methods_have_public_wrappers():
         "ProjectLauncher.open_project_file": ("project.openProjectFile", "project.open_project_file"),
         "ProjectSettings.get_active_project_info": ("projectSettings.getActiveProjectInfo", "project_settings.get_active_project_info"),
         "ProjectSettings.save_active_project_info": ("projectSettings.saveActiveProjectInfo", "project_settings.save_active_project_info"),
-        "MainView.get_menu_data": ("main.getMenuData", "main.get_menu_data"),
         "MainView.import_resource_file": ("main.importResourceFile", "main.import_resource_file"),
         "MainView.on_init": ("main.onInit", "main.on_init"),
-        "MainView.run_project": ("main.runProject", "main.run_project"),
-        "MainView.update_view_tool_state": ("main.updateViewToolState", "main.update_view_tool_state"),
     }
     for api_name, (js_wrapper, python_wrapper) in expected.items():
         module, method = api_name.split(".", 1)
@@ -37,8 +34,8 @@ def test_project_lifecycle_manifest_methods_have_public_wrappers():
 
 def test_active_project_info_exposes_goal_metadata_for_editor_adapters():
     source = (
-        REPO_ROOT / "src/systems/ui/cef/cef_editor_native_api_handlers.cpp"
+        REPO_ROOT / "CoronaEditor/editor/runtime/archive/project.py"
     ).read_text(encoding="utf-8")
 
-    assert '"prompt", ini_value(scene_ini, "world", "prompt")' in source
-    assert '"mode", ini_value(scene_ini, "world", "type", "creative")' in source
+    assert '"prompt": config.get("world", "prompt"' in source
+    assert '"mode": config.get("world", "type", fallback="creative")' in source
