@@ -664,44 +664,23 @@ const getTargetCamera = () => {
 
 const focusActorFromList = async (scene) => {
   const focusSeq = ++actorFocusSeq;
-  SelectActor(scene);
-
+  const sceneId = currentSceneName.value;
+  const scope = { archive_session: archiveSession.value };
   try {
-    const cameraName = getTargetCameraName();
-    if (!cameraName) {
-      logWarn('Actor focus skipped: missing target camera', scene?.name);
+    const camera = getTargetCamera();
+    if (!camera?.camera_id) {
+      logWarn('Actor focus skipped: missing target camera identity', scene?.name);
       return;
     }
-
-    const result = await editorApi.sceneTools.focusActor(
-      currentSceneName.value,
-      scene.name,
-      cameraName
+    const result = await editorApi.scene.focusActor(
+      sceneId, scene.actor_guid || scene.name, camera.camera_id, scope,
     );
-    if (focusSeq !== actorFocusSeq) return;
-    const payload = result?.data ?? result;
-    if (result?.success === false || payload?.status === 'error') {
-      throw new Error(payload?.message || result?.error || 'Actor focus failed');
-    }
-
-    const camera = payload?.camera;
-    if (!camera || !Array.isArray(camera.position) || !Array.isArray(camera.forward)) {
-      logWarn('Actor focus returned no camera pose', payload);
-      return;
-    }
-
-    coronaEventBus.emit('camera-pose-request', {
-      position: camera.position,
-      forward: camera.forward,
-      up: camera.world_up,
-      fov: camera.fov,
-      cameraHandle: camera.handle,
-      cameraName: camera.name || cameraName,
-    });
+    if (focusSeq !== actorFocusSeq || scope.archive_session !== archiveSession.value || sceneId !== currentSceneName.value) return;
+    if (result.archive_session !== scope.archive_session || result.scene !== sceneId) return;
+    // Native already applied the pose. Web only synchronizes the matching viewport UI.
+    await appService.crossTabBroadcast('camera-pose-applied', result);
   } catch (e) {
-    if (focusSeq === actorFocusSeq) {
-      logError('Actor focus failed', e);
-    }
+    if (focusSeq === actorFocusSeq) logError('Actor focus failed', e);
   }
 };
 
@@ -789,7 +768,8 @@ const ToggleVisible = async (scene) => {
   // 音视频资源没有对应 Actor，仅在前端切换可见标记
   if (isMediaItem(scene)) return;
   try {
-    await editorApi.sceneTools.setActorState(currentSceneName.value, scene.name, {
+    await editorApi.scene.setActorProperties(currentSceneName.value, scene.name, {
+      archive_session: archiveSession.value,
       visible: newVisible,
     });
   } catch (e) {

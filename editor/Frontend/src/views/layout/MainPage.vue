@@ -111,6 +111,7 @@ import {
   editorApi,
 } from '@/api/editorApi.js';
 import { appService, isCurrentWindowEvent } from '@/services/appService.js';
+import { viewportControlsService } from '@/services/viewportControlsService.js';
 import { worldModeState } from '@/services/worldModeService.js';
 import { initializeWorldRenderBackend } from '@/services/worldRenderPolicy.js';
 import { projectLauncherService, resolveOpenedProjectScene } from '@/services/projectLauncherService.js';
@@ -120,7 +121,7 @@ import { PLUGIN_MANIFEST } from '@/config/pluginManifest.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
 import { createViewportPickController, indexActorsByHandle } from '@/utils/viewportPick.js';
-import { cameraMovementKey, createViewportCameraController } from '@/utils/viewportCameraController.js';
+import { cameraMovementKey, createViewportCameraController, readAppliedCameraPose } from '@/utils/viewportCameraController.js';
 import {
   createViewportGizmoController,
   isViewportGizmoSelectionOwner,
@@ -202,6 +203,7 @@ const projectResourceLoadStatus = ref(null);
 let projectResourceLoadPollTimer = null;
 
 const currentSceneId = ref(DEFAULT_SCENE_NAME);
+const environmentArchiveSession = ref('');
 
 const cameraState = ref({
   position: [0.0, 5.0, 10.0],
@@ -391,7 +393,6 @@ const emitActorChangeFast = (type, sceneId, actorName, nodeContext = {}) => {
   editorApi.sceneTools.selectActor(sceneId, type, actorName, {
     ...nodeContext,
     sourceViewport: 'main',
-    sourceCameraHandle: Number(cameraBindingState.value.cameraHandle || 0),
   }).catch((error) => {
     logError('Failed to publish actor selection', error);
   });
@@ -607,7 +608,7 @@ const currentMainCamera = ref(null);
 window.__coronaEditorInputLocks = window.__coronaEditorInputLocks instanceof Set
   ? window.__coronaEditorInputLocks
   : new Set();
-const EDITOR_CONTROLS_KEY = '__coronaEditorControls';
+let unregisterViewportControls = null;
 
 // 物理参数状态
 const physicsParams = ref({
@@ -1244,13 +1245,14 @@ const updateSceneLight = async (axis = '') => {
     || currentSceneId.value
     || DEFAULT_SCENE_NAME;
   const direction = sceneLightSettings.direction;
+  const scope = { archive_session: environmentArchiveSession.value };
   sceneLightBusy.value = true;
   try {
-    await editorApi.sceneTools.sunDirection(sceneId, sceneLightSettings.enabled, [
-      Number(direction.x) || 0,
-      Number(direction.y) || 0,
-      Number(direction.z) || 0,
-    ]);
+    await editorApi.scene.setEnvironment(sceneId, { ...scope, sun: {
+      enabled: sceneLightSettings.enabled,
+      direction: [Number(direction.x) || 0, Number(direction.y) || 0, Number(direction.z) || 0],
+    } });
+    if (!viewCurrent() || scope.archive_session !== environmentArchiveSession.value) return false;
     void cabbageContextService.recordEvent({
       type: 'lighting_changed',
       category: 'lighting',
@@ -1750,9 +1752,10 @@ const handleCameraMove = (direction) => cameraControls.move(direction);
 
 const handleApplyPhysics = async () => {
   const sceneId = currentSceneId.value || DEFAULT_SCENE_NAME;
+  const scope = { archive_session: environmentArchiveSession.value };
 
   try {
-    const result = await editorApi.sceneTools.setPhysicsParams(sceneId, {
+    await editorApi.scene.setEnvironment(sceneId, { ...scope, physics: {
       gravity: [
         physicsParams.value.gravityX,
         physicsParams.value.gravityY,
@@ -1761,13 +1764,8 @@ const handleApplyPhysics = async () => {
       floor_y: physicsParams.value.floorY,
       floor_restitution: physicsParams.value.floorRestitution,
       fixed_dt: physicsParams.value.fixedDt,
-    });
-    const data = unwrapBridgeData(result);
-    if (data?.status === 'error' || data?.success === false) {
-      logError('Apply physics params failed', data?.message || data?.error);
-      return false;
-    }
-    return true;
+    } });
+    return viewCurrent() && scope.archive_session === environmentArchiveSession.value;
   } catch (e) {
     logError('Apply physics params failed', e);
     return false;
@@ -1776,10 +1774,12 @@ const handleApplyPhysics = async () => {
 
 const loadPhysicsParams = async () => {
   const sceneId = currentSceneId.value || DEFAULT_SCENE_NAME;
+  const scope = { archive_session: environmentArchiveSession.value };
   try {
-    const result = await editorApi.sceneTools.getPhysicsParams(sceneId);
-    const data = result?.data ?? result;
-    if (data && data.status !== 'error') {
+    const environment = await editorApi.scene.getEnvironment(sceneId, scope);
+    if (!viewCurrent() || scope.archive_session !== environmentArchiveSession.value) return false;
+    const data = environment.physics;
+    if (data) {
       const g = data.gravity || [0, -9.8, 0];
       physicsParams.value.gravityX = g[0];
       physicsParams.value.gravityY = g[1];
@@ -1867,8 +1867,10 @@ const setSceneGridEnabledFromPanel = async (enabled, requestedSceneId = '') => {
   }
 
   const nextEnabled = Boolean(enabled);
+  const scope = { archive_session: environmentArchiveSession.value };
   try {
-    await editorApi.sceneTools.floorGrid(sceneId, nextEnabled);
+    await editorApi.scene.setEnvironment(sceneId, { ...scope, grid: { enabled: nextEnabled } });
+    if (!viewCurrent() || scope.archive_session !== environmentArchiveSession.value) return false;
     sceneGridEnabled.value = nextEnabled;
     broadcastViewportControlsState();
     return getEditorControlsState();
@@ -1899,6 +1901,8 @@ const currentMainRenderMode = () =>
 const getEditorControlsState = () => ({
   available: true,
   sceneId: currentSceneId.value || DEFAULT_SCENE_NAME,
+  cameraId: cameraBindingState.value.cameraId,
+  cameraHandle: cameraBindingState.value.cameraHandle,
   visionAvailable: visionAvailable.value,
   renderMode: currentMainRenderMode(),
   renderLabel: mainRenderModeLabel.value,
@@ -1919,65 +1923,31 @@ const getEditorControlsState = () => ({
 
 const broadcastViewportControlsState = () => {
   if (!viewCurrent()) return;
-  appService
-    .crossTabBroadcast('viewport-controls-state', getEditorControlsState())
+  viewportControlsService
+    .publish(getEditorControlsState())
     .catch(() => {});
 };
 
-const handleViewportControlsRequest = async (payload = {}) => {
-  if (!payload || typeof payload !== 'object') {
-    broadcastViewportControlsState();
-    return;
-  }
-
-  if (payload.action === 'setViewportUiMode') {
-    setViewportUiModeFromPanel(payload.mode);
-    return;
-  }
-
-  if (payload.action === 'selectRenderMode') {
-    if (payload.sceneId === getEditorControlsState().sceneId &&
-        mainRenderModeOptions.some((mode) => mode.value === payload.mode &&
-          (mode.backend !== 'vision' || visionAvailable.value))) {
-      await selectMainRenderMode(payload.mode);
-    }
-    broadcastViewportControlsState();
-    return;
-  }
-
-  if (payload.action === 'setCameraSpeed') {
-    setCameraSpeedFromPanel(payload.value);
-    return;
-  }
-
-  if (payload.action === 'setGridEnabled') {
-    await setSceneGridEnabledFromPanel(payload.enabled, payload.sceneId);
-    return;
-  }
-
-  broadcastViewportControlsState();
-};
-
 const registerEditorControls = () => {
-  window[EDITOR_CONTROLS_KEY] = {
-    getState: getEditorControlsState,
-    refreshPhysics: async () => {
-      const loaded = await loadPhysicsParams();
-      if (loaded === false) return false;
-      return getEditorControlsState();
+  unregisterViewportControls = viewportControlsService.provide({
+    snapshot: getEditorControlsState,
+    isCurrent: viewCurrent,
+    actions: {
+      selectRenderMode: payload => {
+        if (!mainRenderModeOptions.some(mode => mode.value === payload.mode &&
+            (mode.backend !== 'vision' || visionAvailable.value))) return false;
+        return selectMainRenderMode(payload.mode);
+      },
+      setViewportUiMode: payload => setViewportUiModeFromPanel(payload.mode),
+      setCameraSpeed: payload => setCameraSpeedFromPanel(payload.value),
+      setGridEnabled: payload => setSceneGridEnabledFromPanel(payload.enabled, payload.sceneId),
     },
-    applyPhysics: applyPhysicsFromSettings,
-    selectRenderMode: selectMainRenderMode,
-    setViewportUiMode: setViewportUiModeFromPanel,
-    setCameraSpeed: setCameraSpeedFromPanel,
-    setGridEnabled: setSceneGridEnabledFromPanel,
-  };
+  });
 };
 
 const unregisterEditorControls = () => {
-  if (window[EDITOR_CONTROLS_KEY]?.getState === getEditorControlsState) {
-    delete window[EDITOR_CONTROLS_KEY];
-  }
+  unregisterViewportControls?.();
+  unregisterViewportControls = null;
 };
 
 const onSceneImportProgress = payload => {
@@ -1987,38 +1957,13 @@ watch(() => dockStore.panels.SceneTools?.open, open => {
   if (!open) importProgress.value = null;
 });
 
-const applyCameraPose = (pose = {}) => {
-  const toVector3 = (value) => {
-    if (!isVector3(value)) return null;
-    const next = value.map((item) => Number(item));
-    return next.every((item) => Number.isFinite(item)) ? next : null;
-  };
-
-  const position = toVector3(pose.position);
-  const forward = toVector3(pose.forward);
-  const up = toVector3(pose.up);
-  if (!position || !forward || !up) {
-    return false;
-  }
-
+const onCameraPoseApplied = (result = {}) => {
+  if (!viewCurrent()) return false;
+  const pose = readAppliedCameraPose(result, { archiveSession: environmentArchiveSession.value,
+    sceneId: currentMainSceneId(), cameraId: currentMainCameraId() });
+  if (!pose) return false;
   resetRealtimeCameraInput();
-  cameraState.value = {
-    position,
-    forward,
-    up,
-    fov: Number.isFinite(Number(pose.fov)) ? Number(pose.fov) : cameraState.value.fov,
-  };
-
-  if (Number.isFinite(Number(pose.cameraHandle))) {
-    cameraBindingState.value = {
-      ...cameraBindingState.value,
-      cameraHandle: Number(pose.cameraHandle),
-      cameraId: pose.cameraId ?? cameraBindingState.value.cameraId,
-      cameraName: pose.cameraName ?? cameraBindingState.value.cameraName,
-    };
-  }
-
-  scheduleCameraUpdate();
+  cameraState.value = pose;
   return true;
 };
 
@@ -2026,6 +1971,7 @@ const applyCameraPose = (pose = {}) => {
 let projectOpenedRefreshRevision = 0;
 const onProjectOpenedEvent = async (payload = {}) => {
   const refreshRevision = ++projectOpenedRefreshRevision;
+  environmentArchiveSession.value = payload.archive_session || '';
   const openedSceneRoute = resolveOpenedProjectScene(payload);
   applyActualProjectChange(payload?.path, { refreshCamera: false });
 
@@ -2052,6 +1998,9 @@ onMounted(async () => {
   clearKnownEditorCameraInputLocks();
   const result = await editorApi.main.onInit();
   if (!viewCurrent()) return;
+  const active = await editorApi.scene.readActive();
+  if (!viewCurrent()) return;
+  environmentArchiveSession.value = active.archive_session;
   const initData = result?.data ?? result;
   const openedSceneId = resolveOpenedProjectScene(initData) || DEFAULT_SCENE_NAME;
   currentSceneId.value = openedSceneId;
@@ -2107,8 +2056,7 @@ onMounted(async () => {
   // 跨窗口事件监听：panel / loading / viewport 等 UI 本地通道
   coronaEventBus.on('creative-panel-open', handleCreativePanelOpen);
   coronaEventBus.on('scene-import-progress', onSceneImportProgress);
-  coronaEventBus.on('camera-pose-request', applyCameraPose);
-  coronaEventBus.on('viewport-controls-request', handleViewportControlsRequest);
+  coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
   coronaEventBus.on('node-graph-panel-open-request', handleNodeGraphPanelOpenRequest);
   if (!viewCurrent()) return;
   projectOpenedCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent);
@@ -2174,8 +2122,7 @@ onUnmounted(() => {
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.off('creative-panel-open', handleCreativePanelOpen);
   coronaEventBus.off('scene-import-progress', onSceneImportProgress);
-  coronaEventBus.off('camera-pose-request', applyCameraPose);
-  coronaEventBus.off('viewport-controls-request', handleViewportControlsRequest);
+  coronaEventBus.off('camera-pose-applied', onCameraPoseApplied);
   coronaEventBus.off('node-graph-panel-open-request', handleNodeGraphPanelOpenRequest);
   if (gizmoClickTimer) window.clearTimeout(gizmoClickTimer);
   gizmoClickTimer = 0;
@@ -2248,7 +2195,8 @@ provideCreativePanelState(() => ({
   mainVisionDenoiserError: mainVisionDenoiserError.value, mainVisionStablePlanesError: mainVisionStablePlanesError.value,
   creativeRenderDefaultsBusy: creativeRenderDefaultsBusy.value, creativeRenderDefaultsError: creativeRenderDefaultsError.value,
   cameraSpeed: cameraSpeed.value, sceneGridEnabled: sceneGridEnabled.value, viewportUiMode: viewportUiMode.value,
-  sceneLightSettings, sceneLightBusy: sceneLightBusy.value,
+  sceneLightSettings: { enabled: sceneLightSettings.enabled, direction: { ...sceneLightSettings.direction } },
+  sceneLightBusy: sceneLightBusy.value,
   physics: getPhysicsSnapshot(),
 }), {
   refreshPhysics: loadPhysicsParams, applyPhysics: applyPhysicsFromSettings,
@@ -2256,12 +2204,12 @@ provideCreativePanelState(() => ({
   toggleMainVisionDenoise, toggleMainVisionStablePlanes, setCameraSpeedFromPanel,
   setSceneLightEnabled: async enabled => {
     sceneLightSettings.enabled = Boolean(enabled);
-    await updateSceneLight();
+    return updateSceneLight();
   },
   setSceneLightDirection: async (axis, value) => {
-    if (!['x', 'y', 'z'].includes(axis) || !Number.isFinite(value)) return;
+    if (!['x', 'y', 'z'].includes(axis) || !Number.isFinite(value)) return false;
     sceneLightSettings.direction[axis] = value;
-    await updateSceneLight(axis);
+    return updateSceneLight(axis);
   },
 }, viewCurrent);
 

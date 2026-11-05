@@ -38,7 +38,12 @@ export function createWorldModeController({ readProjectInfo, publish = () => {} 
     if (!force && state.status === 'ready' && (!expected || normalizeProjectPath(state.projectPath) === expected)) {
       return { ...state };
     }
-    if (pending && pending.expected === expected) return pending.promise;
+    // Initial navigation and project observation describe the same native read.
+    // The observer may narrow its expected path without cancelling navigation.
+    if (!force && pending && (!expected || !pending.expected || pending.expected === expected)) {
+      if (expected) pending.expected = expected;
+      return pending.promise;
+    }
     // Keep the entry policy through metadata refreshes of this project only.
     // A subsequent beginOpen resets it, even when continuing the same archive.
     const newProjectPath = state.newProject ? normalizeProjectPath(state.projectPath) : '';
@@ -48,7 +53,7 @@ export function createWorldModeController({ readProjectInfo, publish = () => {} 
       try {
         const info = unwrapProjectInfo(await readProjectInfo());
         if (revision !== state.revision) return null;
-        if (expected && normalizeProjectPath(info.project_path) !== expected) {
+        if (request.expected && normalizeProjectPath(info.project_path) !== request.expected) {
           throw new Error('当前世界已改变，请重新打开目标世界。');
         }
         Object.assign(state, { status: 'ready', mode: normalizeWorldMode(info.mode),

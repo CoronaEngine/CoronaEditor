@@ -239,7 +239,7 @@ test('routes a gizmo selection only to its source viewport', () => {
 
   const fromCameraView = {
     source_viewport: 'cameraView',
-    source_camera_handle: 22,
+    source_camera_handle: '22',
   };
   assert.equal(
     viewportGizmoModule.isViewportGizmoSelectionOwner({
@@ -252,7 +252,7 @@ test('routes a gizmo selection only to its source viewport', () => {
   assert.equal(
     viewportGizmoModule.isViewportGizmoSelectionOwner({
       viewportScope: 'cameraView',
-      cameraHandle: 22,
+      cameraHandle: '22',
       selection: fromCameraView,
     }),
     true
@@ -260,7 +260,7 @@ test('routes a gizmo selection only to its source viewport', () => {
   assert.equal(
     viewportGizmoModule.isViewportGizmoSelectionOwner({
       viewportScope: 'cameraView',
-      cameraHandle: 33,
+      cameraHandle: '33',
       selection: fromCameraView,
     }),
     false

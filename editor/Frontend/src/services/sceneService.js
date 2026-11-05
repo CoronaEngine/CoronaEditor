@@ -6,11 +6,8 @@ export const sceneService = {
   removeActor: (sceneName, actorName) => editorApi.sceneTools.removeActor(sceneName, actorName),
   renameActor: (sceneName, actorName, name) =>
     editorApi.sceneTools.renameActor(sceneName, actorName, name),
-  sunDirection: (sceneName, enable, direction) =>
-    editorApi.sceneTools.sunDirection(sceneName, enable, direction),
-  floorGrid: (sceneName, enabled) => editorApi.sceneTools.floorGrid(sceneName, enabled),
-  setPhysicsParams: (sceneName, params) => editorApi.sceneTools.setPhysicsParams(sceneName, params),
-  getPhysicsParams: (sceneName) => editorApi.sceneTools.getPhysicsParams(sceneName),
+  getEnvironment: (sceneName, scope) => editorApi.scene.getEnvironment(sceneName, scope),
+  setEnvironment: (sceneName, patch) => editorApi.scene.setEnvironment(sceneName, patch),
   selectScreenshotPath: (sceneName, cameraName) =>
     editorApi.sceneTools.selectScreenshotPath(sceneName, cameraName),
   saveScreenshot: (sceneName, path, cameraName) =>
@@ -44,12 +41,10 @@ export const sceneService = {
   rebindActorResource: (sceneName, actorGuid, path) =>
     editorApi.sceneTools.rebindActorResource(sceneName, actorGuid, path),
   openSceneActor: (sceneName, actorName) => editorApi.sceneTools.openActor(sceneName, actorName),
-  setActorState: (sceneName, actorName, state) =>
-    editorApi.sceneTools.setActorState(sceneName, actorName, state),
+  setActorProperties: (sceneName, actorName, patch) =>
+    editorApi.scene.setActorProperties(sceneName, actorName, patch),
   selectModelFileDialog: (sceneName, actorName, fileType = 'model') =>
     editorApi.sceneTools.selectModelFile(sceneName, actorName, fileType),
-  setActorCameraLock: (sceneName, actorName, cameraLock) =>
-    editorApi.sceneTools.setActorCameraLock(sceneName, actorName, cameraLock),
   pickActor: (sceneName, x, y, vpWidth, vpHeight) =>
     editorApi.sceneTools.pickActor(sceneName, x, y, vpWidth, vpHeight),
   playAudio: (resourceId, loop) => editorApi.sceneTools.playAudio(resourceId, loop),

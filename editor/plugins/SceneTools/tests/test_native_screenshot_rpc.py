@@ -189,19 +189,19 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         missing = sorted(native_methods - api_methods)
         self.assertEqual(missing, [])
 
-    def test_camera_lock_is_owned_by_scene_tools_aggregate(self):
+    def test_camera_lock_shares_the_native_actor_property_authority(self):
         manifest = self._editor_api_source()
         handler = self._handler_source()
         frontend = self._frontend_bridge_source()
 
         self.assertIn(
-            'set_actor_camera_lock, kSceneActorCameraLockParams, "sceneTools.setActorCameraLock"',
+            'set_actor_camera_lock, kSceneActorCameraLockParams, ""',
             manifest,
         )
         self.assertIn('{"set_actor_camera_lock",', handler)
         self.assertIn("camera_lock_enabled", handler)
-        self.assertIn("CameraFollowController::instance().set_target", handler)
-        self.assertIn("setActorCameraLock: (sceneName, actorName, cameraLock)", frontend)
+        self.assertIn("controller.set_target", handler)
+        self.assertIn("setActorProperties: (sceneName, actorName, patch)", frontend)
         self.assertNotIn("setCameraLock: (sceneName, actorName, enabled)", frontend)
 
     def test_public_editor_api_names_do_not_use_rpc_terms(self):
@@ -1569,7 +1569,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         self.assertNotIn("coronaEventBus.on('lanchat-event'", app_source)
         self.assertNotIn("coronaEventBus.off('lanchat-event'", app_source)
 
-    def test_realtime_focus_and_pick_events_are_defined_and_emitted_by_cpp_callback_registry(self):
+    def test_orphan_focus_result_is_removed_while_pick_retains_its_pending_queue(self):
         source = self._editor_api_source()
         realtime_source = (
             self._engine_root()
@@ -1588,28 +1588,16 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         for snippet in (
-            '{"SceneTools.focusPoseResult", EditorApiValueType::Object, all_callers(), '
-            '"events.onFocusPoseResult", "events.on_focus_pose_result"}',
             '{"SceneTools.actorPickResult", EditorApiValueType::Object, all_callers(), '
             '"events.onActorPickResult", "events.on_actor_pick_result"}',
-            "onFocusPoseResult: (callback) => register_manifest_editor_api_callback("
-            "'events.onFocusPoseResult', callback)",
             "onActorPickResult: (callback) => register_manifest_editor_api_callback("
             "'events.onActorPickResult', callback)",
-            'return _register_manifest_editor_api_event_callback("events.on_focus_pose_result", callback)',
-            'return _register_manifest_editor_api_event_callback("events.on_actor_pick_result", callback)',
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source + bridge_source + python_api_source)
 
-        focus_body = re.search(
-            r"void send_focus_pose_result\(const CefRefPtr<CefFrame>& frame,.*?\n\}",
-            realtime_source,
-            re.S,
-        )
-        self.assertIsNotNone(focus_body)
-        focus_source = focus_body.group(0)
-        self.assertIn('retain_viewport_result(frame, current_viewport_session(), "focusPoseResult"', focus_source)
+        self.assertNotIn('focusPoseResult', source + bridge_source + realtime_source)
+        self.assertNotIn('computeActorFocusPose', realtime_source)
         self.assertIn('retain_viewport_result(frame, session, "actorPickResult"', realtime_source)
         self.assertNotIn('emit_editor_api_event_to_frame(', realtime_source)
 
@@ -1634,7 +1622,9 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             / "MainPage.vue"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("editorApi.sceneTools.focusActor", scene_bar_source)
+        self.assertIn("editorApi.scene.focusActor", scene_bar_source)
+        self.assertIn("camera-pose-applied", scene_bar_source)
+        self.assertNotIn("camera-pose-request", scene_bar_source + main_page_source)
         self.assertNotIn("editorApi.events.onFocusPoseResult", scene_bar_source)
         self.assertNotIn("handleFocusPoseResult", scene_bar_source)
         self.assertNotIn("coronaEventBus.on('focus-pose-result'", scene_bar_source)
@@ -1814,7 +1804,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "createActor: (sceneName, objPath, actorType = 'model', actorData = null)",
             "removeActor: (sceneName, actorName)",
             "renameActor: (sceneName, actorName, name)",
-            "focusActor: (sceneName, actorName, cameraName)",
+            "focusActor: (sceneName, actorName, cameraId, scope)",
             "setRenderBackend: (mode, sceneName = null, cameraId = null)",
             "getRenderBackend: (sceneName = null, cameraId = null)",
             "setVisionRenderMode: (sceneName, cameraId = null, mode = 'path_tracing')",
@@ -1933,7 +1923,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
             "sceneTools.renameActor",
             "sceneTools.openActor",
             "sceneTools.selectActor",
-            "sceneTools.focusActor",
             "sceneTools.setRenderBackend",
             "sceneTools.getRenderBackend",
             "sceneTools.setVisionRenderMode",
@@ -2275,7 +2264,6 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
         source = self._editor_api_source()
 
         expected = {
-            "ResourceSearch.focus_actor": ("kResourceSearchFocusActorParams", "EditorApiValueType::Object"),
             "ResourceSearch.fuzzy_search": ("kResourceSearchFuzzySearchParams", "EditorApiValueType::Object"),
             "ResourceSearch.get_stats": ("kCallerParam", "EditorApiValueType::Object"),
             "ResourceSearch.image_search": ("kResourceSearchImageSearchParams", "EditorApiValueType::Object"),
@@ -2296,7 +2284,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
                     f"{api_name} must expose one manifest-backed aggregate wrapper",
                 )
 
-        self.assertIn('"resourceSearch.focusActor"', source)
+        self.assertNotIn('"resourceSearch.focusActor"', source)
         self.assertIn('"resourceSearch.fuzzySearch"', source)
         self.assertIn('"resourceSearch.getStats"', source)
         self.assertIn('"resourceSearch.imageSearch"', source)
@@ -2315,7 +2303,7 @@ class NativeSceneToolsRpcTests(unittest.TestCase):
 
         for method in (
             "prepareIndex", "fuzzySearch", "imageSearch", "listTypes",
-            "rebuildIndex", "getStats", "markIndexDirty", "focusActor",
+            "rebuildIndex", "getStats", "markIndexDirty",
         ):
             with self.subTest(method=method):
                 self.assertIn(f"call_manifest_editor_api('resourceSearch.{method}'", resource_search_section)

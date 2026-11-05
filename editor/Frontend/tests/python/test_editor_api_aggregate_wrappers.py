@@ -38,11 +38,9 @@ class EditorApiAggregateWrapperTests(unittest.TestCase):
         for marker in (
             "getSnapshot: (sceneName = '')",
             "setActorTransform: (sceneName, actorName, transform)",
-            "setActorPhysics: (sceneName, actorName, physics)",
-            "setActorState: (sceneName, actorName, state)",
             "saveActor: (sceneName, actorName, session)",
             "selectModelFile: (sceneName, actorName, fileType = 'model')",
-            "setActorCameraLock: (sceneName, actorName, cameraLock)",
+            "setActorProperties: (sceneName, actorName, patch)",
             "capture: (sceneName, cameraName, camera, outputPath)",
             "setCameraPose: (sceneName, cameraName, camera)",
         ):
