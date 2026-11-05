@@ -1,9 +1,10 @@
 export const indexActorsByHandle = (actors = []) => {
   const index = new Map();
   for (const actor of actors) {
-    const handle = Number(actor?.handle || 0);
-    if (!Number.isFinite(handle) || handle <= 0) continue;
-    index.set(handle, {
+    const guid = String(actor?.actor_guid || actor?.guid || '').trim();
+    if (!guid) continue;
+    index.set(guid, {
+      actor_guid: guid,
       name: actor.name,
       type: actor.type || actor.actor_type || 'actor',
     });

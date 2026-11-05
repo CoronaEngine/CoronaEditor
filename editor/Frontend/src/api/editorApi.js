@@ -460,7 +460,6 @@ const editorApiStatic = {
     onActorChanged: (callback) => register_manifest_editor_api_callback('events.onActorChanged', callback),
     onActorSelectionChanged: (callback) => register_manifest_editor_api_callback('events.onActorSelectionChanged', callback),
     onActorTransformUpdated: (callback) => register_manifest_editor_api_callback('events.onActorTransformUpdated', callback),
-    onViewportGizmoPointerResult: (callback) => register_manifest_editor_api_callback('events.onViewportGizmoPointerResult', callback),
     onNetworkActorDeleteSyncBroadcastRequested: (callback) => register_manifest_editor_api_callback('events.onNetworkActorDeleteSyncBroadcastRequested', callback),
     onNetworkActorOwnershipClaimed: (callback) => register_manifest_editor_api_callback('events.onNetworkActorOwnershipClaimed', callback),
     onNetworkActorStateSyncBroadcastRequested: (callback) => register_manifest_editor_api_callback('events.onNetworkActorStateSyncBroadcastRequested', callback),
@@ -599,7 +598,6 @@ const editorApiStatic = {
     readActor: (session, actor) => call_manifest_editor_api('scene.readActor', [{ archive_session: session, actor }]),
     readTransforms: (session, actors) => call_manifest_editor_api('scene.readTransforms', [{ archive_session: session, actors }]),
     readArchive: session => call_manifest_editor_api('scene.readArchive', [{ archive_session: session }]),
-    takeViewportResults: session => call_manifest_editor_api('scene.takeViewportResults', [{ archive_session: session }]),
     getActor: async (sceneName, actorName, session) => {
       if (!session) {
         const state = await editorApi.scene.readActive();
@@ -621,6 +619,10 @@ const editorApiStatic = {
   viewport: {
     pick: (sceneName, cameraId, options) => window.corona.viewport.pick(sceneName, cameraId, options),
     configure: (sceneName, cameraId, patch) => window.corona.viewport.configure(sceneName, cameraId, patch),
+  },
+  gizmo: {
+    setTarget: (sceneId, cameraId, options) => window.corona.gizmo.setTarget(sceneId, cameraId, options),
+    pointer: (sceneId, cameraId, options) => window.corona.gizmo.pointer(sceneId, cameraId, options),
   },
   input: {
     dispatch: (sceneName, cameraId, event) => window.corona.input.dispatch(sceneName, cameraId, event),

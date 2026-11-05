@@ -240,7 +240,6 @@ let scratchMouseMoveFrame = 0;
 let pendingScratchMouseMove = null;
 let actorPickIndex = new Map();
 let actorSelectionCallbackToken = null;
-let gizmoPointerResultCallbackToken = null;
 let pendingScratchClick = null;
 let gizmoDownRequestId = '';
 let gizmoDownPointerId = null;
@@ -554,13 +553,18 @@ const cameraViewPickController = createViewportPickController({
 });
 
 const viewportGizmoController = createViewportGizmoController({
-  getBridge: () => window.coronaBridge,
+  getApi: () => editorApi,
   getCameraBinding: () => ({
     sceneId,
-    cameraHandle: camera.value?.handle,
+    cameraId,
+    archiveSession: camera.value?.archive_session,
   }),
   getHitRect: getCameraViewHitRect,
   getRenderRect: getCameraRenderRect,
+  onResult: result => {
+    if (result.requestId === gizmoDownRequestId && result.consumed) gizmoDownConsumed = true;
+    if (result.status === 'ended' || result.status === 'cancelled') { gizmoDownRequestId = ''; gizmoDownPointerId = null; }
+  },
 });
 
 const refreshCameraViewActorPickIndex = async () => {
@@ -572,8 +576,8 @@ const refreshCameraViewActorPickIndex = async () => {
 };
 
 const findActorPickEntryByName = (actorName) => {
-  for (const [handle, actorEntry] of actorPickIndex.entries()) {
-    if (actorEntry?.name === actorName) return { handle, ...actorEntry };
+  for (const [, actorEntry] of actorPickIndex.entries()) {
+    if (actorEntry?.name === actorName) return actorEntry;
   }
   return null;
 };
@@ -585,7 +589,7 @@ const syncViewportGizmoSelection = async (payload = {}) => {
   if (coronaEventBus.modelNodeSelection) { viewportGizmoController.clearTarget(); return; }
   const ownsGizmo = isViewportGizmoSelectionOwner({
     viewportScope: 'cameraView',
-    cameraHandle: camera.value?.opaque_handle,
+    cameraId,
     selection: payload,
   });
   if (!ownsGizmo) {
@@ -604,8 +608,8 @@ const syncViewportGizmoSelection = async (payload = {}) => {
     await refreshCameraViewActorPickIndex().catch(() => false);
     entry = findActorPickEntryByName(actorName);
   }
-  if (entry?.handle && !coronaEventBus.modelNodeSelection) {
-    viewportGizmoController.setTarget({ handle: entry.handle, name: actorName });
+  if (entry?.actor_guid && !coronaEventBus.modelNodeSelection) {
+    viewportGizmoController.setTarget({ actor_guid: entry.actor_guid, name: actorName });
   } else {
     viewportGizmoController.clearTarget();
   }
@@ -1030,17 +1034,6 @@ const handleCameraViewActorPickResult = (payload, result) => {
   finishCameraViewClickFromPick(payload, result);
 };
 
-const handleViewportGizmoPointerResult = (payload = {}) => {
-  const result = viewportGizmoController.handleResult(payload);
-  if (payload.requestId === gizmoDownRequestId && payload.consumed) {
-    gizmoDownConsumed = true;
-  }
-  if (result.status === 'ended' || result.status === 'cancelled') {
-    gizmoDownRequestId = '';
-    gizmoDownPointerId = null;
-  }
-};
-
 const forwardScratchMouse = (eventType, event) => {
   const snapshot = { clientX: event.clientX, clientY: event.clientY, button: event.button };
   if (eventType !== 'move') { sendScratchMouse(eventType, snapshot); return; }
@@ -1198,8 +1191,6 @@ onMounted(async () => {
     await loadCamera();
     await refreshCameraViewActorPickIndex().catch(() => false);
     actorSelectionCallbackToken = await editorApi.scene.observe('selection', syncViewportGizmoSelection);
-    gizmoPointerResultCallbackToken =
-      await editorApi.scene.observe('viewportGizmoPointerResult', handleViewportGizmoPointerResult);
     syncViewportUiMode();
     await syncWindowSize(true);
   } catch (error) {
@@ -1236,10 +1227,6 @@ onBeforeUnmount(() => {
   if (actorSelectionCallbackToken) {
     editorApi.off(actorSelectionCallbackToken).catch(() => {});
     actorSelectionCallbackToken = null;
-  }
-  if (gizmoPointerResultCallbackToken) {
-    editorApi.off(gizmoPointerResultCallbackToken).catch(() => {});
-    gizmoPointerResultCallbackToken = null;
   }
   window.clearTimeout(resizeTimer);
   window.clearInterval(scriptInputTimer);
