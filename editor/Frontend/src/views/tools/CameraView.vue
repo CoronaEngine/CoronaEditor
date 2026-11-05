@@ -611,11 +611,11 @@ const syncViewportGizmoSelection = async (payload = {}) => {
 };
 
 const applyViewportUiCalibration = () => {
-  viewportUiCalibrationStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: camera.value?.handle,
+  viewportUiCalibrationStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId, cameraId, archiveSession: camera.value?.archive_session,
     calibration: viewportUiCalibrationStore.get(viewportUiCalibrationDescriptor),
-  });
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
 };
 
 const syncViewportUiCalibration = () => {
@@ -626,11 +626,11 @@ const syncViewportUiCalibration = () => {
 
 const syncViewportUiMode = () => {
   viewportUiMode.value = viewportUiModeStore.get(viewportUiDescriptor());
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: camera.value?.handle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId, cameraId, archiveSession: camera.value?.archive_session,
     mode: viewportUiMode.value,
-  });
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   if (viewportUiMode.value !== 'stereo3d') {
     viewportUiPointerController.hide();
   }
@@ -639,11 +639,11 @@ const syncViewportUiMode = () => {
 
 const selectViewportUiMode = (mode) => {
   viewportUiMode.value = viewportUiModeStore.set(viewportUiDescriptor(), mode);
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: camera.value?.handle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId, cameraId, archiveSession: camera.value?.archive_session,
     mode: viewportUiMode.value,
-  });
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   if (viewportUiMode.value !== 'stereo3d') {
     viewportUiPointerController.hide();
   }

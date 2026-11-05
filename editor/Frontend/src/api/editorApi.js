@@ -622,6 +622,7 @@ const editorApiStatic = {
     setEnvironment: (sceneName, patch) => window.corona.scene.setEnvironment(sceneName, patch),
   },
   viewport: {
+    configure: (sceneName, cameraId, patch) => window.corona.viewport.configure(sceneName, cameraId, patch),
   },
   scripts: {
     getStatus: () => call_manifest_editor_api('scripts.getStatus', []),
