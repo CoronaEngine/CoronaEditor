@@ -141,3 +141,31 @@ test('environment preserves native scope failures without retrying granular mani
   await assert.rejects(editorApi.scene.setEnvironment('scene.ini', { archive_session: 'old', grid: { enabled: false } }),
     error => error === failure);
 });
+
+test('screenshot uses one raw scoped V8 operation for explicit paths and interactive capture', async t => {
+  const { native } = nativeScene(t);
+  const calls = [];
+  const result = { status: 'success', archive_session: 'archive', scene: 'scene.ini', camera_id: 'camera-guid', path: '图.png' };
+  native.captureScreenshot = async (...args) => { calls.push(args); return result; };
+  const stringify = JSON.stringify, parse = JSON.parse;
+  t.after(() => { JSON.stringify = stringify; JSON.parse = parse; });
+  JSON.stringify = JSON.parse = () => { throw new Error('JSON screenshot transport is forbidden'); };
+  const options = { archive_session: 'archive', path: '图.png' };
+  assert.equal(await editorApi.scene.captureScreenshot('scene.ini', 'camera-guid', options), result);
+  const scope = { archive_session: 'archive' };
+  assert.equal(await editorApi.scene.captureScreenshot('scene.ini', 'camera-guid', scope), result);
+  assert.deepEqual(calls, [['scene.ini', 'camera-guid', options], ['scene.ini', 'camera-guid', scope]]);
+  assert.equal('selectScreenshotPath' in editorApi.sceneTools, false);
+  assert.equal('saveScreenshot' in editorApi.sceneTools, false);
+  assert.equal('capture' in editorApi.viewport, false);
+});
+
+test('screenshot cancellation and native errors do not retry or invoke an old picker', async t => {
+  const { native } = nativeScene(t);
+  const canceled = { status: 'canceled', path: '' };
+  native.captureScreenshot = async () => canceled;
+  assert.equal(await editorApi.scene.captureScreenshot('scene.ini', 'camera-guid', { archive_session: 'archive' }), canceled);
+  const failure = Object.assign(new Error('old archive'), { code: 'PROJECT_CONTEXT_CHANGED' });
+  native.captureScreenshot = () => Promise.reject(failure);
+  await assert.rejects(editorApi.scene.captureScreenshot('scene.ini', 'camera-guid', { archive_session: 'old' }), error => error === failure);
+});

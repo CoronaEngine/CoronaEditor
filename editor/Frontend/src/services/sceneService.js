@@ -8,10 +8,8 @@ export const sceneService = {
     editorApi.sceneTools.renameActor(sceneName, actorName, name),
   getEnvironment: (sceneName, scope) => editorApi.scene.getEnvironment(sceneName, scope),
   setEnvironment: (sceneName, patch) => editorApi.scene.setEnvironment(sceneName, patch),
-  selectScreenshotPath: (sceneName, cameraName) =>
-    editorApi.sceneTools.selectScreenshotPath(sceneName, cameraName),
-  saveScreenshot: (sceneName, path, cameraName) =>
-    editorApi.sceneTools.saveScreenshot(sceneName, path, cameraName),
+  captureScreenshot: (sceneName, cameraId, options) =>
+    editorApi.scene.captureScreenshot(sceneName, cameraId, options),
   setOutputMode: (sceneName, cameraName, mode) =>
     editorApi.sceneTools.setOutputMode(sceneName, cameraName, mode),
   getOutputMode: (sceneName, cameraName) =>

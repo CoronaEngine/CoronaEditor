@@ -719,9 +719,7 @@ const scheduleWindowSizeSync = () => {
 
 const takeScreenshot = async () => {
   try {
-    const selected = unwrap(await editorApi.sceneTools.selectScreenshotPath(sceneId, cameraId));
-    if (selected?.status === 'canceled' || !selected?.path) return;
-    await editorApi.sceneTools.saveScreenshot(sceneId, selected.path, cameraId);
+    await editorApi.scene.captureScreenshot(sceneId, cameraId, { archive_session: camera.value?.archive_session });
   } catch (error) {
     errorText.value = error.message;
   }

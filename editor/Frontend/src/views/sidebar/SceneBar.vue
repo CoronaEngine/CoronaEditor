@@ -848,26 +848,11 @@ const getTargetCameraName = () => {
 
 const TakeScreenshot = async () => {
   try {
-    const cameraName = getTargetCameraName();
-    const selectResult = await editorApi.sceneTools.selectScreenshotPath(
-      currentSceneName.value,
-      cameraName
-    );
-    const selectPayload = selectResult?.data ?? selectResult;
-
-    if (!selectPayload || selectPayload.status === 'canceled' || !selectPayload.path) {
-      return;
-    }
-
-    const result = await editorApi.sceneTools.saveScreenshot(
-      currentSceneName.value,
-      selectPayload.path,
-      cameraName
-    );
-    const payload = result?.data ?? result;
-    if (result?.success === false || payload?.status === 'error') {
-      logError('Screenshot failed', payload?.message || result?.error || 'unknown error');
-    }
+    const camera = getTargetCamera();
+    if (!camera?.camera_id) return;
+    await editorApi.scene.captureScreenshot(currentSceneName.value, camera.camera_id, {
+      archive_session: archiveSession.value,
+    });
   } catch (e) {
     logError('Failed to take screenshot', e);
   }
