@@ -28,24 +28,6 @@ test(`retired ${kind} listeners do not start the native viewport result poll`, a
 });
 }
 
-for (const kind of ['viewportGizmoPointerResult']) {
-  test(`${kind} still polls and delivers scoped viewport results`, async t => {
-    globalThis.document = { hidden: false };
-    t.after(() => { delete globalThis.document; });
-    const seen = [];
-    const reader = createSceneReader(async (method, scope) => {
-      if (method === 'readActive') return { archive_session: 'A' };
-      assert.equal(method, 'takeViewportResults');
-      assert.deepEqual(scope, { archive_session: 'A' });
-      return [{ kind, payload: { status: 'success', requestId: 'request' } }];
-    }, 3);
-    const token = reader.observe(kind, value => seen.push(value));
-    t.after(() => reader.off(token));
-    await until(() => seen.length > 0);
-    assert.deepEqual(seen[0], { status: 'success', requestId: 'request' });
-  });
-}
-
 test('paused windows issue no queries and resume independently', async t => {
   globalThis.document = { hidden: false };
   t.after(() => { delete globalThis.document; });

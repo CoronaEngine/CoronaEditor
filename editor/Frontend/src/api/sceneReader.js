@@ -46,9 +46,6 @@ export function createSceneReader(query, intervalMs = 180) {
           publish('transform', session + JSON.stringify(actor), { ...actor, ...scope }, epoch);
         }
       }
-      if (epoch === generation && kinds.has('viewportGizmoPointerResult')) {
-        for (const result of await query('takeViewportResults', scope)) publish(result.kind, null, result.payload, epoch);
-      }
     } catch (error) {
       // A project may have switched between the lightweight read and the scoped read.
       if (epoch === generation && !String(error).includes('PROJECT_CONTEXT_CHANGED')) console.warn('[scene read]', error);

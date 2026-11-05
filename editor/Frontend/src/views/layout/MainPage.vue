@@ -222,7 +222,6 @@ const cameraBindingState = ref({
 });
 let actorPickIndex = new Map();
 let actorSelectionCallbackToken = null;
-let gizmoPointerResultCallbackToken = null;
 let actorTransformCallbackToken = null;
 let projectOpenedCallbackToken = null;
 const actorTransformBaselines = new Map();
@@ -417,7 +416,7 @@ const handleActorSelectionForObjectDock = async (payload = {}, maybeSceneId = ''
   void seedActorTransformBaseline(resolvedSceneId, actorName);
   const ownsGizmo = isViewportGizmoSelectionOwner({
     viewportScope: 'main',
-    cameraHandle: cameraBindingState.value.cameraHandle,
+    cameraId: cameraBindingState.value.cameraId,
     selection: payload,
   });
   if (ownsGizmo) {
@@ -445,10 +444,14 @@ const viewportPickController = createViewportPickController({
 });
 
 const viewportGizmoController = createViewportGizmoController({
-  getBridge: () => window.coronaBridge,
+  getApi: () => editorApi,
   getCameraBinding: () => cameraBindingState.value,
   getHitRect: getViewportHitRect,
   getRenderRect: getViewportRenderRect,
+  onResult: result => {
+    if (result.requestId === gizmoDownRequestId && result.consumed) gizmoDownConsumed = true;
+    if (result.status === 'ended' || result.status === 'cancelled') { gizmoDownRequestId = ''; gizmoDownPointerId = null; }
+  },
 });
 
 const handleModelNodeGizmoSelection = (identity) => { if (identity) viewportGizmoController.clearTarget(); };
@@ -1527,17 +1530,6 @@ const handleViewportPointerLeave = () => {
   viewportUiPointerController.hide();
 };
 
-const handleViewportGizmoPointerResult = (payload = {}) => {
-  const result = viewportGizmoController.handleResult(payload);
-  if (payload.requestId === gizmoDownRequestId && payload.consumed) {
-    gizmoDownConsumed = true;
-  }
-  if (result.status === 'ended' || result.status === 'cancelled') {
-    gizmoDownRequestId = '';
-    gizmoDownPointerId = null;
-  }
-};
-
 const handleMainViewportBlur = () => {
   viewportUiPointerController.hide();
   resetRealtimeCameraInput();
@@ -1845,7 +1837,7 @@ const getEditorControlsState = () => ({
   available: true,
   sceneId: currentSceneId.value || DEFAULT_SCENE_NAME,
   cameraId: cameraBindingState.value.cameraId,
-  cameraHandle: cameraBindingState.value.cameraHandle,
+    cameraId: cameraBindingState.value.cameraId,
   visionAvailable: visionAvailable.value,
   renderMode: currentMainRenderMode(),
   renderLabel: mainRenderModeLabel.value,
@@ -2009,8 +2001,6 @@ onMounted(async () => {
   if (!viewCurrent()) return;
   actorTransformCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('transform', callback), handleActorTransformForCabbage);
   if (!viewCurrent()) return;
-  gizmoPointerResultCallbackToken =
-    await subscribeWhileCurrent(callback => editorApi.scene.observe('viewportGizmoPointerResult', callback), handleViewportGizmoPointerResult);
     if (!viewCurrent()) return;
   coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
 
@@ -2075,12 +2065,6 @@ onUnmounted(() => {
       logError('Failed to unregister actor selection callback', error);
     });
     actorSelectionCallbackToken = null;
-  }
-  if (gizmoPointerResultCallbackToken) {
-    editorApi.off(gizmoPointerResultCallbackToken).catch((error) => {
-      logError('Failed to unregister viewport gizmo callback', error);
-    });
-    gizmoPointerResultCallbackToken = null;
   }
   if (actorTransformCallbackToken) {
     editorApi.off(actorTransformCallbackToken).catch((error) => {
