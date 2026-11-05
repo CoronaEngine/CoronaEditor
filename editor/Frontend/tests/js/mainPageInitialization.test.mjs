@@ -63,7 +63,6 @@ function mountMainPage(t, visionMode = 'path_tracing') {
     setInterval: () => ++sequence, clearInterval: noop,
     setTimeout: () => ++sequence, clearTimeout: noop,
     coronaBridge: {
-      cameraMove: (...args) => { calls.push(['cameraMove', ...args]); return true; },
       setCameraViewport: (...args) => { calls.push(['viewport', ...args]); return true; },
       setViewportUiMode: () => true,
       setViewportUiCalibration: (...args) => { calls.push(['calibration', ...args]); return true; },
@@ -84,6 +83,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
       listCameraViews: async () => ({ data: { cameras: [] } }),
     },
     scene: { observe: async () => -1,
+      setCameraProperties: async (...args) => { calls.push(['cameraWrite', ...args]); return {}; },
       readActive: async () => ({ archive_session: 'main-archive', scene: 'scene_v3.xml' }),
       getEnvironment: async (...args) => {
         calls.push(['environmentRead', ...args]);
@@ -96,7 +96,7 @@ function mountMainPage(t, visionMode = 'path_tracing') {
       calls.push(['snapshot', scene]);
       assert.equal(scene, 'scene_v3.xml');
       return { data: { scene, active_camera_name: 'KitchenCamera', actors: [], cameras: [{
-        name: 'KitchenCamera', camera_id: 'camera-1', handle: 42,
+        name: 'KitchenCamera', camera_id: 'camera-1', archive_session: 'main-archive', handle: 42,
         position: [0, 1, -5], forward: [0, 0, 1], world_up: [0, 1, 0], fov: 45,
         render_backend: 'native', vision_render_mode: visionMode,
         vision_accumulation: false, vision_denoise: true, vision_denoiser: 'reblur',
@@ -196,12 +196,12 @@ test('applied focus synchronizes only the matching native camera without resubmi
   const pose = { archive_session: 'main-archive', scene: binding.sceneId, camera: {
     camera_id: binding.cameraId, position: [4, 5, -8], forward: [0, 0, 1], world_up: [0, 1, 0], fov: 55,
   } };
-  const submissions = h.calls.filter(call => call[0] === 'cameraMove').length;
+  const submissions = h.calls.filter(call => call[0] === 'cameraWrite').length;
   // An actual pending movement frame must also be canceled by an applied pose.
   h.page.scheduleCameraUpdate();
   assert.equal(h.page.onCameraPoseApplied(pose), true);
   h.flushFrames();
-  assert.equal(h.calls.filter(call => call[0] === 'cameraMove').length, submissions);
+  assert.equal(h.calls.filter(call => call[0] === 'cameraWrite').length, submissions);
   assert.deepEqual(h.page.cameraState.value.position, [4, 5, -8]);
   assert.deepEqual(h.page.cameraBindingState.value, binding);
   for (const changed of [{ archive_session: 'old' }, { scene: 'other.ini' },

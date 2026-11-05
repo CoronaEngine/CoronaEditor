@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { ref, reactive, computed } from 'vue';
+import { ref, reactive } from 'vue';
 import { babelParse, parse } from 'vue/compiler-sfc';
 import { cameraMovementKey, createViewportCameraController } from '../../src/utils/viewportCameraController.js';
 import { normalizeVisionRenderMode, visionAccumulationFromCamera, visionDenoiseFromCamera, visionStablePlanesFromCamera, visionDenoiserFromCamera } from '../../src/utils/visionRenderModes.js';
@@ -49,12 +49,12 @@ const makeHost = new Function('deps', `
 const viewportTarget = {};
 const input = (props = {}) => ({ target: viewportTarget, preventDefault() {}, stopPropagation() {}, ...props });
 const snapshot = (handle = 12, position = [0, 0, 0]) => ({ status: 'success', scene: 'scene.ini', active_camera_name: 'main', cameras: [
-  { handle, name: 'main', position, forward: [0, 0, 1], world_up: [0, 1, 0], fov: 60 },
+  { handle, name: 'main', camera_id: 'main-id', archive_session: 'host-archive', position, forward: [0, 0, 1], world_up: [0, 1, 0], fov: 60 },
 ] });
 function mountCreative(t, { native = true } = {}) {
   let current = true, time = 0, id = 0;
   const frames = new Map(), calls = [], records = [], scratch = [];
-  const window = native ? { coronaBridge: { cameraMove: (...args) => calls.push(args) } } : {};
+  const window = native ? { coronaBridge: {} } : {};
   const document = { hidden: false, getElementById: () => null };
   const clock = {
     requestFrame: callback => { frames.set(++id, callback); return id; },
@@ -65,7 +65,9 @@ function mountCreative(t, { native = true } = {}) {
     ref, reactive, cameraMovementKey, normalizeVisionRenderMode, visionAccumulationFromCamera, visionDenoiseFromCamera, visionStablePlanesFromCamera, visionDenoiserFromCamera,
     createViewportCameraController: options => createViewportCameraController({ ...options, ...clock }),
     window, document, viewCurrent: () => current,
-    editorApi: { scripts: Object.fromEntries(['sendKeyEvent', 'sendKeyUpEvent', 'sendMouseEvent']
+    editorApi: { scene: { setCameraProperties: async (scene, camera, patch) => {
+      if (native) calls.push([scene, camera, patch]);
+    } }, scripts: Object.fromEntries(['sendKeyEvent', 'sendKeyUpEvent', 'sendMouseEvent']
       .map(name => [name, async (...args) => scratch.push([name, ...args])])) },
     cabbageContextService: { recordEvent: async record => records.push(record) },
     viewportGizmoController: { isDragging: () => false, cancel() {} },
@@ -92,7 +94,9 @@ test('creative binds native snapshots with a string scene route and optional env
     assert.equal(p.cameraBindingState.value.cameraHandle, 25);
     assert.equal(p.cameraBindingState.value.sceneId, native.scene);
     assert.deepEqual(p.cameraState.value.position, [1, 2, 3]);
-    assert.deepEqual(h.calls.at(-1).slice(0, 2), [25, [1, 2, 3]]);
+    assert.deepEqual(h.calls.at(-1), [native.scene, 'main-id', {
+      archive_session: 'host-archive', position: [1, 2, 3], forward: [0, 0, 1], world_up: [0, 1, 0], fov: 60,
+    }]);
   }
 });
 
@@ -126,7 +130,7 @@ test('creative host rebinding, focus loss and invalidation cancel old movement',
   const late = [...h.frames.values()][0];
   p.applySceneSnapshot('next.ini', snapshot(25, [5, 0, 0]), { preservePose: true });
   late(50); h.step(50);
-  assert.deepEqual(h.calls.map(call => call.slice(0, 2)), [[25, [5, 0, 0]]]);
+  assert.deepEqual(h.calls.map(call => [call[0], call[1], call[2].position]), [['next.ini', 'main-id', [5, 0, 0]]]);
   assert.equal(p.cameraControls.isInputActive(), false);
   for (const stop of [() => p.handleMainViewportBlur(), () => {
     h.document.hidden = true; p.handleMainViewportVisibility();
@@ -169,4 +173,16 @@ test('creative right-drag analytics and native key authority remain intact', t =
   p.handleKeyDown(input({ code: 'KeyW', key: 'w' })); h.step(50);
   p.handleKeyUp(input({ code: 'KeyW', key: 'w' }));
   assert.equal(h.scratch.length, 0);
+});
+
+test('creative camera rebinding uses archive identity even when native handles are reused', t => {
+  const h = mountCreative(t), p = h.page; h.step(0);
+  p.handleKeyDown(input({ code: 'KeyW', key: 'w' }));
+  const next = snapshot(12, [5, 0, 0]);
+  next.cameras[0].archive_session = 'new-archive';
+  p.applySceneSnapshot('scene.ini', next, { preservePose: true });
+  assert.equal(p.cameraControls.isInputActive(), false);
+  h.step(50);
+  assert.equal(h.calls.at(-1)[2].archive_session, 'new-archive');
+  assert.deepEqual(h.calls.at(-1)[2].position, [5, 0, 0]);
 });

@@ -217,6 +217,7 @@ const cameraBindingState = ref({
   cameraId: null,
   cameraName: null,
   cameraHandle: null,
+  archiveSession: '',
 });
 let actorPickIndex = new Map();
 let actorPickResultCallbackToken = null;
@@ -1096,6 +1097,7 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
       cameraId: null,
       cameraName: null,
       cameraHandle: null,
+      archiveSession: '',
     };
     return;
   }
@@ -1119,10 +1121,13 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
 
   const nextHandle = activeCamera?.handle ?? activeCamera?.camera_handle ?? null;
   const bindingChanged = cameraBindingState.value.sceneId !== normalizedSceneId
-    || cameraBindingState.value.cameraHandle !== nextHandle;
+    || cameraBindingState.value.cameraHandle !== nextHandle
+    || cameraBindingState.value.cameraId !== (activeCamera?.camera_id ?? activeCamera?.id ?? null)
+    || cameraBindingState.value.archiveSession !== (activeCamera?.archive_session || snapshot.archive_session || '');
   if (bindingChanged) resetRealtimeCameraInput();
   cameraBindingState.value = {
     sceneId: normalizedSceneId,
+    archiveSession: activeCamera?.archive_session || snapshot.archive_session || '',
     cameraId: activeCamera?.camera_id ?? activeCamera?.id ?? null,
     cameraName: activeCameraName,
     cameraHandle: activeCamera?.handle ?? activeCamera?.camera_handle ?? null,
@@ -1719,34 +1724,24 @@ const sendCameraUpdateFast = () => {
   // During Blockly/node-graph execution the editor must not publish camera
   // poses. Keyboard/mouse events are still sent to Scratch by their handlers.
   if (isEditorInputLocked()) return true;
-  const handle = cameraBindingState.value.cameraHandle;
-  if (!handle) return false;
-  const bridge = window.coronaBridge;
-  if (!bridge || typeof bridge.cameraMove !== 'function') {
-    if (!window._coronaBridgeWarned) {
-      window._coronaBridgeWarned = true;
-      console.warn(
-        '[Camera] coronaBridge 缺失或 cameraMove 不可用，' +
-        'CEF 子进程可能未运行。快速通道摄像头更新已禁用。'
-      );
-    }
-    return false;
-  }
+  const { sceneId, cameraId, archiveSession } = cameraBindingState.value;
+  if (!sceneId || !cameraId || !archiveSession) return false;
   try {
-    bridge.cameraMove(
-      handle,
-      [...cameraState.value.position],
-      [...cameraState.value.forward],
-      [...cameraState.value.up],
-      cameraState.value.fov
-    );
+    editorApi.scene.setCameraProperties(sceneId, cameraId, {
+      archive_session: archiveSession,
+      position: [...cameraState.value.position],
+      forward: [...cameraState.value.forward],
+      world_up: [...cameraState.value.up],
+      fov: cameraState.value.fov,
+    }).catch(error => {
+      if (viewCurrent() && archiveSession === cameraBindingState.value.archiveSession)
+        console.warn('[Camera] Native camera update failed', error);
+    });
     return true;
-  } catch (e) {
+  } catch {
     return false;
   }
 };
-
-/** 发送当前 cameraState 到引擎——已移除，全部走快速通道 */
 
 const handleCameraMove = (direction) => cameraControls.move(direction);
 

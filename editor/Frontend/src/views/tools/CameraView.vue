@@ -317,7 +317,7 @@ const renameCamera = async () => {
   if (!camera.value || !cameraName.value.trim() || cameraName.value === camera.value.name) return;
   try {
     const result = unwrap(await editorApi.sceneTools.renameCameraView(sceneId, cameraId, cameraName.value.trim()));
-    camera.value = result.camera;
+    Object.assign(camera.value, result.camera);
     cameraName.value = result.camera.name;
   } catch (error) {
     errorText.value = error.message;
@@ -660,7 +660,8 @@ const saveSettings = async () => {
   try {
     const width = Math.max(Number(renderWidth.value) || 960, 64);
     const height = Math.max(Number(renderHeight.value) || 540, 64);
-    const result = unwrap(await editorApi.sceneTools.updateCameraView(sceneId, cameraId, {
+    const result = unwrap(await editorApi.scene.setCameraProperties(sceneId, cameraId, {
+      archive_session: camera.value?.archive_session,
       view_open: true,
       move_speed: Math.max(Number(moveSpeed.value) || 1, 0.01),
       width,
@@ -668,7 +669,7 @@ const saveSettings = async () => {
       view_width: width,
       view_height: height,
     }));
-    camera.value = result.camera;
+    Object.assign(camera.value, result.camera);
     renderWidth.value = result.camera.width || width;
     renderHeight.value = result.camera.height || height;
     await appService.resizeThisCameraView(
@@ -698,7 +699,8 @@ const syncWindowSize = async (force = false) => {
   renderWidth.value = width;
   renderHeight.value = height;
   try {
-    const result = unwrap(await editorApi.sceneTools.updateCameraView(sceneId, cameraId, {
+    const result = unwrap(await editorApi.scene.setCameraProperties(sceneId, cameraId, {
+      archive_session: camera.value?.archive_session,
       view_open: true,
       width,
       height,
@@ -706,7 +708,7 @@ const syncWindowSize = async (force = false) => {
       view_height: height,
       move_speed: Math.max(Number(moveSpeed.value) || 1, 0.01),
     }));
-    camera.value = result.camera;
+    Object.assign(camera.value, result.camera);
   } catch (error) {
     errorText.value = error.message;
   }
@@ -801,15 +803,14 @@ const flushPose = () => {
   // pose while a node graph/game preview owns keyboard and mouse input.
   if (isEditorInputLocked()) return;
   const item = camera.value;
-  const bridge = window.coronaBridge;
-  if (!item || !bridge || typeof bridge.cameraMove !== 'function') return;
-  bridge.cameraMove(
-    item.handle,
-    Array.from(item.position),
-    Array.from(item.forward),
-    Array.from(item.world_up),
-    item.fov,
-  );
+  if (!item?.archive_session) return;
+  editorApi.scene.setCameraProperties(sceneId, cameraId, {
+    archive_session: item.archive_session,
+    position: Array.from(item.position), forward: Array.from(item.forward),
+    world_up: Array.from(item.world_up), fov: item.fov,
+  }).catch(error => {
+    if (camera.value?.archive_session === item.archive_session) errorText.value = error.message;
+  });
   lastPosePublishTime = performance.now();
 };
 

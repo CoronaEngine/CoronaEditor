@@ -616,13 +616,12 @@ const editorApiStatic = {
     setActorProperties: (sceneName, actorName, patch) =>
       window.corona.scene.setActorProperties(sceneName, actorName, patch),
     focusActor: (sceneName, actorName, cameraId, scope) => window.corona.scene.focusActor(sceneName, actorName, cameraId, scope),
+    setCameraProperties: (sceneName, cameraId, patch) => window.corona.scene.setCameraProperties(sceneName, cameraId, patch),
     captureScreenshot: (sceneName, cameraId, options) => window.corona.scene.captureScreenshot(sceneName, cameraId, options),
     getEnvironment: (sceneName, scope) => window.corona.scene.getEnvironment(sceneName, scope),
     setEnvironment: (sceneName, patch) => window.corona.scene.setEnvironment(sceneName, patch),
   },
   viewport: {
-    setCameraPose: (sceneName, cameraName, camera) =>
-      call_manifest_editor_api('viewport.setCameraPose', [sceneName, cameraName, camera]),
   },
   scripts: {
     getStatus: () => call_manifest_editor_api('scripts.getStatus', []),
@@ -698,8 +697,6 @@ const editorApiStatic = {
       call_manifest_editor_api('sceneTools.renameCameraView', [sceneName, cameraId, name]),
     listCameraViews: (sceneName) =>
       call_manifest_editor_api('sceneTools.listCameraViews', [sceneName]),
-    updateCameraView: (sceneName, cameraId, state) =>
-      call_manifest_editor_api('sceneTools.updateCameraView', [sceneName, cameraId, state]),
     deleteCamera: (sceneName, cameraId) =>
       call_manifest_editor_api('sceneTools.deleteCamera', [sceneName, cameraId]),
     setOutputMode: (sceneName, cameraName, mode) =>
