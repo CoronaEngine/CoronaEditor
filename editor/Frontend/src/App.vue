@@ -34,6 +34,7 @@ function closeNativePanel() { void appService.closeThisTab('').catch(error => co
 
 let appUnmounted = false;
 let projectOpenedToken = null;
+let observedProjectSession = '';
 let refreshRevision = 0;
 let preparationRevision = 0;
 let lastReadyProjectKey = '';
@@ -147,7 +148,7 @@ function forwardScratchKey(event, released = false) {
 
   event[SCRATCH_KEY_FORWARDED] = true;
   if (released) {
-    editorApi.scratch.sendKeyUpEvent(code, displayKey).catch(() => {});
+    editorApi.scripts.sendKeyUpEvent(code, displayKey).catch(() => {});
     return;
   }
   const modifiers = [
@@ -155,14 +156,7 @@ function forwardScratchKey(event, released = false) {
     event.shiftKey ? 'Shift' : '',
     event.altKey ? 'Alt' : '',
   ].filter(Boolean).join(',');
-  editorApi.scratch.sendKeyEvent(code, modifiers, displayKey).catch(() => {});
-}
-
-function isGamePreviewActive() {
-  const preview = window.__coronaGamePreviewState || {};
-  return ['starting', 'running', 'stopping'].includes(preview.status)
-    || Number(preview.runningCount ?? preview.running_count ?? 0) > 0
-    || Boolean(preview.hasSnapshot ?? preview.has_snapshot);
+  editorApi.scripts.sendKeyEvent(code, modifiers, displayKey).catch(() => {});
 }
 
 function isGameplayKey(event) {
@@ -175,9 +169,9 @@ function isGameplayKey(event) {
 }
 
 function consumeNativeGameplayDomEvent(event) {
-  if (!isGamePreviewActive() || isEditableTarget(event.target) || !isGameplayKey(event)) return;
+  if (!window.__coronaEditorInputLocks?.has('node_graph') || isEditableTarget(event.target) || !isGameplayKey(event)) return;
   // The native SDL event still reaches Scratch. Suppress only the mirrored DOM
-  // event so Space cannot click the still-focused preview button and WASD does
+  // event so Space cannot click the still-focused run button and WASD does
   // not trigger editor/browser shortcuts while a game is running.
   event.preventDefault();
   event.stopPropagation();
@@ -251,8 +245,10 @@ onMounted(() => {
   window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
   window.addEventListener('storage', onProjectStorageChanged);
   window.addEventListener('storage', onWindowPolicyChanged);
-  void editorApi.events.onProjectOpened((payload) => {
-    void refreshWorldMode(payload?.path || '', true);
+  void editorApi.scene.observe('project', (payload) => {
+    const reopened = Boolean(observedProjectSession) && observedProjectSession !== payload.archive_session;
+    observedProjectSession = payload.archive_session;
+    void refreshWorldMode(payload.path, reopened);
   }).then((token) => {
     if (appUnmounted) return editorApi.off(token);
     projectOpenedToken = token;

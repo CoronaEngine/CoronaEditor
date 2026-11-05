@@ -22,19 +22,19 @@ def test_script_runtime_has_a_local_boundary_inventory():
         "受限角色脚本运行时",
         "Blockly/Scratch",
         "manifest adapter",
-        "生成脚本 runner",
-        "Scripts/blockly",
-        "runtime/generated",
+        "scripts.runFile",
+        "Scripts/files",
+        "requestId",
         "编辑器公共 API",
-        "删除条件",
+        "runId",
     ):
         assert marker in source
     for path in (
-        "engine/",
-        "blockly/",
+        "file_api.py",
+        "scene_state.py",
         "manifest_adapter.py",
         "native_engine_adapter.py",
-        "runner.py",
+        "file_runner.py",
     ):
         assert path in source
 
@@ -43,12 +43,12 @@ def test_script_runtime_has_explicit_restricted_entrypoints():
     manifest_adapter = (SCRIPT_RUNTIME_ROOT / "manifest_adapter.py").read_text(
         encoding="utf-8"
     )
-    runner = (SCRIPT_RUNTIME_ROOT / "runner.py").read_text(encoding="utf-8")
+    runner = (SCRIPT_RUNTIME_ROOT / "file_runner.py").read_text(encoding="utf-8")
 
     assert "ScriptRuntimeEditorApi" in manifest_adapter
     assert "ScriptRuntimeSceneAdapter" in manifest_adapter
-    assert "run_generated_script" in runner
-    assert "runtime/generated" in runner
+    assert "def run_file(" in runner
+    assert "def execute_python_code(" not in runner
 
 
 def test_script_runtime_does_not_import_editor_plugins_or_legacy_backend():
@@ -67,7 +67,7 @@ def test_script_runtime_does_not_import_editor_plugins_or_legacy_backend():
 
 def test_script_runtime_engine_is_not_the_editor_manifest_owner():
     boundary = (SCRIPT_RUNTIME_ROOT / "BOUNDARY.md").read_text(encoding="utf-8")
-    engine = (SCRIPT_RUNTIME_ROOT / "engine" / "corona_engine.py").read_text(
+    engine = (SCRIPT_RUNTIME_ROOT / "file_runner.py").read_text(
         encoding="utf-8"
     )
 
@@ -75,12 +75,3 @@ def test_script_runtime_engine_is_not_the_editor_manifest_owner():
     assert "不得" in boundary
     assert "editorApi" not in engine
     assert "window.cefQuery" not in engine
-
-
-def test_blockly_preview_names_the_runtime_generated_output_owner_explicitly():
-    blockly = (SCRIPT_RUNTIME_ROOT / "blockly" / "main.py").read_text(
-        encoding="utf-8"
-    )
-
-    assert "generated_script_dir = core_path.generated_script_dir" in blockly
-    assert "\n    script_dir = core_path.generated_script_dir" not in blockly

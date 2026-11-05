@@ -8,30 +8,22 @@ from importlib import import_module
 from runtime.editor_host import CoronaEditor
 
 
-# Blockly's Python runtime host and generated output owner are canonical here.
-_BLOCKLY_PACKAGE = "script_runtime"
 logger = logging.getLogger(__name__)
 
 
 PYTHON_SCRIPT_SERVICES = {
     "ProjectArchive": ("plugins.ProjectArchive.main", "ProjectArchive"),
-    "AITool": ("plugins.AITool.main", "AITool"),
-    "ScratchTool": (f"{_BLOCKLY_PACKAGE}.blockly.main", "ScratchTool"),
-    "MainView": ("plugins.MainView.main", "MainView"),
-    "ProjectLauncher": ("plugins.ProjectLauncher.main", "ProjectLauncher"),
-    "FileManager": ("plugins.FileManager.main", "FileManager"),
-    "ProjectSettings": ("plugins.ProjectSettings.main", "ProjectSettings"),
-    "SceneTools": ("plugins.SceneTools.main", "SceneTools"),
+    "FileScripts": ("script_runtime.file_runner", "FileScripts"),
+    "ProjectFiles": ("runtime.archive.script_files", "ProjectFiles"),
 }
 
-CORE_PYTHON_SCRIPT_SERVICES = set()
 # Normal editor startup inventory.
 ACTIVE_PYTHON_SCRIPT_SERVICES = (
     "ProjectArchive",
-    "AITool",
-    "ScratchTool",
+    "FileScripts",
+    "ProjectFiles",
 )
-LAZY_PYTHON_SCRIPT_SERVICES = {"AITool", "ProjectArchive"}
+LAZY_PYTHON_SCRIPT_SERVICES = {"ProjectArchive"}
 _managed_services = []
 _registered_service_names = set()
 _registry_shutdown_requested = threading.Event()
@@ -382,14 +374,6 @@ def _register_python_script_services(service_names):
 
 def register_python_script_services():
     return _register_python_script_services(PYTHON_SCRIPT_SERVICES)
-
-
-def register_core_python_script_services():
-    return _register_python_script_services(
-        name
-        for name in PYTHON_SCRIPT_SERVICES
-        if name in CORE_PYTHON_SCRIPT_SERVICES
-    )
 
 
 def register_active_python_script_services():
