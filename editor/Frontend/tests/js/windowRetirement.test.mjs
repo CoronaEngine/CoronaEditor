@@ -1,5 +1,6 @@
 import { memoryStorage } from './windowSessionFixtures.mjs';
 import { getWebMessages, createWebMessages } from '../../src/api/webMessages.js';
+import { createWindowSessionState } from '../../src/services/windowSessionState.js';
 import { getNodeGraphSaves, createNodeGraphSaves, flushActiveNodeGraphs } from '../../src/services/nodeGraphSaves.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -15,7 +16,7 @@ function nativeSurface(t) {
   const sent = [], barriers = [];
   const surface = {
     corona: { window: { suspendCameraViews: sceneId => new Promise((resolve, reject) => barriers.push({ sceneId, resolve, reject })) } },
-    localStorage: memoryStorage(), sessionStorage: memoryStorage(), dispatchEvent() {} };
+    localStorage: memoryStorage(), sessionStorage: memoryStorage(), location: { hash: '#/' }, dispatchEvent() {} };
   for (const method of ['toggleCameraMaximized', 'cycleCameraWindowMode', 'toggleCameraBorderless', 'resizeCameraView', 'closeCameraView']) {
     surface.corona.window[method] = async (...args) => { sent.push([method, ...args]); return true; };
   }
@@ -76,12 +77,16 @@ test('retired camera surfaces cannot queue controls against the next creative wo
   t.mock.method(editorApi.projectSettings, 'getActiveProjectInfo', async () => ({ project_path: 'creative', mode: 'creative' }));
   await worldModeService.resolve('creative', { force: true });
   surface.location = { hash: '#/CameraView?standalone=1&uiSession=old&uiOwner=main&uiWindow=camera' };
-  surface.localStorage.setItem('corona.editorUi.policy.v1', JSON.stringify({
+  const mainMessages = createWebMessages({ scope: 'main', role: 'main', documentId: 'main' });
+  const mainState = createWindowSessionState(mainMessages, { owner: 'main', main: true });
+  mainState.write({
     enabled: true, owner: 'main', generation: 'new', revision: worldModeState.revision,
-  }));
+    records: [{ owner: 'main', id: 'camera', generation: 'new', status: 'ready', kind: 'camera' }],
+  });
+  t.after(() => { mainState.dispose(); mainMessages.dispose(); });
   for (const method of ['toggleMaximizeThisCameraView', 'cycleThisCameraViewWindowMode',
     'toggleBorderlessThisCameraView', 'resizeThisCameraView', 'closeCameraView']) {
-    await assert.rejects(appService[method](), /不允许/);
+    await assert.rejects(appService[method](), /不允许|CONTEXT_CHANGED/);
   }
   assert.equal(sent.length, 0);
 });
@@ -99,15 +104,20 @@ test('launcher and watcher save the old archive in every Web document before nat
   for (let i=0;i<100 && !enabled;i++) { await new Promise(resolve => setTimeout(resolve,5)); while(next<barriers.length) barrierReply(next++); }
   assert.equal(enabled, true); await enable;
   const messages = getWebMessages(surface);
-  const policy = JSON.parse(surface.localStorage.getItem('corona.editorUi.policy.v1'));
-  const peer = createWebMessages({ scope: policy.owner, documentId: 'node-dock', getGeneration: () => policy.generation });
+  const peer = createWebMessages({ scope: messages.scope || surface.sessionStorage.getItem('corona.editorUi.owner'), documentId: 'node-dock', getGeneration: () => generation });
+  let generation = null;
+  const state = createWindowSessionState(peer, {
+    owner: surface.sessionStorage.getItem('corona.editorUi.owner'), main: false,
+  });
+  await state.hydrate();
+  generation = state.read().generation;
   const saves = createNodeGraphSaves({ messages: peer });
   let calls = 0, opens = 0;
   saves.register({ getSession: () => 'old-archive', flush: session => {
     assert.equal(session, 'old-archive'); calls++;
     return new Promise(resolve => { release = resolve; });
   } });
-  t.after(() => { peer.dispose(); messages.dispose(); });
+  t.after(() => { state.dispose(); peer.dispose(); messages.dispose(); });
   t.mock.method(editorApi.scripts, 'getStatus', async () => ({ data: {} }));
   t.mock.method(editorApi.project, 'openProject', async () => {
     assert.equal(calls, 1); opens++; archive = 'new-archive'; return { data: { ok: true, path: 'new' } };

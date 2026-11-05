@@ -1,10 +1,8 @@
 /** Web-owned window sessions. Native Dock remains a mode-agnostic transport. */
-export const EDITOR_UI_POLICY_KEY = 'corona.editorUi.policy.v1';
-const WINDOW_PREFIX = 'corona.editorUi.window.v1:';
 const uniqueId = () => `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const unwrap = value => value?.data ?? value;
 
-export function createEditorWindowSession({ storage, send, publish, publishPolicy = () => {}, getWorld, getQuery, owner = uniqueId(),
+export function createEditorWindowSession({ state, send, publish, getWorld, getQuery, owner = uniqueId(),
   activities = { begin: () => null, end: () => {}, drain: async () => {} },
   beforeRetire = () => {},
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)), timeoutMs = 30_000 }) {
@@ -13,30 +11,31 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
   let retirementRevision = null;
   let needsRetirement = true;
   let preparationSequence = 0;
-  const read = key => JSON.parse(storage.getItem(key) || 'null');
-  const write = (key, value) => storage.setItem(key, JSON.stringify(value));
   // Surface identity must survive route changes; a secondary page never becomes
   // the policy owner simply by navigating to a URL without standalone=1.
   const surfaceQuery = new URLSearchParams(getQuery());
   const query = () => surfaceQuery;
   const standalone = () => query().get('standalone') === '1';
   const sessionOwner = () => standalone() ? query().get('uiOwner') : owner;
-  const records = () => {
-    const result = [];
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (key?.startsWith(WINDOW_PREFIX + sessionOwner() + ':')) result.push({ key, ...read(key) });
-    }
-    return result;
-  };
+  const read = () => state.read();
+  const write = value => state.write(value);
+  const hydrate = () => state.hydrate?.() || Promise.resolve(read());
+  const records = () => read().records.filter(record => record.owner === sessionOwner());
   const forget = record => {
-    storage.removeItem(record.key);
+    write({ ...read(), records: records().filter(item => item.id !== record.id) });
     record.status = 'disposed';
   };
-  const save = record => write(record.key, record);
+  const save = record => {
+    const current = read();
+    const owned = current.records.filter(item => item.owner === sessionOwner());
+    const next = owned.some(item => item.id === record.id)
+      ? owned.map(item => item.id === record.id ? record : item)
+      : [...owned, record];
+    return write({ ...current, records: next });
+  };
   const worldAllowed = () => getWorld().status === 'ready' && getWorld().mode === 'creative';
   function policy() {
-    const current = read(EDITOR_UI_POLICY_KEY);
+    const current = read();
     const record = standalone() ? ownRecord() : null;
     const valid = current?.enabled && (standalone()
       ? current.generation === query().get('uiSession') && current.owner === query().get('uiOwner')
@@ -92,15 +91,14 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
     if (standalone()) return Promise.reject(new Error('只有主窗口可以更改世界界面策略'));
     const preparation = ++preparationSequence;
     const revision = getWorld().revision;
-    const previous = read(EDITOR_UI_POLICY_KEY);
+    const previous = read();
     if (previous?.owner !== owner || previous?.revision !== revision) needsRetirement = true;
     if (!enabled || needsRetirement) {
       if (previous?.owner !== owner || previous.enabled || previous.revision !== revision) {
         // Revoke UI operations immediately, but keep the old message generation
         // alive until its archive-scoped saves and native retirement complete.
-        write(EDITOR_UI_POLICY_KEY, { owner, revision,
+        write({ ...previous, owner, revision,
           generation: previous?.owner === owner ? previous.generation : uniqueId(), enabled: false });
-        publishPolicy(read(EDITOR_UI_POLICY_KEY));
       }
       needsRetirement = true;
       if (!enabled && retirement && retirementRevision === revision) return retirement;
@@ -110,10 +108,9 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
       if (needsRetirement) await retire();
       if (enabled && preparation === preparationSequence && revision === getWorld().revision && worldAllowed()) {
         const current = policy();
-        if (!current.enabled) write(EDITOR_UI_POLICY_KEY, {
+        if (!current.enabled) write({ ...current,
           owner, revision, generation: uniqueId(), enabled: true,
         });
-        if (!current.enabled) publishPolicy(read(EDITOR_UI_POLICY_KEY));
       }
       return policy();
     });
@@ -127,9 +124,10 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
     return operation;
   }
   async function open(command) {
+    if (!state.main) await hydrate();
     const current = requirePolicy();
     const id = uniqueId();
-    const record = { key: `${WINDOW_PREFIX}${current.owner}:${id}`, id,
+    const record = { owner: current.owner, id,
       generation: current.generation, source: query().get('uiWindow'), panelId: command.panelId || '', sceneId: command.sceneId,
       kind: command.cmd === 'createCameraView' ? 'camera'
         : command.cmd.startsWith('create') ? 'panel' : 'operation', status: 'pending' };
@@ -173,10 +171,10 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
     }
   }
   function ownRecord() {
-    const current = read(EDITOR_UI_POLICY_KEY);
+    const current = read();
     const id = query().get('uiWindow');
     const sourceOwner = query().get('uiOwner') || current?.owner;
-    return id && sourceOwner ? read(`${WINDOW_PREFIX}${sourceOwner}:${id}`) : null;
+    return id && sourceOwner ? records().find(item => item.id === id && item.owner === sourceOwner) : null;
   }
   async function closeThis(panelId) {
     if (!standalone()) throw new Error('主世界窗口不能作为面板关闭');
@@ -194,7 +192,7 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
       record = ownRecord();
       if (!record) return; // The main surface already retired it.
       await drain(item => item.source === record.id);
-      const current = read(EDITOR_UI_POLICY_KEY);
+      const current = read();
       if (!current?.enabled || current.generation !== record.generation) return;
     }
     await send({ cmd: 'closeThisTab', panelId: '' });
@@ -216,5 +214,5 @@ export function createEditorWindowSession({ storage, send, publish, publishPolic
     const current = policy();
     return worldAllowed() && current.enabled && payload?.uiGeneration === current.generation;
   }
-  return { prepare, policy, open, closeThis, closeTab, broadcast, accepts };
+  return { prepare, policy, hydrate, open, closeThis, closeTab, broadcast, accepts };
 }

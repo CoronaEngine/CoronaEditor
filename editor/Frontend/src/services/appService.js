@@ -11,6 +11,7 @@ import { editorUiAllowed, worldModeState } from './worldModeService.js';
 import { createEditorWindowSession } from './editorWindowSession.js';
 import { getWebMessages } from '../api/webMessages.js';
 import { createWindowSessionActivities } from './windowSessionActivities.js';
+import { createWindowSessionState } from './windowSessionState.js';
 import { flushActiveNodeGraphs } from './nodeGraphSaves.js';
 
 const windowSessions = new WeakMap();
@@ -42,17 +43,16 @@ function session() {
       owner = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
       window.sessionStorage?.setItem('corona.editorUi.owner', owner);
     }
+    const messages = getWebMessages(surface);
+    const state = createWindowSessionState(messages, { owner, main: messages.role === 'main' });
+    messages.setGeneration(() => state.read().generation);
     controller = createEditorWindowSession({
       owner,
-      storage: window.localStorage,
-      activities: createWindowSessionActivities(getWebMessages(surface)),
+      state,
+      activities: createWindowSessionActivities(messages),
       send: sendWindowCommand,
       beforeRetire: () => flushActiveNodeGraphs(surface),
-      publish: (topic, payload) => getWebMessages(surface).emit(topic, payload),
-      publishPolicy: policy => {
-        try { return getWebMessages(surface).emit('windowSession.policyChanged', policy).catch(() => {}); }
-        catch { return Promise.resolve(); }
-      },
+      publish: (topic, payload) => messages.emit(topic, payload),
       getWorld: () => worldModeState,
       getQuery: () => new URLSearchParams((window.location?.hash || '').split('?')[1] || ''),
     });
@@ -65,7 +65,7 @@ const openEditorWindow = command => session().open(command);
 
 export const appService = {
   focusPanelTab: tabId => openEditorWindow({ cmd: 'focusPanelTab', tabId }),
-  readEditorUiPolicy: async () => session().policy(),
+  readEditorUiPolicy: async () => { await session().hydrate(); return session().policy(); },
   setEditorUiEnabled: enabled => session().prepare(enabled),
   getCurrentWindow: () => window.corona.window.getCurrent(),
   onWindowClosed: callback => window.corona.window.onClosed(callback),

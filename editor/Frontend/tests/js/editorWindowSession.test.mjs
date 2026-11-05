@@ -4,9 +4,44 @@ import { setImmediate } from 'node:timers/promises';
 import { createEditorWindowSession } from '../../src/services/editorWindowSession.js';
 import { readWorldProjectInfo } from '../../src/services/worldModeService.js';
 import { memoryStorage, deferred } from './windowSessionFixtures.mjs';
+import { createWindowSessionState } from '../../src/services/windowSessionState.js';
+
+test('window session state hydrates a detached document through Web messages', async t => {
+  const scope = crypto.randomUUID();
+  const mainMessages = (await import('../../src/api/webMessages.js')).createWebMessages({ scope, role: 'main', documentId: 'main' });
+  const dockMessages = (await import('../../src/api/webMessages.js')).createWebMessages({ scope, documentId: 'dock' });
+  t.after(() => { mainMessages.dispose(); dockMessages.dispose(); });
+  const mainState = createWindowSessionState(mainMessages, { owner: 'owner', main: true });
+  const dockState = createWindowSessionState(dockMessages, { owner: 'owner' });
+  mainState.write({ owner: 'owner', revision: 3, generation: 'generation', enabled: true,
+    records: [{ owner: 'owner', id: 'panel', status: 'ready' }] });
+  await dockState.hydrate();
+  assert.deepEqual(dockState.read(), mainState.read());
+});
 
 function harness(overrides = {}) {
   const storage = memoryStorage();
+  const makeState = () => ({
+    read: () => {
+      const policy = JSON.parse(storage.getItem('policy') || 'null') || {};
+      const records = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key?.startsWith('window:')) records.push({ key, ...JSON.parse(storage.getItem(key)) });
+      }
+      return { ...policy, records };
+    },
+    write: next => {
+      const { records = [], ...policy } = next;
+      storage.setItem('policy', JSON.stringify(policy));
+      for (let i = storage.length - 1; i >= 0; i--) {
+        const key = storage.key(i);
+        if (key?.startsWith('window:')) storage.removeItem(key);
+      }
+      for (const record of records) storage.setItem(`window:${record.owner}:${record.id}`, JSON.stringify(record));
+      return next;
+    },
+  });
   const world = { status: 'ready', mode: 'creative', revision: 1 };
   const commands = [];
   const events = [];
@@ -23,7 +58,9 @@ function harness(overrides = {}) {
     commands.push(command);
     return command.cmd.startsWith('create') ? { tab_id: ++tabId } : {};
   };
-  const options = { storage, activities: activityTracker, getWorld: () => world, send, publish: async (event, payload) => events.push({ event, payload }), getQuery: () => new URLSearchParams(),
+  const sharedState = makeState();
+  sharedState.main = true;
+  const options = { state: sharedState, storage, activities: activityTracker, getWorld: () => world, send, publish: async (event, payload) => events.push({ event, payload }), getQuery: () => new URLSearchParams(),
     wait: () => setImmediate(), ...overrides };
   const main = createEditorWindowSession(options);
   const child = command => createEditorWindowSession({ ...options,
@@ -323,7 +360,7 @@ test('retirement flushes the old Web generation before closing native windows an
   const rejected = assert.rejects(retirement, /graph save failed/);
   await setImmediate();
   assert.equal(main.policy().enabled, false);
-  const stored = JSON.parse(h.storage.getItem('corona.editorUi.policy.v1'));
+  const stored = JSON.parse(h.storage.getItem('policy'));
   assert.equal(stored.generation, oldGeneration, 'flush replies must retain their old transport generation until retirement ends');
   assert.equal(h.commands.length, 0, 'native windows must stay alive while their graph saves are pending');
   pending.reject(new Error('graph save failed'));
