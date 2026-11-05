@@ -106,7 +106,6 @@ export const projectLauncherService = {
         }
         const session = await worldModeService.resolve(activeProjectPath, { force: true });
         if (!current() || !session) return superseded();
-        window.localStorage?.setItem('corona.activeProjectPath', activeProjectPath);
         await publishProjectChanged(activeProjectPath);
         return result;
       } catch (error) {

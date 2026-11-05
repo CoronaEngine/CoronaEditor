@@ -59,6 +59,7 @@ for (const first of ['guard', 'observer']) {
       } },
       '@/utils/eventBus.js': { coronaEventBus: { on: noop, off: noop } },
       '@/services/worldSessionLifecycle.js': { notifyWorldError: error => errors.push(error) },
+      '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
     });
     const host = { addEventListener: noop, removeEventListener: noop };
     const app = makeApp(modules, host, host, () => 1, noop);

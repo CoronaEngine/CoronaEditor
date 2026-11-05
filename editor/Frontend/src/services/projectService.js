@@ -2,9 +2,10 @@
 
 import { editorApi } from '../api/editorApi.js';
 import { appService } from './appService.js';
+import { worldModeState } from './worldModeService.js';
 
 export const projectService = {
-  OnInit: (projectPath = window.localStorage?.getItem('corona.activeProjectPath') || '') =>
+  OnInit: (projectPath = worldModeState.activeProjectPath || '') =>
     editorApi.main.onInit(projectPath),
   importResourceFileByDialog: (sceneName, fileType) =>
     editorApi.main.importResourceFile(sceneName, fileType),

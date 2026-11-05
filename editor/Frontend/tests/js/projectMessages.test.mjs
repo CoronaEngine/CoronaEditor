@@ -6,6 +6,7 @@ import {
   publishProjectChanged,
   subscribeProjectChanged,
 } from '../../src/services/projectMessages.js';
+import { worldModeService, worldModeState } from '../../src/services/worldModeService.js';
 
 test('project changes use the shared Web channel across documents and unsubscribe cleanly', async t => {
   const scope = crypto.randomUUID();
@@ -23,4 +24,23 @@ test('project changes use the shared Web channel across documents and unsubscrib
   await publishProjectChanged('D:/World/Second', main);
   await delay(30);
   assert.deepEqual(received, [{ projectPath: 'D:/World/First' }]);
+});
+
+test('a receiving document commits the active project before notifying its subscribers', async t => {
+  const previousPath = worldModeState.activeProjectPath;
+  const main = createWebMessages({ scope: crypto.randomUUID(), role: 'main', documentId: 'main' });
+  t.after(() => {
+    main.dispose();
+    worldModeService.commitActiveProject(previousPath);
+  });
+  const received = [];
+  const unsubscribe = subscribeProjectChanged(value => {
+    received.push([value.projectPath, worldModeState.activeProjectPath]);
+  }, main);
+  t.after(unsubscribe);
+
+  worldModeService.commitActiveProject('old-world');
+  await publishProjectChanged('new-world', main);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(received, [['new-world', 'new-world']]);
 });

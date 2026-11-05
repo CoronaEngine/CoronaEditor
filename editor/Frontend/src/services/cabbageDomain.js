@@ -15,7 +15,7 @@ const normalizePath = (value) =>
     .replace(/\/+$/, '')
     .toLowerCase();
 export function activeProjectPath() {
-  return String(window.localStorage?.getItem('corona.activeProjectPath') || '');
+  return String(worldModeState.activeProjectPath || '');
 }
 const unwrap = (response) => response?.data ?? response;
 const number = (data, ...keys) => {
