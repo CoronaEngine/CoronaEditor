@@ -102,6 +102,7 @@ import { coronaEventBus } from '@/utils/eventBus.js';
 import { useCabbageAssistantStore } from '@/stores/cabbageAssistantStore.js';
 import { aiService } from '@/services/aiService.js';
 import { reviewScopeId } from '@/services/nodeGraphReviewService.js';
+import { worldModeState } from '@/services/worldModeService.js';
 import { guidanceService } from '@/services/cabbageGuidanceService.js';
 import { subscribeProjectChanged } from '@/services/projectMessages.js';
 import { translateUiText } from '@/i18n/domTranslator.js';
@@ -505,7 +506,7 @@ onMounted(() => {
   coronaEventBus.on('creative-panel-open', focusDockComposer);
   stopProjectChanged = subscribeProjectChanged(resetChatForProjectChange);
   const currentProjectScopeId = () =>
-    reviewScopeId(String(window.localStorage?.getItem('corona.activeProjectPath') || ''));
+    reviewScopeId(String(worldModeState.activeProjectPath || ''));
   unsubscribeAssistantContext = subscribeCabbageAssistantContext(
     (snapshot) => assistant.hydrateContext(snapshot),
     { projectScopeId: currentProjectScopeId, emitCurrent: true }

@@ -36,7 +36,7 @@ function clone(value, fallback) {
 }
 
 function currentProjectPath() {
-  return String(window.localStorage?.getItem('corona.activeProjectPath') || '')
+  return String(worldModeState.activeProjectPath || '')
     .trim().replace(/\\/g, '/').replace(/\/+$/, '');
 }
 

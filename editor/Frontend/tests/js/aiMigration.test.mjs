@@ -26,6 +26,8 @@ globalThis.window = {
 };
 const { normalizeContext, applyEvent, appendMessage, updateTask, contextTransaction } =
   await import('../../src/services/cabbageDomain.js');
+const { worldModeService } = await import('../../src/services/worldModeService.js');
+worldModeService.commitActiveProject('E:/World/FixtureWorld');
 const { validateGeneratedGraph, validateSemantics, generationRequirements, filterReview } =
   await import('../../src/services/aiGraphDomain.js');
 const { buildCabbageChatRequest } = await import('../../src/services/cabbageChatRequest.js');

@@ -329,6 +329,7 @@ import { nextSaveAction } from '@/blockly/utils/saveRetryPolicy.js';
 import { graphRevision as reviewGraphRevision, reviewScopeId, startNodeGraphReview } from '@/services/nodeGraphReviewService.js';
 import { useCabbageAssistantStore } from '@/stores/cabbageAssistantStore.js';
 import { subscribeProjectChanged } from '@/services/projectMessages.js';
+import { worldModeState } from '@/services/worldModeService.js';
 import {
   cabbageContextService,
   publishCabbageAssistantContext,
@@ -615,7 +616,7 @@ function resetNodeRunLifecycle() {
   nodeRunLifecycle.terminalReported = false;
 }
 function readActiveProjectPath() {
-  return String(window.localStorage?.getItem('corona.activeProjectPath') || '').trim();
+  return String(worldModeState.activeProjectPath || '').trim();
 }
 function normalizeProjectPath(value) {
   return String(value || '')
@@ -2465,7 +2466,6 @@ async function loadGraphForCurrentTarget() {
     if (response?.status === 'error') throw new Error(response.message || '节点图加载失败');
     loadedArchiveSession = scope.archive_session;
     loadedProjectPath = activeProjectPath.value = scope.project_path;
-    window.localStorage?.setItem('corona.activeProjectPath', scope.project_path);
     if (response?.status === 'loaded') {
       targetEnabledByKey.set(storageKeyForTarget(target), response.target?.enabled !== false);
       shouldMigrateLocal = applyGraph(normalizeGraph(response.workspace || {}));

@@ -658,8 +658,6 @@ let unsubscribeCabbagePreWarnings = null;
 let cabbageCandidateTimer = null;
 let cabbageWorldLoadGeneration = 0;
 const cabbageWorldInitializationRetry = createServiceInitializationRetry();
-const ACTIVE_PROJECT_PATH_KEY = 'corona.activeProjectPath';
-
 function normalizeActiveProjectPath(value) {
   return String(value || '')
     .trim()
@@ -669,7 +667,7 @@ function normalizeActiveProjectPath(value) {
 }
 
 function readActiveProjectPath() {
-  return String(window.localStorage?.getItem(ACTIVE_PROJECT_PATH_KEY) || '').trim();
+  return String(worldModeState.activeProjectPath || '').trim();
 }
 
 let activeProjectPathSnapshot = normalizeActiveProjectPath(readActiveProjectPath());

@@ -40,6 +40,22 @@ test('mode resolution is fail closed and does not mount an editor while pending'
   assert.ok(states.every((state) => state.mode === null));
 });
 
+test('active project scope remains on the committed world while a new selection is pending or fails', async () => {
+  let activePath = 'old-world';
+  const controller = createWorldModeController({ readProjectInfo: async () => info(activePath, 'creative') });
+  await controller.resolve('old-world');
+  const token = controller.beginOpen('new-world');
+  assert.equal(controller.state.projectPath, 'new-world');
+  assert.equal(controller.state.activeProjectPath, 'old-world');
+  controller.fail(new Error('open failed'));
+  controller.finishOpen(token);
+  assert.equal(controller.state.activeProjectPath, 'old-world');
+
+  activePath = 'new-world';
+  await controller.resolve('new-world', { force: true });
+  assert.equal(controller.state.activeProjectPath, 'new-world');
+});
+
 test('deduplicates reads and rejects mismatched authoritative project paths', async () => {
   let calls = 0;
   const request = deferred();
@@ -163,7 +179,7 @@ test('late native panel completion is closed even after creative -> story -> cre
 
 
 
-test('project opening is serialized and stores only verified authoritative worlds', async (t) => {
+test('project opening is serialized and commits only verified authoritative worlds', async (t) => {
   const first = deferred(), paths = [], saved = [];
   let activePath = 'first';
   t.mock.method(editorApi.project, 'openProject', async (path) => {
@@ -188,7 +204,7 @@ test('project opening is serialized and stores only verified authoritative world
   assert.deepEqual(paths, ['first', 'second']);
   assert.equal(worldModeService.state.projectPath, 'second');
   assert.equal(worldModeService.opening, false);
-  assert.deepEqual(saved.filter(([key]) => key === 'corona.activeProjectPath').map(([,path]) => path), ['second']);
+  assert.deepEqual(saved, []);
 });
 
 
