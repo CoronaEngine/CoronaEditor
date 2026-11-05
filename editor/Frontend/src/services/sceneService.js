@@ -31,8 +31,6 @@ export const sceneService = {
   renameCameraView: (sceneName, cameraId, name) =>
     editorApi.sceneTools.renameCameraView(sceneName, cameraId, name),
   listCameraViews: (sceneName) => editorApi.sceneTools.listCameraViews(sceneName),
-  updateCameraView: (sceneName, cameraId, state) =>
-    editorApi.sceneTools.updateCameraView(sceneName, cameraId, state),
   deleteCamera: (sceneName, cameraId) => editorApi.sceneTools.deleteCamera(sceneName, cameraId),
   reloadScene: (sceneName, projectPath = '') =>
     editorApi.sceneTools.reloadScene(sceneName, projectPath),

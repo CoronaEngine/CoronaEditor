@@ -169,3 +169,29 @@ test('screenshot cancellation and native errors do not retry or invoke an old pi
   native.captureScreenshot = () => Promise.reject(failure);
   await assert.rejects(editorApi.scene.captureScreenshot('scene.ini', 'camera-guid', { archive_session: 'old' }), error => error === failure);
 });
+
+test('camera pose and view settings share one scoped V8 patch with JSON disabled', async t => {
+  const { native } = nativeScene(t), calls = [];
+  const result = { archive_session: 'archive', scene: 'scene.ini', camera: { camera_id: 'camera-id', opaque_handle: '18446744073709551615' } };
+  native.setCameraProperties = async (...args) => { calls.push(args); return result; };
+  const stringify = JSON.stringify, parse = JSON.parse;
+  t.after(() => { JSON.stringify = stringify; JSON.parse = parse; });
+  JSON.stringify = JSON.parse = () => { throw new Error('camera JSON transport is forbidden'); };
+  const patch = { archive_session: 'archive', position: [0, 2, -3], forward: [0, 0, 1], world_up: [0, 1, 0], fov: 50,
+    width: 640, height: 480, move_speed: 0.5, view_open: false };
+  assert.equal(await editorApi.scene.setCameraProperties('scene.ini', 'camera-id', patch), result);
+  assert.deepEqual(calls, [['scene.ini', 'camera-id', patch]]);
+  assert.equal('setCameraPose' in editorApi.viewport, false);
+  assert.equal('updateCameraView' in editorApi.sceneTools, false);
+});
+
+test('camera patch propagates native input ownership and archive failures without a Fast fallback', async t => {
+  const { native } = nativeScene(t);
+  for (const code of ['PROJECT_CONTEXT_CHANGED', 'EDITOR_INPUT_LOCKED']) {
+    const failure = Object.assign(new Error(code), { code });
+    native.setCameraProperties = () => Promise.reject(failure);
+    await assert.rejects(editorApi.scene.setCameraProperties('scene.ini', 'camera-id', {
+      archive_session: 'archive', position: [1, 2, 3],
+    }), error => error === failure);
+  }
+});
