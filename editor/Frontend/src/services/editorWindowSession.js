@@ -5,6 +5,7 @@ const uniqueId = () => `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const unwrap = value => value?.data ?? value;
 
 export function createEditorWindowSession({ storage, send, publish, getWorld, getQuery, owner = uniqueId(),
+  activities = { begin: () => null, end: () => {}, drain: async () => {} },
   beforeRetire = () => {},
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)), timeoutMs = 30_000 }) {
   let queue = Promise.resolve();
@@ -72,6 +73,7 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
       if (notify) {
         record.status = 'closing'; save(record);
         await drain(item => item.source === record.id);
+        await activities.drain(item => item.source === record.id);
       }
       await send({ cmd: 'closePanelTab', tabId: record.tabId, panelId: '' });
     }
@@ -80,6 +82,7 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
   async function retire() {
     await beforeRetire();
     await drain();
+    await activities.drain();
     await fence();
     for (const record of records()) await dispose(record);
     await fence();
@@ -128,15 +131,17 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
       generation: current.generation, source: query().get('uiWindow'), panelId: command.panelId || '', sceneId: command.sceneId,
       kind: command.cmd === 'createCameraView' ? 'camera'
         : command.cmd.startsWith('create') ? 'panel' : 'operation', status: 'pending' };
-    save(record);
+    const activityId = record.kind === 'operation'
+      ? activities.begin({ source: record.source || owner, kind: 'operation' })
+      : null;
+    if (record.kind !== 'operation') save(record);
     const request = { ...command };
     if (record.kind !== 'operation') request.routePath = taggedRoute(command.routePath, current.generation, id, current.owner);
     const finish = async result => {
       record.tabId = unwrap(result)?.tab_id;
       record.status = 'settling';
-      save(record);
+      if (record.kind !== 'operation') save(record);
       if (record.kind === 'operation') {
-        forget(record);
         if (!policy().enabled || policy().generation !== current.generation) throw new Error('世界已切换，已丢弃旧窗口请求');
         return;
       }
@@ -157,9 +162,12 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
       await finish(result);
       return result;
     } catch (error) {
+      if (record.kind === 'operation') throw error;
       if (record.status === 'pending') forget(record);
       else if (record.status === 'settling') { record.status = 'ready'; save(record); }
       throw error;
+    } finally {
+      if (activityId) activities.end(activityId);
     }
   }
   function ownRecord() {
@@ -179,9 +187,10 @@ export function createEditorWindowSession({ storage, send, publish, getWorld, ge
     if (query().get('camera') && !record) return;
     if (record) {
       await drain(item => item.id === record.id);
+      record.status = 'closing'; save(record);
+      await activities.drain(item => item.source === record.id);
       record = ownRecord();
       if (!record) return; // The main surface already retired it.
-      record.status = 'closing'; save(record);
       await drain(item => item.source === record.id);
       const current = read(EDITOR_UI_POLICY_KEY);
       if (!current?.enabled || current.generation !== record.generation) return;
