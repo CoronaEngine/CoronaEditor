@@ -596,7 +596,7 @@ const editorApiStatic = {
     getSnapshot: (sceneName = '') => call_manifest_editor_api('scene.getSnapshot', [sceneName]),
     readActive: () => window.corona.scene.readActive(),
     readActor: (session, actor) => call_manifest_editor_api('scene.readActor', [{ archive_session: session, actor }]),
-    readTransforms: (session, actors) => call_manifest_editor_api('scene.readTransforms', [{ archive_session: session, actors }]),
+    readTransforms: (session, actors) => window.corona.scene.readTransforms({ archive_session: session, actors }),
     readArchive: session => call_manifest_editor_api('scene.readArchive', [{ archive_session: session }]),
     getActor: async (sceneName, actorName, session) => {
       if (!session) {
