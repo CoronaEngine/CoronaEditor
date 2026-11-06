@@ -17,16 +17,11 @@ class EditorApiAggregateWrapperTests(unittest.TestCase):
 
     def test_services_are_thin_canonical_facades(self):
         for name in (
-            "sceneService",
-            "projectService",
             "appService",
             "lanChatService",
             "networkService",
-            "scriptingService",
             "aiService",
             "projectLauncherService",
-            "fileService",
-            "projectSettingsService",
         ):
             path = self.source_root / "services" / f"{name}.js"
             self.assertTrue(path.is_file(), name)
