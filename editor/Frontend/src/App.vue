@@ -38,7 +38,6 @@ function returnToLauncher() {
 function closeNativePanel() { void appService.closeThisTab('').catch(error => console.error('[NativeDock] close failed', error)); }
 
 const viewLifetime = createViewLifetime();
-let projectOpenedToken = null;
 let observedProjectSession = '';
 let refreshRevision = 0;
 let preparationRevision = 0;
@@ -100,7 +99,6 @@ let gcTimer = null;
 let stopNativeCloseRequested;
 let stopProjectChanged;
 let stopWindowPolicyChanged;
-let lanChatEventCallbackToken = null;
 
 function isEscapeKey(event) {
   const modifierKeys = new Set([
@@ -189,9 +187,8 @@ function onLanChatEvent(payload) {
 
 async function registerLanChatEvent() {
   try {
-    const callbackToken = await viewLifetime.subscribe(
+    await viewLifetime.subscribe(
       callback => editorApi.events.onLanChatEvent(callback), onLanChatEvent, token => editorApi.off(token));
-    lanChatEventCallbackToken = callbackToken;
   } catch (error) {
     if (viewLifetime.current()) {
       console.warn('[App] failed to subscribe to LANChat events', error);
@@ -210,9 +207,7 @@ onMounted(() => {
     const reopened = Boolean(observedProjectSession) && observedProjectSession !== payload.archive_session;
     observedProjectSession = payload.archive_session;
     void refreshWorldMode(payload.path, reopened);
-  }, token => editorApi.off(token)).then((token) => {
-    projectOpenedToken = token;
-  }).catch((error) => console.warn('[App] project mode subscription failed', error));
+  }, token => editorApi.off(token)).catch((error) => console.warn('[App] project mode subscription failed', error));
   if (!isStandalonePanel.value) {
     void registerLanChatEvent();
   }
@@ -238,14 +233,6 @@ onUnmounted(() => {
   stopProjectChanged = null;
   stopWindowPolicyChanged?.();
   stopWindowPolicyChanged = null;
-  if (projectOpenedToken) void editorApi.off(projectOpenedToken).catch(() => {});
-  if (lanChatEventCallbackToken) {
-    const callbackToken = lanChatEventCallbackToken;
-    lanChatEventCallbackToken = null;
-    editorApi.off(callbackToken).catch((error) => {
-      console.warn('[App] failed to unsubscribe from LANChat events', error);
-    });
-  }
 
   if (gcTimer) {
     clearInterval(gcTimer);

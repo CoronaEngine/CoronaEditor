@@ -511,8 +511,6 @@ let isLoading = false,
   panelCloseStopPromise = null,
   unregisterAiNodeGraphConsumer = null,
   stopNodeGraphReview = null,
-  actorChangedCallbackToken = null,
-  sceneTreeChangedCallbackToken = null,
   actorOptionsRefreshTimer = null,
   actorOptionsRefreshSequence = 0,
   graphLoadSequence = 0,
@@ -3200,14 +3198,12 @@ onMounted(async () => {
     callback => editorApi.scene.observe('selection', callback),
     onNodeGraphActorChanged,
     token => editorApi.off(token),
-  ).then(token => { actorChangedCallbackToken = token; })
-    .catch(error => logError('Failed to subscribe to actor changes', error));
+  ).catch(error => logError('Failed to subscribe to actor changes', error));
   viewLifetime.subscribe(
     callback => editorApi.scene.observe('tree', callback),
     onNodeGraphSceneTreeChanged,
     token => editorApi.off(token),
-  ).then(token => { sceneTreeChangedCallbackToken = token; })
-    .catch(error => logError('Failed to subscribe to scene tree changes', error));
+  ).catch(error => logError('Failed to subscribe to scene tree changes', error));
 
   // Actor choices are needed by object-reference dropdowns, so finish the first scan
   // before hydrating Blockly. Unlike the event subscriptions above, this request is on
@@ -3258,18 +3254,6 @@ onBeforeUnmount(() => {
   graphLoadSequence += 1;
   if (actorOptionsRefreshTimer) window.clearTimeout(actorOptionsRefreshTimer);
   actorOptionsRefreshTimer = null;
-  if (actorChangedCallbackToken) {
-    editorApi.off(actorChangedCallbackToken).catch((error) => {
-      logError('Failed to unsubscribe from actor changes', error);
-    });
-    actorChangedCallbackToken = null;
-  }
-  if (sceneTreeChangedCallbackToken) {
-    editorApi.off(sceneTreeChangedCallbackToken).catch((error) => {
-      logError('Failed to unsubscribe from scene tree changes', error);
-    });
-    sceneTreeChangedCallbackToken = null;
-  }
   stopNodeGraphReview?.();
   stopNodeGraphReview = null;
   unregisterAiNodeGraphConsumer?.();

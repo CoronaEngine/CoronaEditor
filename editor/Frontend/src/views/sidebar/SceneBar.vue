@@ -441,10 +441,6 @@ const { error: logError, warn: logWarn } = useErrorHandler('SceneBar');
 
 const currentSceneName = ref('');
 const archiveSession = ref('');
-let actorChangedCallbackToken = null;
-let sceneTreeChangedCallbackToken = null;
-let projectOpenedCallbackToken = null;
-let nodeSelectionCallbackToken = null;
 let sceneTreeRequestSeq = 0;
 let sceneTreeSettleTimer = null;
 let sceneTreeSettleTimerScene = '';
@@ -1219,14 +1215,13 @@ onMounted(async () => {
   await RefreshRenderBackendState();
   if (!viewLifetime.current()) return;
   // 后端对象变化：项目打开/物体变化时重新加载场景树
-  actorChangedCallbackToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), onActorChangeEvent, editorApi.off);
+  await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), onActorChangeEvent, editorApi.off);
   if (!viewLifetime.current()) return;
-  sceneTreeChangedCallbackToken =
-    await viewLifetime.subscribe(callback => editorApi.scene.observe('tree', callback), onSceneTreeChangedEvent, editorApi.off);
+  await viewLifetime.subscribe(callback => editorApi.scene.observe('tree', callback), onSceneTreeChangedEvent, editorApi.off);
   if (!viewLifetime.current()) return;
-  projectOpenedCallbackToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent, editorApi.off);
+  await viewLifetime.subscribe(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent, editorApi.off);
   if (!viewLifetime.current()) return;
-  nodeSelectionCallbackToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), handleModelNodePick, editorApi.off);
+  await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), handleModelNodePick, editorApi.off);
 });
 
 // 项目打开时刷新当前场景树；actor 选择只更新详情面板，不重建树，避免点击闪烁。
@@ -1313,32 +1308,8 @@ onUnmounted(() => {
   viewLifetime.dispose();
   clearSceneTreeSettleRetry();
   coronaEventBus.off('model-node-picked', handleModelNodePick);
-  if (nodeSelectionCallbackToken)
-    editorApi
-      .off(nodeSelectionCallbackToken)
-      .catch((error) => logError('Failed to unregister node selection callback', error));
-  nodeSelectionCallbackToken = null;
   clearActorSingleClickTimer();
   actorFocusSeq++;
-
-  if (actorChangedCallbackToken) {
-    editorApi.off(actorChangedCallbackToken).catch((error) => {
-      logError('Failed to unregister actor changed callback', error);
-    });
-    actorChangedCallbackToken = null;
-  }
-  if (sceneTreeChangedCallbackToken) {
-    editorApi.off(sceneTreeChangedCallbackToken).catch((error) => {
-      logError('Failed to unregister scene tree changed callback', error);
-    });
-    sceneTreeChangedCallbackToken = null;
-  }
-  if (projectOpenedCallbackToken) {
-    editorApi.off(projectOpenedCallbackToken).catch((error) => {
-      logError('Failed to unregister project opened callback', error);
-    });
-    projectOpenedCallbackToken = null;
-  }
 });
 </script>
 
