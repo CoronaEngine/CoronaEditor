@@ -180,6 +180,8 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { editorApi } from '@/api/editorApi.js';
 import { getWebMessages } from '@/api/webMessages.js';
+import { getWebDocumentIdentity } from '@/api/webDocument.js';
+import { createViewportCalibrationService } from '@/services/viewportCalibrationService.js';
 import { appService } from '@/services/appService.js';
 import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { buildDragRegions, dragRegionsSignature } from '@/utils/cameraDragRegions.js';
@@ -264,7 +266,7 @@ const outputModes = [
 const viewportUiModeStore = createViewportUiModeStore();
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
 const webMessages = getWebMessages();
-const viewportUiCalibrationDescriptor = {};
+const viewportCalibration = createViewportCalibrationService(webMessages, { owner: getWebDocumentIdentity().owner });
 const nativeViewportCursorEnabled = isNativeViewportCursorEnabled();
 const viewportUiModeItems = [
   { mode: 'flat2d', label: '2D UI', title: '普通屏幕 UI' },
@@ -620,10 +622,11 @@ const syncViewportGizmoSelection = async (payload = {}) => {
 };
 
 const applyViewportUiCalibration = () => {
+  if (!viewportCalibration.ready) return;
   viewportUiCalibrationStore.applyToNative({
     api: editorApi.viewport,
     sceneId, cameraId, archiveSession: camera.value?.archive_session,
-    calibration: viewportUiCalibrationStore.get(viewportUiCalibrationDescriptor),
+    calibration: viewportCalibration.read(),
   }).catch(error => console.warn('[Viewport] Native configuration failed', error));
 };
 
@@ -1204,7 +1207,10 @@ onMounted(async () => {
   window.addEventListener('resize', scheduleDragRegionSync);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  stopViewportUiCalibrationMessages = webMessages.on('viewportUi.calibrationChanged', syncViewportUiCalibration);
+  stopViewportUiCalibrationMessages = viewportCalibration.subscribe(syncViewportUiCalibration);
+  void viewportCalibration.hydrate().then(() => {
+    if (viewLifetime.current()) syncViewportUiCalibration();
+  }).catch(error => { if (viewLifetime.current()) errorText.value = error.message; });
   window.addEventListener('blur', handleCameraViewBlur);
   coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
@@ -1242,6 +1248,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', onKeyUp);
   stopViewportUiCalibrationMessages?.();
   stopViewportUiCalibrationMessages = null;
+  viewportCalibration.dispose();
   window.removeEventListener('blur', handleCameraViewBlur);
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.off('camera-pose-applied', onCameraPoseApplied);
