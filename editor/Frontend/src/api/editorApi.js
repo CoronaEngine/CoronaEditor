@@ -1,7 +1,7 @@
 import { createSceneReader } from './sceneReader.js';
 /**
- * Bridge Utility for QWebChannel
- * 封装了与 C++ Editor API 的通信，支持 Promise 调用
+ * Public editor contracts over native V8 bindings.
+ * Manifest-backed methods share the typed editor.invoke entry point.
  */
 
 let editorApiMethodSpecs = null;
@@ -365,9 +365,8 @@ const create_dynamic_editor_api_namespace = (wrapperPath, target = {}) => {
 };
 
 export const sceneReader = createSceneReader(async (method, payload) => {
-  const result = method === 'readActive' ? await editorApi.scene.readActive()
-    : await call_manifest_editor_api('scene.' + method, payload ? [payload] : []);
-  return result.data ?? result;
+  return method === 'readActive' ? editorApi.scene.readActive()
+    : editorApi.scene.readTransforms(payload.archive_session, payload.actors);
 });
 if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => sceneReader.visibilityChanged());
 if (typeof window !== 'undefined') {
@@ -679,7 +678,7 @@ const editorApiStatic = {
 export const editorApi = create_dynamic_editor_api_namespace('', editorApiStatic);
 
 // 快捷访问
-// 局域网聊天室：所有跨机传输在 C++ NetworkSystem 完成，前端只通过 cefQuery 调用。
+// LAN transport belongs to C++ NetworkSystem; Web calls native V8 contracts.
 // LANChat 主事件由 C++ Editor API registry 定义为 LANChat.event。
 
 // End of manifest-backed editor API definitions.
