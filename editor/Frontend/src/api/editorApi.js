@@ -303,69 +303,25 @@ export class Bridge {
 const call_editor_api = async (apiName, args) => {
   const normalizedArgs = args || [];
   const spec = await Bridge.validateEditorApiArgs(apiName, normalizedArgs);
-  const request = {
-    api: apiName,
-    args: normalizedArgs,
-  };
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = INTERACTIVE_FILE_PICKER_APIS.has(apiName) ? null : setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      const error = new Error(
-        `Editor API request timed out after ${editorApiTransportLimits.responseTimeoutMs} ms: ` +
-          `${apiName} (native execution may still be in progress)`,
-      );
-      error.code = 'EDITOR_API_TIMEOUT';
-      reject(error);
-    }, editorApiTransportLimits.responseTimeoutMs);
-
-    // A late native reply must neither throw nor settle an already-timed-out request.
-    const succeed = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const fail = (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(error);
-    };
-
-    try {
-      window.cefQuery({
-        request: JSON.stringify(request),
-        persistent: false,
-        onSuccess: (response) => {
-          try {
-            const jsonResponse = typeof response === 'string' ? JSON.parse(response) : response;
-            if (
-              jsonResponse &&
-              (jsonResponse.success === false ||
-                jsonResponse.status === 'error' ||
-                jsonResponse.type === 'error' ||
-                jsonResponse.error)
-            ) {
-              fail(new Error(jsonResponse.error || jsonResponse.message || 'Editor API error'));
-            } else {
-              Bridge.validateEditorApiReturn(apiName, jsonResponse?.data, spec);
-              succeed(jsonResponse);
-            }
-          } catch (e) {
-            fail(e);
-          }
-        },
-        onFailure: (error_code, error_message) => {
-          fail(Object.assign(new Error(`Editor API Error (${error_code}): ${error_message}`), { code: error_code }));
-        },
-      });
-    } catch (error) {
-      fail(error);
-    }
-  });
+  const invoke = Promise.resolve().then(() => window.corona.editor.invoke(apiName, normalizedArgs));
+  let timer;
+  const response = INTERACTIVE_FILE_PICKER_APIS.has(apiName)
+    ? await invoke
+    : await Promise.race([
+        invoke,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const error = new Error(
+              `Editor API request timed out after ${editorApiTransportLimits.responseTimeoutMs} ms: ` +
+                `${apiName} (native execution may still be in progress)`,
+            );
+            error.code = 'EDITOR_API_TIMEOUT';
+            reject(error);
+          }, editorApiTransportLimits.responseTimeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+  Bridge.validateEditorApiReturn(apiName, response?.data, spec);
+  return response;
 };
 const call_typed_editor_api = async (apiName, wrapperPath, args) => {
   const spec = await Bridge.ensureEditorApiMethod(apiName);
@@ -373,32 +329,15 @@ const call_typed_editor_api = async (apiName, wrapperPath, args) => {
   return call_editor_api(apiName, args);
 };
 
-const editorApiCallbacks = new Map();
-
-if (typeof window !== 'undefined') {
-  window.__coronaEditorApiDispatch = (event) => {
-    const envelope = typeof event === 'string' ? JSON.parse(event) : event;
-    const token = envelope?.token ?? envelope?.callback_token;
-    const entry = editorApiCallbacks.get(token);
-    const callback = entry?.callback;
-    if (typeof callback === 'function') {
-      Bridge.validateEditorApiEventPayload(envelope?.event, envelope?.payload, entry.eventSpec);
-      callback(envelope?.payload, envelope?.event);
-    }
-  };
-}
-
 const register_editor_api_callback = async (eventName, callback) => {
   const eventSpec = await Bridge.ensureEditorApiEvent(eventName);
-  const response = await call_editor_api('EditorApi.register_callback', [
-    eventName,
-    { transport: 'cef-js' },
-  ]);
-  const callbackToken = response?.data?.callback_token ?? response?.callback_token;
+  const callbackToken = await window.corona.editor.on(eventName, (payload, emittedEvent) => {
+    Bridge.validateEditorApiEventPayload(eventName, payload, eventSpec);
+    callback(payload, emittedEvent || eventName);
+  });
   if (!callbackToken) {
     throw new Error(`Editor API event registration failed: ${eventName}`);
   }
-  editorApiCallbacks.set(callbackToken, { callback, eventName, eventSpec });
   return callbackToken;
 };
 
@@ -410,16 +349,7 @@ const register_typed_editor_api_callback = async (eventName, wrapperName, callba
   return register_editor_api_callback(eventName, callback);
 };
 
-const unregister_callback = async (callbackToken) => {
-  // The local registration must be dropped even when native refuses or never answers the
-  // unregister call; otherwise the handler stays reachable (and leaks its closure) for the
-  // lifetime of the page. Hence try/finally rather than .then().
-  try {
-    return await call_editor_api('EditorApi.unregister_callback', [callbackToken]);
-  } finally {
-    editorApiCallbacks.delete(callbackToken);
-  }
-};
+const unregister_callback = (callbackToken) => window.corona.editor.off(callbackToken);
 
 const find_editor_api_method_by_js_wrapper = async (wrapperPath) => {
   await Bridge.ensureEditorApiManifest();
@@ -513,8 +443,7 @@ const editorApiStatic = {
   editor: {
     listMethods: () => call_editor_api('EditorApi.list_methods', []),
     listEvents: () => call_editor_api('EditorApi.list_events', []),
-    registerCallback: (eventName, callbackSpec = {}) =>
-      call_editor_api('EditorApi.register_callback', [eventName, callbackSpec || {}]),
+    registerCallback: (eventName, callback) => register_editor_api_callback(eventName, callback),
     unregisterCallback: (callbackToken) => unregister_callback(callbackToken),
   },
   events: {
