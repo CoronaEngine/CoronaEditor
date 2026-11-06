@@ -337,6 +337,7 @@ import {
   publishCabbagePreWarning,
   publishCabbageProjectContext,
   readCabbageAssistantContext,
+  requestCabbageAssistantContext,
   subscribeCabbageAssistantContext,
 } from '@/services/cabbageAssistantContextService.js';
 
@@ -3178,8 +3179,9 @@ onMounted(async () => {
   const currentCabbageScopeId = () => reviewScopeId(
     normalizeProjectPath(activeProjectPath.value || readActiveProjectPath()),
   );
-  const cachedCabbageContext = readCabbageAssistantContext(currentCabbageScopeId());
-  if (cachedCabbageContext) cabbageAssistant.hydrateContext(cachedCabbageContext);
+  void requestCabbageAssistantContext(currentCabbageScopeId()).then((cachedCabbageContext) => {
+    if (componentMounted && cachedCabbageContext) cabbageAssistant.hydrateContext(cachedCabbageContext);
+  });
   unsubscribeCabbageContext = subscribeCabbageAssistantContext(
     (snapshot) => {
       if (componentMounted) {
