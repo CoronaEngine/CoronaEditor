@@ -11,7 +11,7 @@ class EditorApiAggregateWrapperTests(unittest.TestCase):
 
     def test_manifest_contract_has_a_single_frontend_owner(self):
         self.assertIn("export class Bridge", self.api_source)
-        self.assertIn("window.cefQuery", self.api_source)
+        self.assertIn("window.corona.editor.invoke", self.api_source)
         self.assertFalse((self.source_root / "utils" / "bridge.js").exists())
         self.assertFalse((self.source_root / "compat").exists())
 
