@@ -55,6 +55,21 @@ test('closing a Dock during its initial request cannot install late calibration 
   assert.equal(peer.ready, false);
 });
 
+test('a failing view listener cannot reject an accepted calibration update or block other views', async t => {
+  const { main, peer, stored } = await setup(t);
+  const warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args));
+  main.subscribe(() => { throw new Error('retired view'); });
+  const observed = [];
+  main.subscribe(value => observed.push(value));
+  await peer.hydrate();
+  await peer.set({ ...stored, pe: 26 });
+  assert.equal(main.read().pe, 26);
+  assert.equal(peer.read().pe, 26);
+  assert.equal(observed.at(-1).pe, 26);
+  assert.equal(warnings.length, 1);
+});
+
 test('stale calibration versions and other owners cannot replace the active value', async t => {
   const { main, peer, mainMessages, stored } = await setup(t);
   await peer.hydrate();
