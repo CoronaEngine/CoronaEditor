@@ -4,6 +4,8 @@ import test from 'node:test';
 import { ref } from 'vue';
 import { babelParse, parse } from 'vue/compiler-sfc';
 import { editorApi } from '../../src/api/editorApi.js';
+import { memoryStorage } from './windowSessionFixtures.mjs';
+import { worldModeState } from '../../src/services/worldModeService.js';
 
 function handler(file, name, deps) {
   const { descriptor } = parse(readFileSync(new URL(`../../src/views/${file}.vue`, import.meta.url), 'utf8'));
@@ -13,6 +15,48 @@ function handler(file, name, deps) {
   assert.ok(node, `${file}.${name}`);
   return new Function('deps', `const {${Object.keys(deps).join(',')}} = deps; ${source.slice(node.start, node.end)}; return ${name};`)(deps);
 }
+
+test('SceneBar camera list preserves archive identity through the application window service', async t => {
+  const previousWindow = globalThis.window;
+  const previousWorld = { ...worldModeState };
+  t.after(() => { globalThis.window = previousWindow; Object.assign(worldModeState, previousWorld); });
+  const calls = [], errors = [];
+  globalThis.window = {
+    localStorage: memoryStorage(), sessionStorage: memoryStorage(), location: { hash: '#/' },
+    corona: { window: {
+      suspendCameraViews: async () => ({ closed: 0 }),
+      createCameraView: async options => {
+        assert.equal(options.archiveSession, 'observed-archive');
+        assert.equal(options.sceneId, 'scene.ini');
+        assert.equal(options.cameraId, 'focus-camera');
+        assert.equal(options.x, 0); assert.equal(options.y, 0);
+        assert.equal('handle' in options, false);
+        calls.push(options);
+        return { tab_id: 7 };
+      },
+    } },
+  };
+  Object.assign(worldModeState, { status: 'ready', mode: 'creative', revision: 1 });
+  t.mock.method(editorApi.scene, 'readActive', async () => ({ archive_session: 'observed-archive' }));
+  const { appService } = await import('../../src/services/appService.js');
+  await appService.setEditorUiEnabled(true);
+  const sceneCameras = ref([]);
+  const normalizeCameraPayload = handler('sidebar/SceneBar', 'normalizeCameraPayload', { normalizeHandle: value => value });
+  const applyCameraList = handler('sidebar/SceneBar', 'applyCameraList', {
+    sceneCameras, selectedCameraName: ref(null), normalizeCameraPayload,
+  });
+  const observed = Object.freeze({ archive_session: 'observed-archive', camera_id: 'focus-camera',
+    name: 'Camera', view_x: 0, view_y: 0, view_width: 640, view_height: 480 });
+  applyCameraList([observed]);
+  const open = handler('sidebar/SceneBar', 'OpenCameraView', {
+    currentSceneName: ref('scene.ini'), appService,
+    OnInitObjTree: async () => calls.push('refresh'), logError: (...args) => errors.push(args),
+  });
+  await open(sceneCameras.value[0]);
+  assert.deepEqual(errors, []);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], 'refresh');
+});
 
 test('opening an existing camera sends only one window operation with the observed archive identity', async () => {
   const calls = [], errors = [];

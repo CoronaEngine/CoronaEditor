@@ -1251,6 +1251,7 @@ const onProjectOpenedEvent = (payload = {}) => {
 };
 
 const normalizeCameraPayload = (cam) => ({
+  archive_session: cam.archive_session,
   id: cam.id || cam.camera_id || cam.name,
   camera_id: cam.camera_id || cam.id || cam.name,
   name: cam.name || 'Camera',
@@ -1263,8 +1264,8 @@ const normalizeCameraPayload = (cam) => ({
   deletable: cam.deletable !== false,
   move_speed: cam.move_speed || 1,
   view_open: !!cam.view_open,
-  view_x: cam.view_x || 120,
-  view_y: cam.view_y || 120,
+  view_x: cam.view_x ?? 120,
+  view_y: cam.view_y ?? 120,
   view_width: cam.view_width || 960,
   view_height: cam.view_height || 540,
 });
