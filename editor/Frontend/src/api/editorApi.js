@@ -459,6 +459,7 @@ const editorApiStatic = {
     openProjectFile: () => call_manifest_editor_api('project.openProjectFile', []),
   },
   scene: {
+    createCamera: (sceneName, options) => window.corona.scene.createCamera(sceneName, options),
     observe: async (kind, callback) => sceneReader.observe(kind, callback),
     listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName]),
     getSnapshot: (sceneName = '') => call_manifest_editor_api('scene.getSnapshot', [sceneName]),
@@ -562,12 +563,6 @@ const editorApiStatic = {
       call_manifest_editor_api('sceneTools.setVisionStablePlanes', [sceneName, cameraId, !!enabled]),
     getVisionStablePlanes: (sceneName, cameraId = null) =>
       call_manifest_editor_api('sceneTools.getVisionStablePlanes', [sceneName, cameraId]),
-    createCameraView: (sceneName, name = null) =>
-      call_manifest_editor_api('sceneTools.createCameraView', [sceneName, name]),
-    openCameraView: (sceneName, cameraId) =>
-      call_manifest_editor_api('sceneTools.openCameraView', [sceneName, cameraId]),
-    closeCameraView: (sceneName, cameraId) =>
-      call_manifest_editor_api('sceneTools.closeCameraView', [sceneName, cameraId]),
     renameCameraView: (sceneName, cameraId, name) =>
       call_manifest_editor_api('sceneTools.renameCameraView', [sceneName, cameraId, name]),
     listCameraViews: (sceneName) =>
