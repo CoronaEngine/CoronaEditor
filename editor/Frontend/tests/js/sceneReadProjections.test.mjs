@@ -15,6 +15,104 @@ function handler(file, name, deps) {
   return new Function('deps', `with(deps){return (${script.slice(node.start, node.end)});}`)(deps);
 }
 
+test('Actor properties use one named V8 facade and retire the duplicate actor readers', async t => {
+  const previous = globalThis.window, parse = JSON.parse, stringify = JSON.stringify;
+  t.after(() => { globalThis.window = previous; JSON.parse = parse; JSON.stringify = stringify; });
+  const calls = [], result = { archive_session: 'archive', scene: 'scene.ini', name: 'Probe' };
+  globalThis.window = { corona: { scene: { readActorProperties: async (...args) => { calls.push(args); return result; } } } };
+  JSON.parse = JSON.stringify = () => { throw new Error('JSON DTO transport'); };
+  const scope = { archive_session: 'archive' };
+  assert.equal(await editorApi.scene.readActorProperties('scene.ini', 'guid', scope), result);
+  assert.deepEqual(calls, [['scene.ini', 'guid', scope]]);
+  assert.equal(editorApi.scene.getActor, undefined);
+  assert.equal(editorApi.scene.readActor, undefined);
+});
+
+function objectDeps(read) {
+  return { loadSequence: 0, loading: { value: false }, archiveSession: { value: '' },
+    selectedSceneName: { value: '' }, selectedActorName: { value: '' },
+    viewLifetime: { current: () => true }, ikController: { clear() {}, select() {} },
+    actor: { transform: { position: {}, rotation: {}, scale: {} }, mechanics: {}, cameraLock: { position: {} } },
+    aliasDraft: { value: '' }, aliasError: { value: '' }, axes: ['x', 'y', 'z'],
+    assignVector: (target, values, fallback) => Object.assign(target, values || fallback),
+    readFollowCamera: data => data.follow_camera, normalizeBodyType: value => value || 'dynamic',
+    syncViewportTransformBaseline() {}, logError() {}, unwrap: value => value,
+    editorApi: { scene: { readActorProperties: read } },
+  };
+}
+
+test('Object loads a scoped property projection and preserves opaque native identity', async () => {
+  const calls = [], deps = objectDeps(async (...args) => {
+    calls.push(args);
+    return { archive_session: 'archive', scene: 'scene.ini', name: 'Probe', actor_guid: 'guid',
+      handle: '18446744073709551615', actor_type: 'audio', load_status: 'error',
+      load_error: { code: 'MISSING', message: 'missing resource' }, model: 'probe.wav',
+      body_type: 'static', follow_camera: true, geometry: { position: [1, 2, 3] },
+      camera_lock: { enabled: true, position_offset: [0, 0, 2] } };
+  });
+  await handler('views/sidebar/Object', 'loadActor', deps)('scene.ini', 'Probe', 'archive', 'guid');
+  assert.deepEqual(calls, [['scene.ini', 'guid', { archive_session: 'archive' }]]);
+  assert.equal(deps.actor.name, 'Probe');
+  assert.equal(deps.actor.handle, '18446744073709551615');
+  assert.equal(deps.actor.type, 'audio');
+  assert.equal(deps.actor.loadError.code, 'MISSING');
+  assert.equal(deps.actor.mechanics.bodyType, 'static');
+  assert.equal(deps.loading.value, false);
+});
+
+for (const change of ['archive', 'scene', 'unmount', 'reload']) {
+  test(`Object drops a property projection after ${change}`, async () => {
+    const pending = deferred(), deps = objectDeps(() => pending.promise);
+    const work = handler('views/sidebar/Object', 'loadActor', deps)('scene.ini', 'Probe', 'archive', 'guid');
+    assert.equal(deps.loading.value, true);
+    if (change === 'archive') deps.archiveSession.value = 'next';
+    if (change === 'scene') deps.selectedSceneName.value = 'other.ini';
+    if (change === 'unmount') deps.viewLifetime.current = () => false;
+    if (change === 'reload') deps.loadSequence++;
+    pending.resolve({ archive_session: 'archive', scene: 'scene.ini', name: 'Late' });
+    await work;
+    assert.equal(deps.actor.name, undefined);
+  });
+}
+
+test('Object never resolves a missing observed archive against the new active world', async () => {
+  const calls = [], deps = objectDeps((...args) => { calls.push(args); });
+  await handler('views/sidebar/Object', 'loadActor', deps)('scene.ini', 'Probe', '', 'guid');
+  assert.deepEqual(calls, []);
+});
+
+test('main viewport transform baseline uses the scoped property projection', async () => {
+  const calls = [], deps = {
+    cameraBindingState: { value: { sceneId: 'scene.ini', archiveSession: 'archive' } },
+    viewCurrent: () => true, actorTransformBaselines: new Map(),
+    actorTransformKey: (scene, actor) => `${scene}::${actor}`, normalizeActorTransform: value => value,
+    editorApi: { scene: { readActorProperties: async (...args) => {
+      calls.push(args); return { archive_session: 'archive', scene: 'scene.ini', geometry: { position: [1, 2, 3] } };
+    } } },
+  };
+  await handler('views/layout/MainPage', 'seedActorTransformBaseline', deps)('scene.ini', 'Probe');
+  assert.deepEqual(calls, [['scene.ini', 'Probe', { archive_session: 'archive' }]]);
+  assert.deepEqual(deps.actorTransformBaselines.get('scene.ini::Probe'), { position: [1, 2, 3] });
+});
+
+for (const change of ['archive', 'scene', 'unmount']) {
+  test(`main viewport drops a property baseline after ${change}`, async () => {
+    const pending = deferred(), deps = {
+      cameraBindingState: { value: { sceneId: 'scene.ini', archiveSession: 'archive' } },
+      viewCurrent: () => true, actorTransformBaselines: new Map(),
+      actorTransformKey: (scene, actor) => `${scene}::${actor}`, normalizeActorTransform: value => value,
+      editorApi: { scene: { readActorProperties: () => pending.promise } },
+    };
+    const work = handler('views/layout/MainPage', 'seedActorTransformBaseline', deps)('scene.ini', 'Probe');
+    if (change === 'archive') deps.cameraBindingState.value.archiveSession = 'next';
+    if (change === 'scene') deps.cameraBindingState.value.sceneId = 'other.ini';
+    if (change === 'unmount') deps.viewCurrent = () => false;
+    pending.resolve({ archive_session: 'archive', scene: 'scene.ini', geometry: { position: [1, 2, 3] } });
+    await work;
+    assert.equal(deps.actorTransformBaselines.size, 0);
+  });
+}
+
 test('actor index facade calls the named V8 binding with the observed scope and no JSON', async t => {
   const previous = globalThis.window;
   const parse = JSON.parse, stringify = JSON.stringify;

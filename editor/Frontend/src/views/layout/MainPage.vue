@@ -347,11 +347,12 @@ const transformVectorChanged = (previous, next) => ['x', 'y', 'z'].some((axis) =
 const seedActorTransformBaseline = async (sceneId, actorName) => {
   const scene = String(sceneId || '').trim();
   const actor = String(actorName || '').trim();
-  if (!scene || !actor) return;
+  const archive = cameraBindingState.value.archiveSession;
+  if (!scene || !actor || !archive || cameraBindingState.value.sceneId !== scene || !viewCurrent()) return;
   try {
-    const result = await editorApi.scene.getActor(scene, actor);
-    const data = result?.data ?? result ?? {};
-    if (!data || data.status === 'error') return;
+    const data = await editorApi.scene.readActorProperties(scene, actor, { archive_session: archive });
+    if (!viewCurrent() || cameraBindingState.value.archiveSession !== archive
+        || cameraBindingState.value.sceneId !== scene || data?.archive_session !== archive || data?.scene !== scene) return;
     actorTransformBaselines.set(
       actorTransformKey(scene, actor),
       normalizeActorTransform(data.geometry || {}),
