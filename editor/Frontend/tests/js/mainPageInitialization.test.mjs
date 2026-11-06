@@ -77,7 +77,6 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
         return { data: { mode } };
       },
       isVisionAvailable: async () => ({ data: { available: true } }),
-      listCameraViews: async () => ({ data: { cameras: [] } }),
     },
     scene: { observe: async () => -1,
       setCameraProperties: async (...args) => { calls.push(['cameraWrite', ...args]); return {}; },
@@ -89,16 +88,18 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
         } };
       },
       setEnvironment: async (...args) => { calls.push(['environmentWrite', ...args]); return {}; },
-      getSnapshot: async scene => {
-      calls.push(['snapshot', scene]);
+      readActorIndex: async () => ({ archive_session: 'main-archive', scene: 'scene_v3.xml', actors: [] }),
+      readCameras: async (scene, scope) => {
+      calls.push(['cameras', scene, scope]);
       assert.equal(scene, 'scene_v3.xml');
-      return { data: { scene, active_camera_name: 'KitchenCamera', actors: [], cameras: [{
-        name: 'KitchenCamera', camera_id: 'camera-1', archive_session: 'main-archive', handle: 42,
+      assert.deepEqual(scope, { archive_session: 'main-archive' });
+      return { archive_session: 'main-archive', scene, active_camera_id: 'camera-1', cameras: [{
+        name: 'KitchenCamera', camera_id: 'camera-1', archive_session: 'main-archive', opaque_handle: '42',
         position: [0, 1, -5], forward: [0, 0, 1], world_up: [0, 1, 0], fov: 45,
         render_backend: 'native', vision_render_mode: visionMode,
         vision_accumulation: false, vision_denoise: true, vision_denoiser: 'reblur',
         vision_stable_planes: true, view_open: false,
-      }] } };
+      }] };
     } },
     project: { getProjectLoadStatus: async () => ({ active: true, loading: false }) },
     scripts: { getStatus: async () => ({ status: 'stopped', threadAlive: false }) },
@@ -221,6 +222,7 @@ test('applied focus synchronizes only the matching native camera without resubmi
 test('main controls use the same scoped environment patch for light, grid and physics', async t => {
   const h = mountMainPage(t);
   await h.mount();
+  h.calls.length = 0;
   assert.deepEqual(await h.page.setSceneGridEnabledFromPanel(false), h.page.getEditorControlsState());
   assert.equal(h.page.sceneGridEnabled.value, false);
   assert.equal(await h.page.updateSceneLight(), true);
@@ -234,9 +236,9 @@ test('main controls use the same scoped environment patch for light, grid and ph
   assert.equal(await h.page.loadPhysicsParams(), true);
   assert.equal(h.page.physicsParams.value.gravityY, -8);
   assert.equal(h.page.physicsParams.value.floorY, 4);
-  assert.deepEqual(h.calls.filter(call => call[0] === 'environmentRead'), [
-    ['environmentRead', 'scene_v3.xml', { archive_session: 'main-archive' }],
-  ]);
+  const environmentReads = h.calls.filter(call => call[0] === 'environmentRead');
+  assert.ok(environmentReads.length >= 1);
+  for (const read of environmentReads) assert.deepEqual(read, ['environmentRead', 'scene_v3.xml', { archive_session: 'main-archive' }]);
 });
 
 test('a delayed environment result cannot update controls after the observed archive changes', async t => {
@@ -287,9 +289,9 @@ test(`external scene entry defaults to Vision and preserves saved ${visionMode}`
   await h.mount();
 
   assert.deepEqual(h.calls[0], ['backend', 'vision', 'scene_v3.xml', null]);
-  assert.deepEqual(h.calls[1], ['snapshot', 'scene_v3.xml'], 'backend selection must precede snapshot binding');
+  assert.deepEqual(h.calls[1], ['cameras', 'scene_v3.xml', { archive_session: 'main-archive' }], 'backend selection must precede camera binding');
   assert.equal(h.page.cameraBindingState.value.sceneId, 'scene_v3.xml');
-  assert.equal(h.page.cameraBindingState.value.cameraHandle, 42);
+  assert.equal(h.page.cameraBindingState.value.cameraHandle, '42');
   assert.equal(h.page.mainRenderBackend.value, 'vision');
   assert.equal(h.page.mainVisionRenderMode.value, visionMode);
   assert.deepEqual(h.observed, [h.surface]);

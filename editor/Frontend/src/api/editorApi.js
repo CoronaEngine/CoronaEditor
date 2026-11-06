@@ -462,7 +462,7 @@ const editorApiStatic = {
     createCamera: (sceneName, options) => window.corona.scene.createCamera(sceneName, options),
     observe: async (kind, callback) => sceneReader.observe(kind, callback),
     listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName]),
-    getSnapshot: (sceneName = '') => call_manifest_editor_api('scene.getSnapshot', [sceneName]),
+    readCameras: (sceneName, scope) => window.corona.scene.readCameras(sceneName, scope),
     readActive: () => window.corona.scene.readActive(),
     readActorIndex: (sceneName, scope) => window.corona.scene.readActorIndex(sceneName, scope),
     readActorProperties: (sceneName, actor, scope) => window.corona.scene.readActorProperties(sceneName, actor, scope),
@@ -558,8 +558,6 @@ const editorApiStatic = {
       call_manifest_editor_api('sceneTools.getVisionStablePlanes', [sceneName, cameraId]),
     renameCameraView: (sceneName, cameraId, name) =>
       call_manifest_editor_api('sceneTools.renameCameraView', [sceneName, cameraId, name]),
-    listCameraViews: (sceneName) =>
-      call_manifest_editor_api('sceneTools.listCameraViews', [sceneName]),
     deleteCamera: (sceneName, cameraId) =>
       call_manifest_editor_api('sceneTools.deleteCamera', [sceneName, cameraId]),
     setOutputMode: (sceneName, cameraName, mode) =>
