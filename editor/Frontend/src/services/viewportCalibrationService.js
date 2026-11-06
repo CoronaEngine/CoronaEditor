@@ -13,11 +13,17 @@ export function createViewportCalibrationService(messages, { owner, main = false
   const listeners = new Set();
   const read = () => ({ ...calibration });
   const snapshot = () => ({ owner, revision, calibration: read() });
+  const notify = () => {
+    const report = error => console.warn('[ViewportCalibration] View update failed', error);
+    for (const listener of [...listeners]) {
+      try { Promise.resolve(listener(read())).catch(report); } catch (error) { report(error); }
+    }
+  };
   const accept = value => {
     if (disposed || value?.owner !== owner || !Number.isSafeInteger(value.revision) || value.revision <= revision) return;
     revision = value.revision;
     calibration = normalizeLightFieldCalibration(value.calibration);
-    for (const listener of [...listeners]) listener(read());
+    notify();
   };
   const write = async value => {
     if (disposed) throw retired();
@@ -25,7 +31,7 @@ export function createViewportCalibrationService(messages, { owner, main = false
     revision++;
     try { store?.set({}, calibration); } catch { /* Persistence cannot block active synchronization. */ }
     const next = snapshot();
-    for (const listener of [...listeners]) listener(read());
+    notify();
     await messages.emit(EVENT, next);
     return next;
   };
