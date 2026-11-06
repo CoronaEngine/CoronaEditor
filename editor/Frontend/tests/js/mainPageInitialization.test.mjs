@@ -153,7 +153,8 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     '@/services/cabbageAssistantContextService.js': {
       cabbageContextService: { loadCurrentWorld: asyncNoop, requestProfileScoreUpdate: asyncNoop, flush: asyncNoop, recordEvent: asyncNoop },
       cancelPendingTransformEvents: noop, publishCabbageAssistantContext: noop,
-      readCabbageAssistantContext: noop, subscribeCabbageAssistantContext: () => noop,
+      readCabbageAssistantContext: noop, requestCabbageAssistantContext: async () => null,
+      subscribeCabbageAssistantContext: () => noop,
       subscribeCabbagePreWarnings: () => noop,
     },
     '@/services/nodeGraphGenerationService.js': { cancelActiveNodeGraphGeneration: asyncNoop },
