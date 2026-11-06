@@ -1150,65 +1150,56 @@ const DeleteActor = async (scene) => {
 const OnInitObjTree = async () => {
   if (!viewLifetime.current()) return;
   const sceneName = currentSceneName.value;
+  const archive = archiveSession.value;
   const requestSeq = ++sceneTreeRequestSeq;
-  if (!sceneName) return;
+  if (!sceneName || !archive) return;
+  const current = () => viewLifetime.current() && requestSeq === sceneTreeRequestSeq
+    && sceneName === currentSceneName.value && archive === archiveSession.value;
   try {
-    const result = await editorApi.sceneTools.listSceneTree(sceneName);
-    // Scene switches and native tree notifications can overlap.  Only the most
-    // recent request for the still-active route may replace the displayed tree.
-    if (!viewLifetime.current() || requestSeq !== sceneTreeRequestSeq || sceneName !== currentSceneName.value) return;
-
-    // Both transports return the native payload in `data`, but keeping the
-    // direct-payload fallback means a valid snapshot is never discarded when a
-    // CEF bridge has already unwrapped it.
-    const data = result?.data ?? result;
-    if (result?.success !== false && data && typeof data === 'object') {
-      archiveSession.value = data.archive_session || '';
-      const nextActors = Array.isArray(data.actors)
-        ? data.actors.map((item) => ({
-            name: item.name,
-            actor_guid: item.actor_guid || '',
-            model_node_count: Number(item.model_node_count || 0),
-            path: item.path,
-            type: item.type || 'obj',
-            visible: item.visible !== false,
-            handle: normalizeHandle(item.handle),
-            audioResourceId: item.audio_resource_id || '',
-            load_status: item.load_status || 'loaded',
-            load_error: item.load_error || null,
-          }))
-        : [];
-      // Commit the full snapshot atomically.  A failed or stale refresh keeps
-      // the last known tree visible instead of presenting an empty panel.
-      const decision = resolveSceneTreeSnapshot({
-        sceneName,
-        actors: nextActors,
-        settlement: sceneTreeSettlement.value,
-      });
-      sceneTreeSettlement.value = decision.settlement;
-      // Cameras do not depend on actor materialization.
-      if (Array.isArray(data.cameras)) applyCameraList(data.cameras);
-      // An empty snapshot taken while a freshly opened scene is still building its
-      // actors is provisional; committing it left the dock empty for good.
-      if (decision.commit) sceneImages.value = decision.rows;
-      scheduleSceneTreeSettleRetry(decision.retryInMs, sceneName);
-    }
+    const data = await editorApi.scene.readTree(sceneName, { archive_session: archive });
+    if (!current() || data.archive_session !== archive || data.scene !== sceneName) return;
+    const nextActors = Array.isArray(data.actors)
+      ? data.actors.map((item) => ({
+          name: item.name,
+          actor_guid: item.actor_guid || '',
+          model_node_count: Number(item.model_node_count || 0),
+          path: item.path,
+          type: item.type || 'obj',
+          visible: item.visible !== false,
+          handle: normalizeHandle(item.opaque_handle),
+          audioResourceId: item.audio_resource_id || '',
+          load_status: item.load_status || 'loaded',
+          load_error: item.load_error || null,
+        }))
+      : [];
+    // Commit the full snapshot atomically.  A failed or stale refresh keeps
+    // the last known tree visible instead of presenting an empty panel.
+    const decision = resolveSceneTreeSnapshot({
+      sceneName,
+      actors: nextActors,
+      settlement: sceneTreeSettlement.value,
+    });
+    sceneTreeSettlement.value = decision.settlement;
+    // Cameras do not depend on actor materialization.
+    if (Array.isArray(data.cameras)) applyCameraList(data.cameras);
+    // An empty snapshot taken while a freshly opened scene is still building its
+    // actors is provisional; committing it left the dock empty for good.
+    if (decision.commit) sceneImages.value = decision.rows;
+    scheduleSceneTreeSettleRetry(decision.retryInMs, sceneName);
   } catch (e) {
-    if (viewLifetime.current() && requestSeq === sceneTreeRequestSeq) logError('Failed to load scene tree', e);
+    if (current()) logError('Failed to load scene tree', e);
   }
 };
 
 onMounted(async () => {
   coronaEventBus.on('model-node-picked', handleModelNodePick);
-  const result = await editorApi.main.onInit();
+  const active = await editorApi.scene.readActive();
   if (!viewLifetime.current()) return;
   const queryString = window.location.hash?.split('?')[1] || window.location.search?.slice(1);
   const urlSceneName = queryString ? new URLSearchParams(queryString).get('sceneName') : null;
 
-  // OnInit 只返回当前场景。
-  const initData = result?.data ?? result;
-  const activeScene = initData?.scene;
-  currentSceneName.value = urlSceneName || activeScene?.path || DEFAULT_SCENE_NAME;
+  archiveSession.value = active.archive_session;
+  currentSceneName.value = urlSceneName || active.scene || DEFAULT_SCENE_NAME;
 
   await OnInitObjTree();
   if (!viewLifetime.current()) return;
@@ -1226,6 +1217,7 @@ onMounted(async () => {
 
 // 项目打开时刷新当前场景树；actor 选择只更新详情面板，不重建树，避免点击闪烁。
 const onActorChangeEvent = (payload, maybeSceneId /*, actorId, oldPath */) => {
+  if (payload?.archive_session && payload.archive_session !== archiveSession.value) return;
   const type = payload?.actor_type ?? payload?.type ?? payload;
   const sceneId = payload?.scene ?? maybeSceneId;
   if (type !== 'scene' || !sceneId) return;
@@ -1235,6 +1227,7 @@ const onActorChangeEvent = (payload, maybeSceneId /*, actorId, oldPath */) => {
 };
 
 const onSceneTreeChangedEvent = (payload) => {
+  if (payload?.archive_session && payload.archive_session !== archiveSession.value) return;
   const sceneName = payload?.scene ?? payload;
   if (!sceneName || sceneName === currentSceneName.value) {
     OnInitObjTree();
@@ -1243,8 +1236,9 @@ const onSceneTreeChangedEvent = (payload) => {
 
 const onProjectOpenedEvent = (payload = {}) => {
   const sceneRoute = resolveOpenedProjectScene(payload);
-  if (!sceneRoute) return;
+  if (!sceneRoute || !payload.archive_session) return;
   publishModelNodeSelection(null);
+  archiveSession.value = payload.archive_session;
   currentSceneName.value = sceneRoute;
   void OnInitObjTree();
   void RefreshRenderBackendState();

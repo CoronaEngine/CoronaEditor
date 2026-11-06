@@ -461,6 +461,7 @@ const editorApiStatic = {
   scene: {
     createCamera: (sceneName, options) => window.corona.scene.createCamera(sceneName, options),
     observe: async (kind, callback) => sceneReader.observe(kind, callback),
+    readTree: (sceneName, scope) => window.corona.scene.readTree(sceneName, scope),
     listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName]),
     readCameras: (sceneName, scope) => window.corona.scene.readCameras(sceneName, scope),
     readActive: () => window.corona.scene.readActive(),
@@ -514,7 +515,6 @@ const editorApiStatic = {
     resumeActorAnimation: (...args) => call_manifest_editor_api('sceneTools.resumeActorAnimation', args),
     getModelNodes: (...args) => call_manifest_editor_api('sceneTools.getModelNodes', args),
     setModelNodeState: (...args) => call_manifest_editor_api('sceneTools.setModelNodeState', args),
-    listSceneTree: (sceneName, query) => call_manifest_editor_api('sceneTools.listSceneTree', query ? [sceneName, query] : [sceneName]),
     reloadScene: (sceneName, projectPath = '') =>
       call_manifest_editor_api('sceneTools.reloadScene', projectPath ? [sceneName, projectPath] : [sceneName]),
     rebindActorResource: (sceneName, actorGuid, path, scope) =>

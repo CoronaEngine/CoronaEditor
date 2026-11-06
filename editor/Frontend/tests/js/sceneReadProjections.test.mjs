@@ -180,7 +180,7 @@ for (const change of ['archive', 'scene', 'unmount']) {
     const deps = { cameraBindingState: { value: { sceneId: 'scene.ini', archiveSession: 'archive' } },
       viewCurrent: () => mounted, actorPickIndex: original, indexActorsByHandle,
       editorApi: { scene: { readActorIndex: () => pending.promise },
-        sceneTools: { listSceneTree: () => pending.promise } },
+        sceneTools: {} },
     };
     const work = handler('views/layout/MainPage', 'refreshActorPickIndex', deps)('scene.ini');
     if (change === 'archive') deps.cameraBindingState.value.archiveSession = 'next';
