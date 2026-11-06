@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import { parse, babelParse } from 'vue/compiler-sfc';
 import { deferred } from './windowSessionFixtures.mjs';
+import { createViewLifetime } from '../../src/utils/viewLifetime.js';
 
 test('CameraView does not resume native initialization after unmount during its first await', async () => {
   const source = fs.readFileSync(new URL('../../src/views/tools/CameraView.vue', import.meta.url), 'utf8');
@@ -80,3 +81,64 @@ for (const name of ['OnInitObjTree', 'RefreshCameraListOnly']) {
     assert.equal(scope.archiveSession.value, '');
   });
 }
+
+function mountNodeGraphLifecycle(t) {
+  const source = fs.readFileSync(new URL('../../src/blockly/components/NodeGraphWorkspace.vue', import.meta.url), 'utf8');
+  const script = parse(source).descriptor.scriptSetup.content;
+  const ast = babelParse(script, { sourceType: 'module' });
+  const hook = name => ast.program.body.find(node => node.type === 'ExpressionStatement'
+    && node.expression.callee?.name === name).expression.arguments[0];
+  const tree = deferred(), actors = deferred();
+  const callbacks = {}, removed = [], delivered = [];
+  const noop = () => {};
+  const scope = {
+    Promise,
+    componentMounted: false, actorChangedCallbackToken: null, sceneTreeChangedCallbackToken: null,
+    activeProjectPath: { value: 'world' }, props: { sceneName: 'scene' },
+    loadedArchiveSession: 'archive', loadedProjectPath: 'world',
+    isFullscreen: { value: false }, isProjectTarget: { value: false },
+    window: { addEventListener: noop, removeEventListener: noop, clearTimeout: noop, cancelAnimationFrame: noop },
+    getNodeGraphSaves: () => ({ register: () => ({ retire: async () => {} }) }),
+    editorApi: { scene: { observe: (kind, callback) => {
+      callbacks[kind] = callback;
+      return kind === 'selection' ? Promise.resolve(-7) : tree.promise;
+    } }, off: async token => { removed.push(token); } },
+    onNodeGraphActorChanged: () => delivered.push('selection'),
+    onNodeGraphSceneTreeChanged: () => delivered.push('tree'),
+    refreshSceneActorOptions: () => actors.promise,
+    stopForPanelClose: async () => {},
+    ResizeObserver: class { observe() {} disconnect() {} },
+    workspaceRootRef: { value: null },
+  };
+  scope.viewLifetime = createViewLifetime(() => scope.componentMounted);
+  const fallback = new Proxy(scope, { has: () => true,
+    get: (target, key) => key === Symbol.unscopables ? undefined : key in target ? target[key] : noop });
+  const evaluate = name => {
+    const value = hook(name);
+    return new Function('scope', `with (scope) { return (${script.slice(value.start, value.end)}); }`)(fallback);
+  };
+  const mounting = evaluate('onMounted')();
+  const unmount = evaluate('onBeforeUnmount');
+  let retired = false;
+  const retire = () => { if (!retired) { retired = true; unmount(); } };
+  t.after(async () => { retire(); tree.resolve(-8); actors.resolve(false); await mounting; });
+  return { tree, callbacks, removed, delivered, retire };
+}
+
+test('NodeGraph owns a completed native subscription while another registration is still pending', async t => {
+  const page = mountNodeGraphLifecycle(t);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  page.retire();
+  assert.deepEqual(page.removed, [-7], 'the completed selection subscription must be released without waiting for tree registration');
+  page.tree.resolve(-8);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(page.removed, [-7, -8]);
+});
+
+test('NodeGraph native callbacks queued before unsubscription cannot deliver after retirement', async t => {
+  const page = mountNodeGraphLifecycle(t);
+  page.retire();
+  page.callbacks.selection({});
+  page.callbacks.tree({ archive_session: 'reopened' });
+  assert.deepEqual(page.delivered, []);
+});
