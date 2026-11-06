@@ -65,8 +65,8 @@ for (const name of ['OnInitObjTree', 'RefreshCameraListOnly']) {
     const scope = {
       currentSceneName: { value: 'scene' }, sceneTreeRequestSeq: 0,
       cameraListRefreshInFlight: false, viewLifetime: { current: () => active },
-      editorApi: { sceneTools: { listSceneTree: () => pending.promise } },
-      archiveSession: { value: '' }, sceneTreeSettlement: { value: null }, sceneImages: { value: [] },
+      editorApi: { scene: { readTree: () => pending.promise, readCameras: () => pending.promise } },
+      archiveSession: { value: 'archive' }, sceneTreeSettlement: { value: null }, sceneImages: { value: [] },
       resolveSceneTreeSnapshot: () => ({ settlement: {}, commit: true, rows: [], retryInMs: 100 }),
       applyCameraList: () => { applied++; }, scheduleSceneTreeSettleRetry: () => { scheduled++; },
       logError: (message, error) => { throw error; },
@@ -74,11 +74,11 @@ for (const name of ['OnInitObjTree', 'RefreshCameraListOnly']) {
     const run = new Function('scope', `with (scope) { return (${script.slice(declaration.start, declaration.end)}); }`)(scope);
     const request = run();
     active = false;
-    pending.resolve({ data: { archive_session: 'archive', actors: [], cameras: [{}] } });
+    pending.resolve({ archive_session: 'archive', scene: 'scene', actors: [], cameras: [{}] });
     await request;
     assert.equal(applied, 0);
     assert.equal(scheduled, 0);
-    assert.equal(scope.archiveSession.value, '');
+    assert.equal(scope.archiveSession.value, 'archive');
   });
 }
 

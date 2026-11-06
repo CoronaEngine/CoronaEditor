@@ -79,13 +79,7 @@ const MANIFEST_METHODS = [
     return: 'object',
     allowed_callers: CALLER_CEF,
   },
-  {
-    api: 'SceneTools.list_scene_tree',
-    js_wrapper: 'sceneTools.listSceneTree',
-    params: [{ name: 'sceneName', type: 'string' }],
-    return: 'object',
-    allowed_callers: CALLER_CEF,
-  },
+
 ];
 
 const MANIFEST_EVENTS = [
@@ -364,14 +358,14 @@ test('loading a selected project still times out and ignores its late native rep
 test('a wrapper path resolves through the manifest to its native api name', async () => {
   const { editorApi, host } = await loadEditorApi();
 
-  await editorApi.sceneTools.listSceneTree('SceneA');
+  await editorApi.sceneTools.getRestirSettings('SceneA', 'camera-a');
 
-  const sent = host.requests.find((entry) => entry.api === 'SceneTools.list_scene_tree');
+  const sent = host.requests.find((entry) => entry.api === 'SceneTools.get_restir_settings');
   assert.ok(
     sent,
     `wrapper must resolve to the manifest api, saw: ${host.requests.map((r) => r.api).join(', ')}`
   );
-  assert.deepEqual(sent.args, ['SceneA']);
+  assert.deepEqual(sent.args, ['SceneA', 'camera-a']);
 });
 
 test('ReSTIR wrappers preserve the camera binding and nested settings through the manifest', async () => {
