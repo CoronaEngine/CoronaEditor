@@ -38,13 +38,21 @@ function session() {
   let controller = windowSessions.get(window);
   if (!controller) {
     const surface = window;
-    let owner = window.sessionStorage?.getItem('corona.editorUi.owner');
-    if (!owner) {
-      owner = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-      window.sessionStorage?.setItem('corona.editorUi.owner', owner);
+    const query = new URLSearchParams(surface.location?.search || '');
+    for (const [key, value] of new URLSearchParams((surface.location?.hash || '').split('?')[1] || '')) {
+      query.set(key, value);
     }
     const messages = getWebMessages(surface);
-    const state = createWindowSessionState(messages, { owner, main: messages.role === 'main' });
+    const main = messages.role === 'main';
+    let owner = main ? surface.sessionStorage?.getItem('corona.editorUi.owner') : query.get('uiOwner');
+    if (!owner && main) {
+      owner = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      surface.sessionStorage?.setItem('corona.editorUi.owner', owner);
+    }
+    // A Dock must join the tagged generation before its first state request.
+    // Its own sessionStorage identifies a different surface, not the main owner.
+    const state = createWindowSessionState(messages, { owner, main,
+      generation: main ? null : query.get('uiSession') });
     messages.setGeneration(() => state.read().generation);
     controller = createEditorWindowSession({
       owner,
@@ -54,7 +62,7 @@ function session() {
       beforeRetire: () => flushActiveNodeGraphs(surface),
       publish: (topic, payload) => messages.emit(topic, payload),
       getWorld: () => worldModeState,
-      getQuery: () => new URLSearchParams((window.location?.hash || '').split('?')[1] || ''),
+      getQuery: () => query,
     });
     windowSessions.set(window, controller);
   }
