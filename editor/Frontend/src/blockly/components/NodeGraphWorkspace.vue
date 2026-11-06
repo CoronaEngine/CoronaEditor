@@ -322,6 +322,7 @@ import { editorApi } from '@/api/editorApi.js';
 import { appService } from '@/services/appService.js';
 import { getNodeGraphSaves } from '@/services/nodeGraphSaves.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { nodeGraphToCode, validateNodeGraph } from '@/blockly/generators/index.js';
 import { generatedNodeGraphRevision, registerGeneratedNodeGraphConsumer } from '@/blockly/node-editor/aiNodeGraphService.js';
 import { actorContextNameKey, actorContextRevision, actorRecordsFromSceneTree, normalizeActorContextName } from '@/blockly/utils/actorContext.js';
@@ -525,6 +526,7 @@ let isLoading = false,
   graphDirty = false,
   saveInFlight = null,
   saveQueued = false;
+const viewLifetime = createViewLifetime(() => componentMounted);
 const targetEnabledByKey = new Map();
 const nodeRunLifecycle = { active: false, terminalReported: false };
 const sceneActorContext = reactive({
@@ -3194,24 +3196,18 @@ onMounted(async () => {
   // Event subscription is useful for later object updates, but it must not block the
   // first graph paint. Some native bridge shutdown/startup transitions can make an
   // event registration noticeably slower than loading the saved graph itself.
-  Promise.allSettled([
-    editorApi.scene.observe('selection', onNodeGraphActorChanged),
-    editorApi.scene.observe('tree', onNodeGraphSceneTreeChanged),
-  ]).then((subscriptionResults) => {
-    const [actorSubscription, sceneTreeSubscription] = subscriptionResults;
-    if (actorSubscription.status === 'fulfilled') {
-      if (componentMounted) actorChangedCallbackToken = actorSubscription.value;
-      else editorApi.off(actorSubscription.value).catch(() => {});
-    } else {
-      logError('Failed to subscribe to actor changes', actorSubscription.reason);
-    }
-    if (sceneTreeSubscription.status === 'fulfilled') {
-      if (componentMounted) sceneTreeChangedCallbackToken = sceneTreeSubscription.value;
-      else editorApi.off(sceneTreeSubscription.value).catch(() => {});
-    } else {
-      logError('Failed to subscribe to scene tree changes', sceneTreeSubscription.reason);
-    }
-  });
+  viewLifetime.subscribe(
+    callback => editorApi.scene.observe('selection', callback),
+    onNodeGraphActorChanged,
+    token => editorApi.off(token),
+  ).then(token => { actorChangedCallbackToken = token; })
+    .catch(error => logError('Failed to subscribe to actor changes', error));
+  viewLifetime.subscribe(
+    callback => editorApi.scene.observe('tree', callback),
+    onNodeGraphSceneTreeChanged,
+    token => editorApi.off(token),
+  ).then(token => { sceneTreeChangedCallbackToken = token; })
+    .catch(error => logError('Failed to subscribe to scene tree changes', error));
 
   // Actor choices are needed by object-reference dropdowns, so finish the first scan
   // before hydrating Blockly. Unlike the event subscriptions above, this request is on
@@ -3251,6 +3247,7 @@ onMounted(async () => {
   window.addEventListener('keydown', handleFullscreenKey);
 });
 onBeforeUnmount(() => {
+  viewLifetime.dispose();
   componentMounted = false;
   stopProjectChanged?.();
   stopProjectChanged = null;
