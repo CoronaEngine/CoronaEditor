@@ -4,6 +4,7 @@ import test from 'node:test';
 import { ref } from 'vue';
 import { babelParse, parse } from 'vue/compiler-sfc';
 import { editorApi } from '../../src/api/editorApi.js';
+import { getWebMessages } from '../../src/api/webMessages.js';
 import { memoryStorage } from './windowSessionFixtures.mjs';
 import { worldModeState } from '../../src/services/worldModeService.js';
 
@@ -19,7 +20,7 @@ function handler(file, name, deps) {
 test('SceneBar camera list preserves archive identity through the application window service', async t => {
   const previousWindow = globalThis.window;
   const previousWorld = { ...worldModeState };
-  t.after(() => { globalThis.window = previousWindow; Object.assign(worldModeState, previousWorld); });
+  t.after(() => { getWebMessages(globalThis.window).dispose(); globalThis.window = previousWindow; Object.assign(worldModeState, previousWorld); });
   const calls = [], errors = [];
   globalThis.window = {
     localStorage: memoryStorage(), sessionStorage: memoryStorage(), location: { hash: '#/' },

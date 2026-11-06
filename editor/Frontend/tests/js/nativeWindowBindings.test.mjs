@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { getWebMessages } from '../../src/api/webMessages.js';
 import { memoryStorage } from './windowSessionFixtures.mjs';
 
 globalThis.window = {};
@@ -21,7 +22,7 @@ function nativeWindow(t) {
     coronaBridge: { dockCommand: () => { throw new Error('legacy Dock transport is forbidden'); } },
     cefQuery: () => { throw new Error('legacy query transport is forbidden'); },
   };
-  t.after(() => { globalThis.window = previous; });
+  t.after(() => { getWebMessages(globalThis.window).dispose(); globalThis.window = previous; });
   return { calls, snapshot, native };
 }
 
