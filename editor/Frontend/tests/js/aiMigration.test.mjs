@@ -376,6 +376,14 @@ async function finished(job) {
   }
   assert.fail('Web workflow did not complete');
 }
+
+test('world goals normalize legacy modes to the single editable world type', async () => {
+  const saved = documentFixture(normalizeContext(null, 'E:/World/FixtureWorld'));
+  for (const mode of [undefined, 'story', 'creative']) {
+    await aiWorkflows.startGoal({ prompt: '', mode });
+    assert.equal(saved().worldGoal.mode, 'creative');
+  }
+});
 test('another panel resumes an active task in the same launch without another model call', async () => {
   const context = normalizeContext(null, 'E:/World/FixtureWorld');
   context.worldGoal = {

@@ -46,7 +46,7 @@ function worldRuntimeCleanupError(kind, result) {
 }
 
 // Finish restoring the OLD scene before native open replaces it. Never run a
-// stop/restore against the new story scene, and fail closed if workers persist.
+// stop/restore against the new scene, and fail closed if workers persist.
 export async function stopWorldRuntimeBeforeOpen(api = editorApi) {
   const reply = await api.scripts.getStatus();
   const status = reply.data ?? reply;
@@ -78,7 +78,7 @@ export const projectLauncherService = {
     // Selection ownership starts at submission, NOT when the native queue runs.
     const selection = ++selectionVersion;
     const current = () => selection === selectionVersion;
-    runtimeCleanupRequired ||= worldModeState.mode === 'creative';
+    runtimeCleanupRequired ||= worldModeState.status === 'ready';
     const token = worldModeService.beginOpen(projectPath, { newProject: options.newProject === true });
     const operation = projectOpenQueue.catch(() => {}).then(async () => {
       if (!current()) return superseded();

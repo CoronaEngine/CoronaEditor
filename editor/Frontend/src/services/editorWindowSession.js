@@ -33,7 +33,7 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
       : [...owned, record];
     return write({ ...current, records: next });
   };
-  const worldAllowed = () => getWorld().status === 'ready' && getWorld().mode === 'creative';
+  const worldAllowed = () => getWorld().status === 'ready';
   function policy() {
     const current = read();
     const record = standalone() ? ownRecord() : null;

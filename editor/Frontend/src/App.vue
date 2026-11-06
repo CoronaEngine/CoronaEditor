@@ -64,15 +64,6 @@ watch(() => [worldModeState.status, worldModeState.revision, route.path, route.m
     }
     if (preparation !== preparationRevision || revision !== worldModeState.revision || appUnmounted) return;
     if (worldModeState.status !== 'ready') return;
-    if (worldModeState.mode === 'story') {
-      if (isStandalonePanel.value) {
-        await appService.closeThisTab('');
-        return;
-      }
-      dockStore.clearSession();
-      await lanchat.finishWorldSession();
-      if (!isLauncherRoute.value && route.path !== '/') await router.replace('/');
-    }
     if (preparation === preparationRevision && revision === worldModeState.revision && !appUnmounted) preparedRevision.value = revision;
   } catch (error) {
     if (preparation !== preparationRevision || revision !== worldModeState.revision || appUnmounted) return;
@@ -97,7 +88,7 @@ async function refreshWorldMode(projectPath = '', force = false) {
       return;
     }
     await router.replace('/StartScreen');
-    notifyWorldError(error, '读取世界模式失败');
+    notifyWorldError(error, '读取项目失败');
   }
 }
 let gcTimer = null;
