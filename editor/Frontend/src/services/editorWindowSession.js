@@ -21,18 +21,11 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
   const write = value => state.write(value);
   const hydrate = () => state.hydrate?.() || Promise.resolve(read());
   const records = () => read().records.filter(record => record.owner === sessionOwner());
-  const forget = record => {
-    write({ ...read(), records: records().filter(item => item.id !== record.id) });
+  const forget = async record => {
+    await state.removeRecord(record);
     record.status = 'disposed';
   };
-  const save = record => {
-    const current = read();
-    const owned = current.records.filter(item => item.owner === sessionOwner());
-    const next = owned.some(item => item.id === record.id)
-      ? owned.map(item => item.id === record.id ? record : item)
-      : [...owned, record];
-    return write({ ...current, records: next });
-  };
+  const save = record => state.saveRecord(record);
   const worldAllowed = () => getWorld().status === 'ready';
   function policy() {
     const current = read();
@@ -70,13 +63,13 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
       await send({ cmd: 'suspendCameraViews', sceneId: record.sceneId });
     } else if (Number.isInteger(record.tabId)) {
       if (notify) {
-        record.status = 'closing'; save(record);
+        record.status = 'closing'; await save(record);
         await drain(item => item.source === record.id);
         await activities.drain(item => item.source === record.id);
       }
       await send({ cmd: 'closePanelTab', tabId: record.tabId, panelId: '' });
     }
-    forget(record);
+    await forget(record);
   }
   async function retire() {
     await beforeRetire();
@@ -134,19 +127,22 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
     const activityId = record.kind === 'operation'
       ? activities.begin({ source: record.source || owner, kind: 'operation' })
       : null;
-    if (record.kind !== 'operation') save(record);
+    if (record.kind !== 'operation') {
+      const saved = save(record);
+      if (!state.main) await saved;
+    }
     const request = { ...command };
     if (record.kind !== 'operation') request.routePath = taggedRoute(command.routePath, current.generation, id, current.owner);
     const finish = async result => {
       record.tabId = unwrap(result)?.tab_id;
       record.status = 'settling';
-      if (record.kind !== 'operation') save(record);
+      if (record.kind !== 'operation') await save(record);
       if (record.kind === 'operation') {
         if (!policy().enabled || policy().generation !== current.generation) throw new Error('世界已切换，已丢弃旧窗口请求');
         return;
       }
       if (record.kind !== 'operation' && !Number.isInteger(record.tabId)) {
-        record.status = 'uncertain'; save(record);
+        record.status = 'uncertain'; await save(record);
         throw new Error('窗口创建结果缺少 tab_id，已取消切换世界');
       }
       if (!policy().enabled || policy().generation !== current.generation || !worldAllowed()) {
@@ -154,7 +150,7 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
         throw new Error('世界已切换，已丢弃旧窗口请求');
       }
       record.status = 'ready';
-      save(record);
+      await save(record);
     };
     try {
       if (requirePolicy().generation !== current.generation) throw new Error('世界已切换，已丢弃旧窗口请求');
@@ -163,8 +159,8 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
       return result;
     } catch (error) {
       if (record.kind === 'operation') throw error;
-      if (record.status === 'pending') forget(record);
-      else if (record.status === 'settling') { record.status = 'ready'; save(record); }
+      if (record.status === 'pending') await forget(record);
+      else if (record.status === 'settling') { record.status = 'ready'; await save(record); }
       throw error;
     } finally {
       if (activityId) activities.end(activityId);
@@ -187,7 +183,7 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
     if (query().get('camera') && !record) return;
     if (record) {
       await drain(item => item.id === record.id);
-      record.status = 'closing'; save(record);
+      record.status = 'closing'; await save(record);
       await activities.drain(item => item.source === record.id);
       record = ownRecord();
       if (!record) return; // The main surface already retired it.
@@ -196,7 +192,7 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
       if (!current?.enabled || current.generation !== record.generation) return;
     }
     await send({ cmd: 'closeThisTab', panelId: '' });
-    if (record) forget(record);
+    if (record) await forget(record);
   }
   async function closeTab(tabId, panelId) {
     const record = records().find(item => item.tabId === tabId);
