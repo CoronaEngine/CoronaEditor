@@ -60,6 +60,10 @@ function harness(overrides = {}) {
   };
   const sharedState = makeState();
   sharedState.main = true;
+  sharedState.saveRecord = record => sharedState.write({ ...sharedState.read(),
+    records: [...sharedState.read().records.filter(item => item.id !== record.id), record] });
+  sharedState.removeRecord = record => sharedState.write({ ...sharedState.read(),
+    records: sharedState.read().records.filter(item => item.id !== record.id) });
   const options = { state: sharedState, storage, activities: activityTracker, getWorld: () => world, send, publish: async (event, payload) => events.push({ event, payload }), getQuery: () => new URLSearchParams(),
     wait: () => setImmediate(), ...overrides };
   const main = createEditorWindowSession(options);
