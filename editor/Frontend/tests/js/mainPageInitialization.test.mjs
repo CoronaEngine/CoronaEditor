@@ -13,6 +13,7 @@ import * as scriptInput from '../../src/utils/scriptInput.js';
 import * as viewportGizmo from '../../src/utils/viewportGizmo.js';
 import * as viewportUiMode from '../../src/utils/viewportUiMode.js';
 import * as serviceInitialization from '../../src/utils/serviceInitialization.js';
+import * as viewLifetime from '../../src/utils/viewLifetime.js';
 import * as pluginManifest from '../../src/config/pluginManifest.js';
 import * as worldRenderPolicy from '../../src/services/worldRenderPolicy.js';
 import { createWebMessages } from '../../src/api/webMessages.js';
@@ -122,6 +123,7 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     '@/utils/viewportUiMode.js': { ...viewportUiMode, createViewportUiCalibrationStore: () => calibration,
       isNativeViewportCursorEnabled: () => nativeCursor },
     '@/utils/serviceInitialization.js': serviceInitialization,
+    '@/utils/viewLifetime.js': viewLifetime,
     '@/config/pluginManifest.js': pluginManifest,
     '@/utils/viewportCameraController.js': { ...viewportCamera,
       createViewportCameraController: options => viewportCamera.createViewportCameraController({
