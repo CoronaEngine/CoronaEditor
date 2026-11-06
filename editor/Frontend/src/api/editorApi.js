@@ -468,7 +468,6 @@ const editorApiStatic = {
     readActorIndex: (sceneName, scope) => window.corona.scene.readActorIndex(sceneName, scope),
     readActorProperties: (sceneName, actor, scope) => window.corona.scene.readActorProperties(sceneName, actor, scope),
     readTransforms: (session, actors) => window.corona.scene.readTransforms({ archive_session: session, actors }),
-    readArchive: session => call_manifest_editor_api('scene.readArchive', [{ archive_session: session }]),
     setActorTransform: (sceneName, actorName, transform) =>
       window.corona.scene.setActorTransform(sceneName, actorName, transform),
     setActorProperties: (sceneName, actorName, patch) =>
