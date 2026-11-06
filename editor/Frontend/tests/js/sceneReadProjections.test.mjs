@@ -60,6 +60,40 @@ for (const change of ['archive', 'unmount']) {
   });
 }
 
+test('main viewport uses the same scoped actor index for Gizmo identity lookup', async () => {
+  const calls = [], deps = {
+    cameraBindingState: { value: { sceneId: 'scene.ini', archiveSession: 'archive' } },
+    viewCurrent: () => true, actorPickIndex: new Map(), indexActorsByHandle,
+    editorApi: { scene: { readActorIndex: async (...args) => {
+      calls.push(args);
+      return { scene: 'scene.ini', archive_session: 'archive', actors: [{ actor_guid: 'actor', name: 'Probe', type: 'actor' }] };
+    } } },
+  };
+  const refresh = handler('views/layout/MainPage', 'refreshActorPickIndex', deps);
+  assert.equal(await refresh('scene.ini'), true);
+  assert.deepEqual(calls, [['scene.ini', { archive_session: 'archive' }]]);
+  assert.equal(deps.actorPickIndex.get('actor').name, 'Probe');
+});
+
+for (const change of ['archive', 'scene', 'unmount']) {
+  test(`main viewport drops a late actor index after ${change}`, async () => {
+    const pending = deferred(); let mounted = true;
+    const original = new Map([['original', { name: 'Old' }]]);
+    const deps = { cameraBindingState: { value: { sceneId: 'scene.ini', archiveSession: 'archive' } },
+      viewCurrent: () => mounted, actorPickIndex: original, indexActorsByHandle,
+      editorApi: { scene: { readActorIndex: () => pending.promise },
+        sceneTools: { listSceneTree: () => pending.promise } },
+    };
+    const work = handler('views/layout/MainPage', 'refreshActorPickIndex', deps)('scene.ini');
+    if (change === 'archive') deps.cameraBindingState.value.archiveSession = 'next';
+    else if (change === 'scene') deps.cameraBindingState.value.sceneId = 'other.ini';
+    else mounted = false;
+    pending.resolve({ scene: 'scene.ini', archive_session: 'archive', actors: [{ actor_guid: 'late', name: 'Late' }] });
+    assert.equal(await work, false);
+    assert.equal(deps.actorPickIndex, original);
+  });
+}
+
 function targetDeps(read) {
   return { props: { sceneName: 'scene.ini', actorName: 'Before' }, initialLoadComplete: true,
     loadedArchiveSession: 'archive', graphLoadSequence: 1, panelClosing: false,

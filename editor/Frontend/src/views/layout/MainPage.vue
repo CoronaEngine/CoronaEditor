@@ -1617,9 +1617,11 @@ const onContextMenu = (event) => {
 };
 
 const refreshActorPickIndex = async (sceneId) => {
-  if (!sceneId) return false;
-  const result = await editorApi.sceneTools.listSceneTree(sceneId);
-  const snapshot = result?.data ?? result;
+  const archive = cameraBindingState.value.archiveSession;
+  const current = () => viewCurrent() && cameraBindingState.value.archiveSession === archive && cameraBindingState.value.sceneId === sceneId;
+  if (!sceneId || !archive || !current()) return false;
+  const snapshot = await editorApi.scene.readActorIndex(sceneId, { archive_session: archive });
+  if (!current() || snapshot.archive_session !== archive || snapshot.scene !== sceneId) return false;
   const actors = Array.isArray(snapshot?.actors) ? snapshot.actors : [];
   actorPickIndex = indexActorsByHandle(actors);
   return actorPickIndex.size > 0;
