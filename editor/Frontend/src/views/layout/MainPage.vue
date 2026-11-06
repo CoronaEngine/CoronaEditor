@@ -1115,9 +1115,10 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
   const activeCameraName =
     snapshot.active_camera_name ?? snapshot.activeCameraName ?? cameras[0]?.name ?? null;
   const activeCamera =
-    cameras.find((cam) => cam?.name === activeCameraName) ?? cameras[0] ?? snapshot.camera ?? null;
+    cameras.find((cam) => cam?.camera_id === snapshot.active_camera_id)
+    ?? cameras.find((cam) => cam?.name === activeCameraName) ?? cameras[0] ?? snapshot.camera ?? null;
 
-  const nextHandle = activeCamera?.handle ?? activeCamera?.camera_handle ?? null;
+  const nextHandle = activeCamera?.opaque_handle ?? activeCamera?.handle ?? activeCamera?.camera_handle ?? null;
   const bindingChanged = cameraBindingState.value.sceneId !== normalizedSceneId
     || cameraBindingState.value.cameraHandle !== nextHandle
     || cameraBindingState.value.cameraId !== (activeCamera?.camera_id ?? activeCamera?.id ?? null)
@@ -1127,8 +1128,8 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
     sceneId: normalizedSceneId,
     archiveSession: activeCamera?.archive_session || snapshot.archive_session || '',
     cameraId: activeCamera?.camera_id ?? activeCamera?.id ?? null,
-    cameraName: activeCameraName,
-    cameraHandle: activeCamera?.handle ?? activeCamera?.camera_handle ?? null,
+    cameraName: activeCamera?.name ?? activeCameraName,
+    cameraHandle: nextHandle,
   };
   currentMainCamera.value = activeCamera;
   if (bindingChanged) {
@@ -1223,19 +1224,27 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
 };
 
 const syncSceneCameraBinding = async (sceneId, { preservePose = false } = {}) => {
-  if (!viewCurrent() || !sceneId) {
+  const archive = environmentArchiveSession.value;
+  if (!viewCurrent() || !sceneId || !archive) {
     return false;
   }
 
   const requestRevision = ++sceneCameraBindingRequestRevision;
+  const current = () => viewCurrent() && requestRevision === sceneCameraBindingRequestRevision
+    && archive === environmentArchiveSession.value;
   try {
-    const result = await editorApi.scene.getSnapshot(sceneId);
-    if (!viewCurrent() || requestRevision !== sceneCameraBindingRequestRevision) return false;
-    applySceneSnapshot(sceneId, result, { preservePose });
+    const scope = { archive_session: archive };
+    const [cameras, environment, index] = await Promise.all([
+      editorApi.scene.readCameras(sceneId, scope), editorApi.scene.getEnvironment(sceneId, scope),
+      editorApi.scene.readActorIndex(sceneId, scope),
+    ]);
+    if (!current() || [cameras, environment, index].some(value => value.archive_session !== archive || value.scene !== sceneId)) return false;
+    applySceneSnapshot(sceneId, { ...cameras, scene_id: cameras.scene, actors: index.actors,
+      sun: environment.sun, grid: environment.grid }, { preservePose });
     broadcastViewportControlsState();
     return true;
   } catch (e) {
-    if (requestRevision === sceneCameraBindingRequestRevision) {
+    if (current()) {
       logError('Failed to sync scene camera binding', e);
     }
     return false;
@@ -1297,21 +1306,23 @@ const refreshSceneCameraBinding = ({ force = false, preservePose = true } = {}) 
 };
 
 const restoreCameraViews = async (sceneId) => {
-  if (!viewCurrent() || !sceneId) return;
+  const archive = environmentArchiveSession.value;
+  const current = () => viewCurrent() && archive === environmentArchiveSession.value;
+  if (!current() || !sceneId || !archive) return;
   try {
-    const result = await editorApi.sceneTools.listCameraViews(sceneId);
-    const payload = result?.data ?? result;
+    const payload = await editorApi.scene.readCameras(sceneId, { archive_session: archive });
+    if (!current() || payload.archive_session !== archive || payload.scene !== sceneId) return;
     const openCameras = Array.isArray(payload?.cameras)
       ? payload.cameras.filter((camera) => camera.view_open)
       : [];
     for (const camera of openCameras) {
-      if (!viewCurrent()) return;
+      if (!current()) return;
       if (!await initializeWorldRenderBackend({ api: editorApi, sceneId,
-        cameraId: camera.camera_id || camera.name, isCurrent: viewCurrent })) return;
+        cameraId: camera.camera_id, isCurrent: current }) || !current()) return;
       await appService.createCameraView({ ...camera, scene_id: sceneId });
     }
   } catch (e) {
-    logError('Failed to restore camera views', e);
+    if (current()) logError('Failed to restore camera views', e);
   }
 };
 

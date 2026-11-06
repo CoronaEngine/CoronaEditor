@@ -27,6 +27,7 @@ test('SceneBar camera list preserves archive identity through the application wi
       suspendCameraViews: async () => ({ closed: 0 }),
       createCameraView: async options => {
         assert.equal(options.archiveSession, 'observed-archive');
+        assert.equal(new URLSearchParams(options.routePath.split('?')[1]).get('archive'), 'observed-archive');
         assert.equal(options.sceneId, 'scene.ini');
         assert.equal(options.cameraId, 'focus-camera');
         assert.equal(options.x, 0); assert.equal(options.y, 0);

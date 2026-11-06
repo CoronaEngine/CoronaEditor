@@ -209,6 +209,7 @@ const route = useRoute();
 const viewLifetime = createViewLifetime();
 const sceneId = String(route.query.scene || '');
 const cameraId = String(route.query.camera || '');
+const cameraArchiveSession = String(route.query.archive || '');
 
 const camera = ref(null);
 const cameraName = ref('Camera');
@@ -275,10 +276,12 @@ const viewportUiModeItems = [
 const unwrap = (result) => result?.data ?? result;
 
 const loadCamera = async () => {
+  if (!cameraArchiveSession || !viewLifetime.current()) return false;
   const [listResult, visionResult] = await Promise.all([
-    editorApi.sceneTools.listCameraViews(sceneId),
+    editorApi.scene.readCameras(sceneId, { archive_session: cameraArchiveSession }),
     editorApi.sceneTools.isVisionAvailable(),
   ]);
+  if (!viewLifetime.current() || listResult.archive_session !== cameraArchiveSession || listResult.scene !== sceneId) return false;
   const payload = unwrap(listResult);
   camera.value = payload?.cameras?.find(
     (item) => String(item.camera_id || item.id) === cameraId,
@@ -315,6 +318,7 @@ const loadCamera = async () => {
   moveSpeed.value = camera.value.move_speed || 1;
   renderWidth.value = camera.value.width || 960;
   renderHeight.value = camera.value.height || 540;
+  return true;
 };
 
 const renameCamera = async () => {
@@ -1191,8 +1195,7 @@ onMounted(async () => {
   await syncDragRegions({ force: true });
   if (!viewLifetime.current()) return;
   try {
-    await loadCamera();
-    if (!viewLifetime.current()) return;
+    if (!await loadCamera() || !viewLifetime.current()) return;
     await refreshCameraViewActorPickIndex().catch(() => false);
     if (!viewLifetime.current()) return;
     await viewLifetime.subscribe(

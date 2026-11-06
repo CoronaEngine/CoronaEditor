@@ -1258,7 +1258,7 @@ const normalizeCameraPayload = (cam) => ({
   width: cam.width || 0,
   height: cam.height || 0,
   fov: cam.fov ?? null,
-  handle: normalizeHandle(cam.handle ?? cam.camera_handle),
+  handle: normalizeHandle(cam.opaque_handle ?? cam.handle ?? cam.camera_handle),
   render_backend: cam.render_backend || 'native',
   output_mode: cam.output_mode || 'final_color',
   deletable: cam.deletable !== false,
@@ -1278,19 +1278,20 @@ const applyCameraList = (cameras) => {
 };
 
 const RefreshCameraListOnly = async () => {
-  if (!viewLifetime.current() || !currentSceneName.value || cameraListRefreshInFlight) {
+  const scene = currentSceneName.value, archive = archiveSession.value;
+  const current = () => viewLifetime.current() && scene === currentSceneName.value && archive === archiveSession.value;
+  if (!current() || !scene || !archive || cameraListRefreshInFlight) {
     return;
   }
   cameraListRefreshInFlight = true;
   try {
-    const result = await editorApi.sceneTools.listSceneTree(currentSceneName.value);
-    if (!viewLifetime.current()) return;
-    const data = result?.data ?? result;
+    const data = await editorApi.scene.readCameras(scene, { archive_session: archive });
+    if (!current() || data.archive_session !== archive || data.scene !== scene) return;
     if (Array.isArray(data?.cameras)) {
       applyCameraList(data.cameras);
     }
   } catch (e) {
-    if (viewLifetime.current()) logError('Failed to refresh camera list', e);
+    if (current()) logError('Failed to refresh camera list', e);
   } finally {
     cameraListRefreshInFlight = false;
   }
