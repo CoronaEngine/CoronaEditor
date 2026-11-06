@@ -667,7 +667,6 @@ const saveSettings = async () => {
     const height = Math.max(Number(renderHeight.value) || 540, 64);
     const result = unwrap(await editorApi.scene.setCameraProperties(sceneId, cameraId, {
       archive_session: camera.value?.archive_session,
-      view_open: true,
       move_speed: Math.max(Number(moveSpeed.value) || 1, 0.01),
       width,
       height,
@@ -706,7 +705,6 @@ const syncWindowSize = async (force = false) => {
   try {
     const result = unwrap(await editorApi.scene.setCameraProperties(sceneId, cameraId, {
       archive_session: camera.value?.archive_session,
-      view_open: true,
       width,
       height,
       view_width: width,
@@ -765,9 +763,9 @@ const toggleBorderlessFullscreen = async () => {
 
 const closeView = async () => {
   try {
-    await editorApi.sceneTools.closeCameraView(sceneId, cameraId);
-  } finally {
-    await appService.closeThisTab(`camera:${cameraId}`).catch(() => {});
+    await appService.closeThisTab(`camera:${cameraId}`);
+  } catch (error) {
+    errorText.value = error.message;
   }
 };
 

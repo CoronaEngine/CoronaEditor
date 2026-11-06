@@ -627,11 +627,8 @@ const SelectCamera = (cam) => {
 
 const OpenCameraView = async (cam) => {
   try {
-    const cameraId = cam.camera_id || cam.id || cam.name;
-    const opened = await editorApi.sceneTools.openCameraView(currentSceneName.value, cameraId);
-    const payload = opened?.data ?? opened;
     await appService.createCameraView({
-      ...(payload.camera || cam),
+      ...cam,
       scene_id: currentSceneName.value,
     });
     await OnInitObjTree();
@@ -926,8 +923,9 @@ const ImportCamera = async () => {
     while (existingNames.has(cameraName)) {
       cameraName = `Camera_${suffix++}`;
     }
-    const result = await editorApi.sceneTools.createCameraView(currentSceneName.value, cameraName);
-    const payload = result?.data ?? result;
+    const payload = await editorApi.scene.createCamera(currentSceneName.value, {
+      archive_session: archiveSession.value, name: cameraName,
+    });
     if (!payload?.camera) throw new Error(payload?.message || 'Camera creation failed');
     await appService.createCameraView({
       ...payload.camera,
