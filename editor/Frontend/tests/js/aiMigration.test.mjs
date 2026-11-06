@@ -26,6 +26,8 @@ globalThis.window = {
 };
 const { normalizeContext, applyEvent, appendMessage, updateTask, contextTransaction } =
   await import('../../src/services/cabbageDomain.js');
+const { worldModeService } = await import('../../src/services/worldModeService.js');
+worldModeService.commitActiveProject('E:/World/FixtureWorld');
 const { validateGeneratedGraph, validateSemantics, generationRequirements, filterReview } =
   await import('../../src/services/aiGraphDomain.js');
 const { buildCabbageChatRequest } = await import('../../src/services/cabbageChatRequest.js');
@@ -128,7 +130,7 @@ test('CAS conflicts replay pure changes on latest state without losing another w
   let content = null,
     version = '0',
     first = true;
-  editorApi.scene.readActive = async () => ({ data: { archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' } });
+  editorApi.scene.readActive = async () => ({ archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' });
   editorApi.projectSettings.readProjectDocument = async () => ({
     data: { success: true, content: structuredClone(content), version },
   });
@@ -353,7 +355,7 @@ test('contract selection stays bounded for known capabilities and falls back for
 function documentFixture(initial) {
   let content = initial,
     version = 0;
-  editorApi.scene.readActive = async () => ({ data: { archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' } });
+  editorApi.scene.readActive = async () => ({ archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' });
   editorApi.projectSettings.readProjectDocument = async () => ({
     data: { success: true, content: structuredClone(content), version: String(version) },
   });

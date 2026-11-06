@@ -38,12 +38,6 @@ const MANIFEST_METHODS = [
     return: 'object', allowed_callers: CALLER_CEF,
   },
   {
-    api: 'SceneTools.select_screenshot_path', js_wrapper: 'sceneTools.selectScreenshotPath',
-    params: [{ name: 'scene_name', type: 'string', optional: true },
-      { name: 'camera_name', type: 'string', optional: true }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
     api: 'SceneTools.get_restir_settings', js_wrapper: 'sceneTools.getRestirSettings',
     params: [{ name: 'scene_name', type: 'string' }, { name: 'camera_id', type: 'string' }],
     return: 'object', allowed_callers: CALLER_CEF,
@@ -178,6 +172,14 @@ test('retired log subscription is absent before and after loading native events'
   await editorApi.off(extensionToken);
 });
 
+test('orphan mesh movement subscription is absent before and after loading native events', async () => {
+  const { editorApi } = await loadEditorApi();
+  assert.equal(editorApi.events.onMeshMoveResult, undefined);
+  const token = await editorApi.events.onActorChanged(() => {});
+  assert.equal(editorApi.events.onMeshMoveResult, undefined);
+  await editorApi.off(token);
+});
+
 test('model node wrappers preserve actor and numeric node identity in native requests', async () => {
   const { editorApi, host } = await loadEditorApi();
   await editorApi.sceneTools.getModelNodes('scene.ini', 'Temple', -1, 0, 50);
@@ -298,12 +300,6 @@ const PICKER_CASES = [
     selected: { status: 'success', scene: 'scene.ini', path: 'Assets/Chair.glb',
       file_path: 'Assets/Chair.glb', actor_type: 'model' },
     canceled: { status: 'canceled', message: '用户取消了文件选择' },
-  },
-  {
-    api: 'SceneTools.select_screenshot_path',
-    invoke: (editorApi) => editorApi.sceneTools.selectScreenshotPath('scene.ini', 'camera-a'),
-    selected: { status: 'success', path: 'C:/Pictures/Kitchen.png', camera_name: 'camera-a' },
-    canceled: { status: 'canceled', path: '' },
   },
 ];
 
