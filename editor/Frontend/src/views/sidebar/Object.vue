@@ -352,8 +352,6 @@ const aliasDraft = ref('');
 const aliasSaving = ref(false);
 const aliasError = ref('');
 const placeholderRebinding = ref(false);
-let selectionToken = null;
-let transformToken = null;
 let loadSequence = 0;
 const updateTimers = new Map();
 const pendingTransformUpdates = new Map();
@@ -895,9 +893,9 @@ function handleGuidancePrepare(event) {
 onMounted(async () => {
   coronaEventBus.on('model-node-selection', handleModelNodeSelection);
   // Each window reads the current native selection on its first sample.
-  selectionToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), handleSelection, editorApi.off);
+  await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), handleSelection, editorApi.off);
   if (!viewLifetime.current()) return;
-  transformToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('transform', callback), handleTransform, editorApi.off);
+  await viewLifetime.subscribe(callback => editorApi.scene.observe('transform', callback), handleTransform, editorApi.off);
   if (!viewLifetime.current()) return;
   window.addEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 });
@@ -912,10 +910,6 @@ onUnmounted(() => {
   pendingTransformUpdates.clear();
   if (transformFrameId !== null) window.cancelAnimationFrame(transformFrameId);
   transformFrameId = null;
-  if (selectionToken) editorApi.off(selectionToken).catch(() => {});
-  if (transformToken) editorApi.off(transformToken).catch(() => {});
-  selectionToken = null;
-  transformToken = null;
   clearViewportTransformBaseline();
   window.removeEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 });

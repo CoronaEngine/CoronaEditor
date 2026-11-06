@@ -160,7 +160,7 @@ const worldRevision = worldModeState.revision;
 const viewLifetime = createViewLifetime(() => worldModeState.revision === worldRevision);
 const viewCurrent = viewLifetime.current;
 const subscribeWhileCurrent = (register, handler) => viewLifetime.subscribe(register, handler,
-  token => editorApi.off(token).catch(() => {}));
+  token => editorApi.off(token));
 
 const { t: translate } = useI18n();
 const dockStore = useDockStore();
@@ -220,9 +220,6 @@ const cameraBindingState = ref({
   archiveSession: '',
 });
 let actorPickIndex = new Map();
-let actorSelectionCallbackToken = null;
-let actorTransformCallbackToken = null;
-let projectOpenedCallbackToken = null;
 const actorTransformBaselines = new Map();
 const ACTOR_TRANSFORM_EPSILON = 1e-5;
 let gizmoDownRequestId = '';
@@ -1986,12 +1983,12 @@ onMounted(async () => {
   coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
   coronaEventBus.on('node-graph-panel-open-request', handleNodeGraphPanelOpenRequest);
   if (!viewCurrent()) return;
-  projectOpenedCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent);
+  await subscribeWhileCurrent(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent);
   if (!viewCurrent()) return;
   if (!viewCurrent()) return;
-  actorSelectionCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('selection', callback), handleActorSelectionForObjectDock);
+  await subscribeWhileCurrent(callback => editorApi.scene.observe('selection', callback), handleActorSelectionForObjectDock);
   if (!viewCurrent()) return;
-  actorTransformCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('transform', callback), handleActorTransformForCabbage);
+  await subscribeWhileCurrent(callback => editorApi.scene.observe('transform', callback), handleActorTransformForCabbage);
   if (!viewCurrent()) return;
     if (!viewCurrent()) return;
   coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
@@ -2057,25 +2054,7 @@ onUnmounted(() => {
   gizmoClickTimer = 0;
   viewportGizmoController.cancel('cancel');
   viewportGizmoController.clearTarget();
-  if (actorSelectionCallbackToken) {
-    editorApi.off(actorSelectionCallbackToken).catch((error) => {
-      logError('Failed to unregister actor selection callback', error);
-    });
-    actorSelectionCallbackToken = null;
-  }
-  if (actorTransformCallbackToken) {
-    editorApi.off(actorTransformCallbackToken).catch((error) => {
-      logError('Failed to unregister actor transform callback', error);
-    });
-    actorTransformCallbackToken = null;
-  }
   actorTransformBaselines.clear();
-  if (projectOpenedCallbackToken) {
-    editorApi.off(projectOpenedCallbackToken).catch((error) => {
-      logError('Failed to unregister project opened callback', error);
-    });
-    projectOpenedCallbackToken = null;
-  }
   window.removeEventListener('resize', handleViewportLayoutChange);
   window.removeEventListener('blur', handleMainViewportBlur);
   window.removeEventListener('pointercancel', resetRealtimeCameraInput);

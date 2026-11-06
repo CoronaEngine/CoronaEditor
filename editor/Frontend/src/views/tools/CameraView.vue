@@ -244,7 +244,6 @@ let scriptInputTimer = 0;
 let scratchMouseMoveFrame = 0;
 let pendingScratchMouseMove = null;
 let actorPickIndex = new Map();
-let actorSelectionCallbackToken = null;
 let pendingScratchClick = null;
 let gizmoDownRequestId = '';
 let gizmoDownPointerId = null;
@@ -1194,7 +1193,7 @@ onMounted(async () => {
     if (!viewLifetime.current()) return;
     await refreshCameraViewActorPickIndex().catch(() => false);
     if (!viewLifetime.current()) return;
-    actorSelectionCallbackToken = await viewLifetime.subscribe(
+    await viewLifetime.subscribe(
       callback => editorApi.scene.observe('selection', callback), syncViewportGizmoSelection, editorApi.off);
     if (!viewLifetime.current()) return;
     syncViewportUiMode();
@@ -1236,10 +1235,6 @@ onBeforeUnmount(() => {
   viewportGizmoController.cancel('cancel');
   viewportGizmoController.clearTarget();
   cameraViewPickController.dispose();
-  if (actorSelectionCallbackToken) {
-    editorApi.off(actorSelectionCallbackToken).catch(() => {});
-    actorSelectionCallbackToken = null;
-  }
   window.clearTimeout(resizeTimer);
   window.clearInterval(scriptInputTimer);
   window.removeEventListener('resize', scheduleWindowSizeSync);

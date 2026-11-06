@@ -93,7 +93,7 @@ function mountNodeGraphLifecycle(t) {
   const noop = () => {};
   const scope = {
     Promise,
-    componentMounted: false, actorChangedCallbackToken: null, sceneTreeChangedCallbackToken: null,
+    componentMounted: false,
     activeProjectPath: { value: 'world' }, props: { sceneName: 'scene' },
     loadedArchiveSession: 'archive', loadedProjectPath: 'world',
     isFullscreen: { value: false }, isProjectTarget: { value: false },
@@ -141,4 +141,45 @@ test('NodeGraph native callbacks queued before unsubscription cannot deliver aft
   page.callbacks.selection({});
   page.callbacks.tree({ archive_session: 'reopened' });
   assert.deepEqual(page.delivered, []);
+});
+
+test('NodeGraph retires a subscription between native registration and its consumer continuation', async t => {
+  const page = mountNodeGraphLifecycle(t);
+  // subscribe resumes first; the consumer continuation is still queued when
+  // this await resumes. No token has reached a component field yet.
+  await Promise.resolve();
+  page.retire();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(page.removed, [-7]);
+});
+
+test('view lifetime owns completed registrations and releases each exactly once', async () => {
+  const lifetime = createViewLifetime();
+  const removed = [];
+  await lifetime.subscribe(async () => -7, () => {}, async token => removed.push(token));
+  lifetime.dispose();
+  lifetime.dispose();
+  assert.deepEqual(removed, [-7]);
+});
+
+test('view lifetime reports cleanup failures and still releases every other registration', async t => {
+  const warning = t.mock.method(console, 'warn', () => {});
+  const lifetime = createViewLifetime();
+  const removed = [];
+  const syncFailure = new Error('sync cleanup failure'), asyncFailure = new Error('async cleanup failure');
+  await lifetime.subscribe(async () => 1, () => {}, () => { throw syncFailure; });
+  await lifetime.subscribe(async () => 2, () => {}, async () => { throw asyncFailure; });
+  await lifetime.subscribe(async () => -7, () => {}, async token => removed.push(token));
+  await lifetime.dispose();
+  await lifetime.dispose();
+  assert.deepEqual(removed, [-7]);
+  assert.deepEqual(warning.mock.calls.map(call => call.arguments[1]), [syncFailure, asyncFailure]);
+});
+
+test('retired lifetime never registers new native work', async () => {
+  const lifetime = createViewLifetime();
+  await lifetime.dispose();
+  let registrations = 0;
+  assert.equal(await lifetime.subscribe(() => { registrations++; return -7; }, () => {}, () => {}), null);
+  assert.equal(registrations, 0);
 });
