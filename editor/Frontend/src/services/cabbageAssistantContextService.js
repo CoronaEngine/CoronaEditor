@@ -233,9 +233,10 @@ export function publishCabbageProjectContext(projectContext = {}, projectScopeId
 
 export function readCabbageAssistantContext(projectScopeId = '') {
   const expectedScope = String(projectScopeId || '');
+  const messages = getMessages();
   let snapshot = latestSnapshot;
-  if (!snapshot || (expectedScope && snapshot.projectScopeId !== expectedScope)) {
-    try { snapshot = normalizeSnapshot(JSON.parse(window.localStorage?.getItem(STORAGE_KEY) || 'null')); } catch (_) { snapshot = null; }
+  if (messages.role === 'main' && (!snapshot || (expectedScope && snapshot.projectScopeId !== expectedScope))) {
+    try { snapshot = normalizeSnapshot(JSON.parse(contextOwnerStorage?.getItem(STORAGE_KEY) || 'null')); } catch (_) { snapshot = null; }
   }
   if (!snapshot) return null;
   if (expectedScope && snapshot.projectScopeId !== expectedScope) return null;
