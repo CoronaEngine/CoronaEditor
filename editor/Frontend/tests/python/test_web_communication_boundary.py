@@ -92,4 +92,8 @@ def test_migrated_scene_reads_and_selection_have_no_manifest_or_numeric_handle_a
         text = (SOURCE_ROOT / component).read_text(encoding="utf-8-sig")
         assert not re.search(r"sourceCameraHandle:\s*Number\(", text)
     camera = (SOURCE_ROOT / "views/tools/CameraView.vue").read_text(encoding="utf-8-sig")
-    assert re.search(r"isViewportGizmoSelectionOwner\(\{\s*viewportScope: 'cameraView',\s*cameraHandle: camera.value\?\.opaque_handle,", camera)
+    assert re.search(r"isViewportGizmoSelectionOwner\(\{\s*viewportScope: 'cameraView',\s*cameraId,\s*selection: payload,", camera)
+    gizmo = (SOURCE_ROOT / "utils/viewportGizmo.js").read_text(encoding="utf-8-sig")
+    assert "selection.source_camera_id" in gizmo
+    assert "sourceCameraId === String(cameraId || '').trim()" in gizmo
+    assert "cameraHandle" not in gizmo
