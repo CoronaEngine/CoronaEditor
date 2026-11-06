@@ -7,6 +7,8 @@ import CabbageGuidanceOverlay from '@/components/ui/CabbageGuidanceOverlay.vue';
 import { editorApi } from '@/api/editorApi.js';
 import { appService } from '@/services/appService.js';
 import { getWebMessages } from '@/api/webMessages.js';
+import { getWebDocumentIdentity } from '@/api/webDocument.js';
+import { WINDOW_SESSION_POLICY_EVENT } from '@/services/windowSessionState.js';
 import { LAUNCHER_ROUTES, normalizeProjectPath, editorUiAllowed, worldModeService, worldModeState } from '@/services/worldModeService.js';
 import lanchat from '@/stores/lanchat.js';
 import { cancelPendingProjectOpen } from '@/services/projectLauncherService.js';
@@ -27,7 +29,8 @@ const worldReady = computed(() => worldModeState.status === 'ready'
   && preparedRevision.value === worldModeState.revision);
 const mayRenderRoute = computed(() => isLauncherRoute.value || (worldReady.value
   && (route.path === '/' || editorUiAllowed())));
-const isStandalonePanel = computed(() => route.query?.standalone === '1');
+const documentIdentity = getWebDocumentIdentity();
+const isStandalonePanel = computed(() => documentIdentity.role === 'peer');
 function returnToLauncher() {
   if (isEditorRoute.value && !isStandalonePanel.value) void router.replace('/StartScreen');
 }
@@ -202,7 +205,7 @@ onMounted(() => {
   coronaEventBus.on('creative-return-to-launcher', returnToLauncher);
   appUnmounted = false;
   stopProjectChanged = subscribeProjectChanged(({ projectPath }) => void refreshWorldMode(projectPath));
-  stopWindowPolicyChanged = getWebMessages().on('windowSession.policyChanged', () => {
+  stopWindowPolicyChanged = getWebMessages().on(WINDOW_SESSION_POLICY_EVENT, () => {
     if (isStandalonePanel.value) windowPolicyRevision.value++;
   });
   void editorApi.scene.observe('project', (payload) => {

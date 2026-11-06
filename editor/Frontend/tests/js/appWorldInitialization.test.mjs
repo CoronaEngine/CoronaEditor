@@ -61,6 +61,8 @@ for (const first of ['guard', 'observer']) {
       '@/services/worldSessionLifecycle.js': { notifyWorldError: error => errors.push(error) },
       '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
       '@/api/webMessages.js': { getWebMessages: () => ({ on: () => noop }) },
+      '@/api/webDocument.js': { getWebDocumentIdentity: () => ({ role: 'peer' }) },
+      '@/services/windowSessionState.js': { WINDOW_SESSION_POLICY_EVENT: 'windowSession.policyChanged' },
     });
     const host = { addEventListener: noop, removeEventListener: noop };
     const app = makeApp(modules, host, host, () => 1, noop);

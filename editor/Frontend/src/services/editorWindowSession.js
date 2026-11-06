@@ -1,4 +1,5 @@
 /** Web-owned window sessions. Native Dock remains a mode-agnostic transport. */
+import { isSecondaryWebDocument } from '../api/webDocument.js';
 const uniqueId = () => `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const unwrap = value => value?.data ?? value;
 
@@ -15,7 +16,7 @@ export function createEditorWindowSession({ state, send, publish, getWorld, getQ
   // the policy owner simply by navigating to a URL without standalone=1.
   const surfaceQuery = new URLSearchParams(getQuery());
   const query = () => surfaceQuery;
-  const standalone = () => query().get('standalone') === '1';
+  const standalone = () => isSecondaryWebDocument(surfaceQuery);
   const sessionOwner = () => standalone() ? query().get('uiOwner') : owner;
   const read = () => state.read();
   const write = value => state.write(value);
