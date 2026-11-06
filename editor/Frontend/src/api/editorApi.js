@@ -467,6 +467,11 @@ const editorApiStatic = {
     readActive: () => window.corona.scene.readActive(),
     readActorIndex: (sceneName, scope) => window.corona.scene.readActorIndex(sceneName, scope),
     readActorProperties: (sceneName, actor, scope) => window.corona.scene.readActorProperties(sceneName, actor, scope),
+    readActorSkeleton: (sceneName, actor, scope) => window.corona.scene.readActorSkeleton(sceneName, actor, scope),
+    readActorIkChains: (sceneName, actor, scope) => window.corona.scene.readActorIkChains(sceneName, actor, scope),
+    setActorIkChains: (sceneName, actor, chains, expectedRevision, scope) => expectedRevision === undefined
+      ? window.corona.scene.setActorIkChains(sceneName, actor, chains, scope)
+      : window.corona.scene.setActorIkChains(sceneName, actor, chains, expectedRevision, scope),
     readTransforms: (session, actors) => window.corona.scene.readTransforms({ archive_session: session, actors }),
     setActorTransform: (sceneName, actorName, transform) =>
       window.corona.scene.setActorTransform(sceneName, actorName, transform),
@@ -572,14 +577,6 @@ const editorApiStatic = {
       call_manifest_editor_api('sceneTools.actorPlayAudio', [actorName, loop]),
     actorStopAudio: (actorName) =>
       call_manifest_editor_api('sceneTools.actorStopAudio', [actorName]),
-    getActorSkeletonLeaves: (sceneName, actorName) =>
-      call_manifest_editor_api('sceneTools.getActorSkeletonLeaves', [sceneName, actorName]),
-    getActorIkChains: (sceneName, actorName) =>
-      call_manifest_editor_api('sceneTools.getActorIkChains', [sceneName, actorName]),
-    setActorIkChains: (sceneName, actorName, chains, expectedRevision) =>
-      call_manifest_editor_api('sceneTools.setActorIkChains', expectedRevision === undefined
-        ? [sceneName, actorName, chains]
-        : [sceneName, actorName, chains, expectedRevision]),
   },
   main: {
     importResourceFile: (sceneName, fileType) =>

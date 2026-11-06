@@ -194,3 +194,38 @@ test('camera patch propagates native input ownership and archive failures withou
     }), error => error === failure);
   }
 });
+
+test('IK reads and revisioned writes use one scoped V8 contract with JSON disabled', async t => {
+  const { native } = nativeScene(t), calls = [];
+  const skeleton = { is_skinned: true, nodes: [{ name: 'Root', index: 0, parent: -1, leaf: false }] };
+  const config = { ready: true, is_skinned: true, revision: 4, chains: [] };
+  const written = { ready: true, is_skinned: true, revision: 5, chains: [] };
+  native.readActorSkeleton = async (...args) => { calls.push(['skeleton', ...args]); return skeleton; };
+  native.readActorIkChains = async (...args) => { calls.push(['read', ...args]); return config; };
+  native.setActorIkChains = async (...args) => { calls.push(['write', ...args]); return written; };
+  const stringify = JSON.stringify, parse = JSON.parse;
+  t.after(() => { JSON.stringify = stringify; JSON.parse = parse; });
+  JSON.stringify = JSON.parse = () => { throw new Error('IK JSON transport is forbidden'); };
+  const scope = { archive_session: 'archive' };
+  const chains = [{ id: 'foot', bone_name: 'Foot', mode: 'foot_plant', enabled: true }];
+  assert.equal(await editorApi.scene.readActorSkeleton('scene.ini', 'actor-guid', scope), skeleton);
+  assert.equal(await editorApi.scene.readActorIkChains('scene.ini', 'actor-guid', scope), config);
+  assert.equal(await editorApi.scene.setActorIkChains('scene.ini', 'actor-guid', chains, 4, scope), written);
+  assert.deepEqual(calls, [
+    ['skeleton', 'scene.ini', 'actor-guid', scope],
+    ['read', 'scene.ini', 'actor-guid', scope],
+    ['write', 'scene.ini', 'actor-guid', chains, 4, scope],
+  ]);
+  for (const method of ['getActorSkeletonLeaves', 'getActorIkChains', 'setActorIkChains']) {
+    assert.equal(method in editorApi.sceneTools, false, `legacy IK facade ${method} must be retired`);
+  }
+});
+
+test('IK V8 failures are propagated without retrying manifest routes', async t => {
+  const { native } = nativeScene(t);
+  const failure = Object.assign(new Error('archive changed'), { code: 'PROJECT_CONTEXT_CHANGED' });
+  native.readActorSkeleton = native.readActorIkChains = native.setActorIkChains = () => Promise.reject(failure);
+  await assert.rejects(editorApi.scene.readActorSkeleton('scene.ini', 'actor', { archive_session: 'old' }), error => error === failure);
+  await assert.rejects(editorApi.scene.readActorIkChains('scene.ini', 'actor', { archive_session: 'old' }), error => error === failure);
+  await assert.rejects(editorApi.scene.setActorIkChains('scene.ini', 'actor', [], 4, { archive_session: 'old' }), error => error === failure);
+});

@@ -330,7 +330,7 @@ const saving = ref(false);
 
 // The controller binds reads and serialized writes to one actor selection.
 const ikState = reactive(createIkEditorState());
-const ikController = createIkEditorController(editorApi.sceneTools, ikState);
+const ikController = createIkEditorController(editorApi.scene, ikState);
 
 function addFoot() {
   ikState.feet.push(makeIkFoot());
@@ -482,7 +482,7 @@ async function loadActor(sceneName, actorName, session, actorGuid) {
     aliasDraft.value = actor.name;
     aliasError.value = '';
     syncViewportTransformBaseline();
-    void ikController.select(sceneName, actorName);
+    void ikController.select(sceneName, actorGuid || actorName, { archive_session: session });
   } catch (error) {
     if (current()) logError('加载对象数据失败', error);
   } finally {
@@ -514,7 +514,7 @@ async function commitAlias() {
     selectedActorName.value = savedName;
     actor.name = savedName;
     aliasDraft.value = savedName;
-    void ikController.select(currentScene, savedName);
+    void ikController.select(currentScene, actor.actorGuid || savedName, { archive_session: archiveSession.value });
   } catch (error) {
     aliasError.value = error?.message || '修改名称失败';
     aliasDraft.value = actor.name;
