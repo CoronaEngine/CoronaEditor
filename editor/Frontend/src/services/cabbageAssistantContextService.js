@@ -1,4 +1,5 @@
 import { getWebMessages } from '../api/webMessages.js';
+import { getWebDocumentIdentity } from '../api/webDocument.js';
 import { worldModeState, editorUiAllowed } from './worldModeService.js';
 import { trackWorldSessionWork } from './worldSessionLifecycle.js';
 import { aiService } from '@/services/aiService.js';
@@ -487,8 +488,7 @@ export const cabbageContextService = {
 // Configuring a session key after entering a world retries an earlier unconfigured plan.
 window.addEventListener(AI_SETTINGS_CHANGED,()=>{
   if(!editorUiAllowed())return;
-  const query=new URLSearchParams((window.location?.hash||'').split('?')[1]||'');
-  if(query.get('standalone')==='1')return;
+  if(getWebDocumentIdentity().role !== 'main')return;
   const revision=worldModeState.revision;
   void editorApi.projectSettings.getActiveProjectInfo().then(response=>{
     if(revision!==worldModeState.revision||!editorUiAllowed())return;

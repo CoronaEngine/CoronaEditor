@@ -1,5 +1,6 @@
 import { createModelRuntime } from './aiProviderRuntime.js';
 import { createWebMessages, getWebMessages } from '../api/webMessages.js';
+import { getWebDocumentIdentity } from '../api/webDocument.js';
 export const AI_SETTINGS_CHANGED = 'corona-ai-settings-changed';
 
 /** One AI runtime in the main document, using the shared Web transport. */
@@ -65,21 +66,8 @@ export function createAiSession({
 const sessions = new WeakMap();
 export function initializeAiSession(surface = window) {
   if (sessions.has(surface)) return sessions.get(surface);
-  const query = new URLSearchParams(surface.location?.search || '');
-  for (const [key, value] of new URLSearchParams(
-    (surface.location?.hash || '').split('?')[1] || ''
-  ))
-    query.set(key, value);
-  const detached = query.get('standalone') === '1' || query.has('uiOwner');
-  let scope = detached
-    ? query.get('uiOwner')
-    : surface.sessionStorage?.getItem('corona.editorUi.owner');
-  if (!scope && !detached) {
-    scope = crypto.randomUUID();
-    surface.sessionStorage?.setItem('corona.editorUi.owner', scope);
-  }
-  if (!scope) throw new Error('AI 面板缺少启动会话，请通过编辑器主窗口打开');
-  const session = createAiSession({ scope, owner: !detached, surface, messages: getWebMessages(surface) });
+  const identity = getWebDocumentIdentity(surface);
+  const session = createAiSession({ scope: identity.owner, owner: identity.role === 'main', surface, messages: getWebMessages(surface) });
   sessions.set(surface, session);
   return session;
 }

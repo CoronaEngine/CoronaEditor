@@ -70,6 +70,8 @@ async function renderApp({ path = '/', standalone = false, mode = 'creative' } =
     '@/config/pluginManifest.js': manifests,
     '@/services/appService.js': { appService },
     '@/api/webMessages.js': { getWebMessages: () => ({ on: () => noop }) },
+    '@/api/webDocument.js': { getWebDocumentIdentity: () => ({ role: standalone ? 'peer' : 'main' }) },
+    '@/services/windowSessionState.js': { WINDOW_SESSION_POLICY_EVENT: 'windowSession.policyChanged' },
     '@/services/worldModeService.js': {
       LAUNCHER_ROUTES: new Set(['/StartScreen', '/NewGame', '/JoinGame', '/RecentGames']),
       normalizeProjectPath: value => value,

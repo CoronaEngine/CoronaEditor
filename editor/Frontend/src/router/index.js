@@ -4,6 +4,7 @@ import { createRouter, createWebHashHistory } from 'vue-router';
 
 import { createWorldModeRouteGuard, worldModeService } from '../services/worldModeService.js';
 import { appService } from '../services/appService.js';
+import { getWebDocumentIdentity } from '../api/webDocument.js';
 
 import { getPluginComponent } from '../views/panelRegistry.js';
 
@@ -94,6 +95,7 @@ const router = createRouter({
 
 router.beforeEach(createWorldModeRouteGuard({
   controller: worldModeService,
+  isStandalone: () => getWebDocumentIdentity().role === 'peer',
   closePanel: () => appService.closeThisTab(''),
   notify: (message, error) => notifyWorldError(error, message),
 }));

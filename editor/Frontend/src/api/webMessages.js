@@ -1,6 +1,7 @@
 /** The only transport owner for collaboration between Web documents.
  * Payloads use structured clone; this module never calls the native bridge.
  */
+import { getWebDocumentIdentity } from './webDocument.js';
 const failure = (code, message = code, details) => Object.assign(new Error(message), { code, details });
 const uniqueId = () => globalThis.crypto.randomUUID();
 
@@ -312,19 +313,8 @@ const surfaces = new WeakMap();
 /** Resolve identity once. Navigation must not turn a Dock into a main owner. */
 export function getWebMessages(surface = window) {
   if (surfaces.has(surface)) return surfaces.get(surface);
-  const query = new globalThis.URLSearchParams(surface.location?.search || '');
-  for (const [key, value] of new globalThis.URLSearchParams((surface.location?.hash || '').split('?')[1] || '')) {
-    query.set(key, value);
-  }
-  const detached = query.get('standalone') === '1' || query.has('uiOwner');
-  let scope = detached ? query.get('uiOwner') : surface.sessionStorage?.getItem('corona.editorUi.owner');
-  if (!scope && !detached) {
-    scope = uniqueId();
-    surface.sessionStorage?.setItem('corona.editorUi.owner', scope);
-  }
-  if (!scope) throw failure('INVALID_SCOPE', 'Open this panel from the editor main window');
-  const generation = detached ? query.get('uiSession') : null;
-  const messages = createWebMessages({ scope, role: detached ? 'peer' : 'main',
+  const { owner, role, generation } = getWebDocumentIdentity(surface);
+  const messages = createWebMessages({ scope: owner, role,
     documentId: uniqueId(),
     getGeneration: () => generation,
   });

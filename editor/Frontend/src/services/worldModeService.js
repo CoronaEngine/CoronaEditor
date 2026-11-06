@@ -1,6 +1,7 @@
 /** Project readiness and lifetime. Every loaded project uses the same editor. */
 import { shallowReactive } from 'vue';
 import { editorApi } from '../api/editorApi.js';
+import { isSecondaryWebDocument } from '../api/webDocument.js';
 
 export const LAUNCHER_ROUTES = new Set(['/StartScreen', '/NewGame', '/JoinGame', '/RecentGames']);
 // Keep the metadata field compatible with existing archives and callers.
@@ -110,7 +111,8 @@ export const worldModeService = createWorldModeController({
 export const editorUiAllowed = () => worldModeState.status === 'ready';
 
 /** Injectable guard shared by the real router and lifecycle regression tests. */
-export function createWorldModeRouteGuard({ controller, closePanel, notify }) {
+export function createWorldModeRouteGuard({ controller, closePanel, notify,
+  isStandalone = to => isSecondaryWebDocument(new URLSearchParams(to.query)) }) {
   return async (to) => {
     if (LAUNCHER_ROUTES.has(to.path)) return true;
     if (controller.opening) return false;
@@ -119,7 +121,7 @@ export function createWorldModeRouteGuard({ controller, closePanel, notify }) {
       if (!session) return false;
       return true;
     } catch (error) {
-      if (to.query?.standalone === '1') {
+      if (isStandalone(to)) {
         await closePanel().catch(() => {});
         return false;
       }
