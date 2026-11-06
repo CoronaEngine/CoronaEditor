@@ -464,6 +464,7 @@ const editorApiStatic = {
     listActorTree: (sceneName) => call_manifest_editor_api('scene.listActorTree', [sceneName]),
     getSnapshot: (sceneName = '') => call_manifest_editor_api('scene.getSnapshot', [sceneName]),
     readActive: () => window.corona.scene.readActive(),
+    readActorIndex: (sceneName, scope) => window.corona.scene.readActorIndex(sceneName, scope),
     readActor: (session, actor) => call_manifest_editor_api('scene.readActor', [{ archive_session: session, actor }]),
     readTransforms: (session, actors) => window.corona.scene.readTransforms({ archive_session: session, actors }),
     readArchive: session => call_manifest_editor_api('scene.readArchive', [{ archive_session: session }]),

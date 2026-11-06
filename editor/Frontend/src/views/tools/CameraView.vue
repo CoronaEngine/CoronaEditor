@@ -573,9 +573,11 @@ const viewportGizmoController = createViewportGizmoController({
 });
 
 const refreshCameraViewActorPickIndex = async () => {
-  if (!sceneId) return false;
-  const result = await editorApi.sceneTools.listSceneTree(sceneId);
-  const snapshot = unwrap(result);
+  const archive = camera.value?.archive_session;
+  if (!viewLifetime.current() || !sceneId || !archive) return false;
+  const snapshot = await editorApi.scene.readActorIndex(sceneId, { archive_session: archive });
+  if (!viewLifetime.current() || camera.value?.archive_session !== archive ||
+      snapshot.archive_session !== archive || snapshot.scene !== sceneId) return false;
   actorPickIndex = indexActorsByHandle(Array.isArray(snapshot?.actors) ? snapshot.actors : []);
   return actorPickIndex.size > 0;
 };
