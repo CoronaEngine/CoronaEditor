@@ -2325,16 +2325,26 @@ function currentTarget(projectPathOverride = '') {
 async function selectRunTarget(event) {
   const actorName = event.target.value;
   event.target.value = props.actorName;
+  const archive = loadedArchiveSession, loadSequence = graphLoadSequence;
+  const current = () => viewLifetime.current() && !panelClosing && archive && archive === loadedArchiveSession && loadSequence === graphLoadSequence;
   if (!initialLoadComplete || !(await saveNow())) return;
+  if (!current()) return;
   try {
-    const scene = bridgeResult(await editorApi.scene.getSnapshot(props.sceneName || ''));
-    const route = scene.scene || scene.id;
+    let sceneName = props.sceneName;
+    if (!sceneName) {
+      const active = await editorApi.scene.readActive();
+      if (!current() || active.archive_session !== archive) return;
+      sceneName = active.scene;
+    }
+    const scene = await editorApi.scene.readActorIndex(sceneName, { archive_session: archive });
+    if (!current() || scene.archive_session !== archive) return;
+    const route = scene.scene;
     if (actorName && (!route || !scene.actors?.some(actor => actor.name === actorName))) {
       throw new Error('运行目标已不在当前场景');
     }
     emit('select-target', { actorName, sceneName: route || '' });
   } catch (error) {
-    runStatus.value = error.message;
+    if (current()) runStatus.value = error.message;
   }
 }
 async function saveNow(targetOverride = null, { force = false } = {}) {
