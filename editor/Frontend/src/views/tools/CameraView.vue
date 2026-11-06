@@ -181,6 +181,7 @@ import { useRoute } from 'vue-router';
 import { editorApi } from '@/api/editorApi.js';
 import { getWebMessages } from '@/api/webMessages.js';
 import { appService } from '@/services/appService.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { buildDragRegions, dragRegionsSignature } from '@/utils/cameraDragRegions.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
@@ -203,6 +204,7 @@ import {
 } from '@/utils/viewportUiMode.js';
 
 const route = useRoute();
+const viewLifetime = createViewLifetime();
 const sceneId = String(route.query.scene || '');
 const cameraId = String(route.query.camera || '');
 
@@ -1185,15 +1187,21 @@ onMounted(async () => {
   document.documentElement.style.background = 'transparent';
   document.body.style.background = 'transparent';
   await syncDragRegions({ force: true });
+  if (!viewLifetime.current()) return;
   try {
     await loadCamera();
+    if (!viewLifetime.current()) return;
     await refreshCameraViewActorPickIndex().catch(() => false);
-    actorSelectionCallbackToken = await editorApi.scene.observe('selection', syncViewportGizmoSelection);
+    if (!viewLifetime.current()) return;
+    actorSelectionCallbackToken = await viewLifetime.subscribe(
+      callback => editorApi.scene.observe('selection', callback), syncViewportGizmoSelection, editorApi.off);
+    if (!viewLifetime.current()) return;
     syncViewportUiMode();
     await syncWindowSize(true);
   } catch (error) {
-    errorText.value = error.message;
+    if (viewLifetime.current()) errorText.value = error.message;
   }
+  if (!viewLifetime.current()) return;
   window.addEventListener('resize', scheduleWindowSizeSync);
   window.addEventListener('resize', scheduleDragRegionSync);
   window.addEventListener('keydown', onKeyDown);
@@ -1204,10 +1212,12 @@ onMounted(async () => {
   coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
   animationFrame = requestAnimationFrame(movementFrame);
   await pollScriptInputLock();
+  if (!viewLifetime.current()) return;
   scriptInputTimer = window.setInterval(pollScriptInputLock, 250);
 });
 
 onBeforeUnmount(() => {
+  viewLifetime.dispose();
   sendScriptInput.dispose();
   cancelAnimationFrame(animationFrame);
   if (posePublishTimer) window.clearTimeout(posePublishTimer);

@@ -421,6 +421,8 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
+const viewLifetime = createViewLifetime();
 import { useRoute } from 'vue-router';
 import ModelNodeHierarchy from '@/components/ui/ModelNodeHierarchy.vue';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
@@ -1204,6 +1206,7 @@ const OnInitObjTree = async () => {
 onMounted(async () => {
   coronaEventBus.on('model-node-picked', handleModelNodePick);
   const result = await editorApi.main.onInit();
+  if (!viewLifetime.current()) return;
   const queryString = window.location.hash?.split('?')[1] || window.location.search?.slice(1);
   const urlSceneName = queryString ? new URLSearchParams(queryString).get('sceneName') : null;
 
@@ -1213,13 +1216,18 @@ onMounted(async () => {
   currentSceneName.value = urlSceneName || activeScene?.path || DEFAULT_SCENE_NAME;
 
   await OnInitObjTree();
+  if (!viewLifetime.current()) return;
   await RefreshRenderBackendState();
+  if (!viewLifetime.current()) return;
   // 后端对象变化：项目打开/物体变化时重新加载场景树
-  actorChangedCallbackToken = await editorApi.scene.observe('selection', onActorChangeEvent);
+  actorChangedCallbackToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), onActorChangeEvent, editorApi.off);
+  if (!viewLifetime.current()) return;
   sceneTreeChangedCallbackToken =
-    await editorApi.scene.observe('tree', onSceneTreeChangedEvent);
-  projectOpenedCallbackToken = await editorApi.scene.observe('project', onProjectOpenedEvent);
-  nodeSelectionCallbackToken = await editorApi.scene.observe('selection', handleModelNodePick);
+    await viewLifetime.subscribe(callback => editorApi.scene.observe('tree', callback), onSceneTreeChangedEvent, editorApi.off);
+  if (!viewLifetime.current()) return;
+  projectOpenedCallbackToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent, editorApi.off);
+  if (!viewLifetime.current()) return;
+  nodeSelectionCallbackToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), handleModelNodePick, editorApi.off);
 });
 
 // 项目打开时刷新当前场景树；actor 选择只更新详情面板，不重建树，避免点击闪烁。
@@ -1302,6 +1310,7 @@ const RefreshCameraListOnHover = () => {
 };
 
 onUnmounted(() => {
+  viewLifetime.dispose();
   clearSceneTreeSettleRetry();
   coronaEventBus.off('model-node-picked', handleModelNodePick);
   if (nodeSelectionCallbackToken)
