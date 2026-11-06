@@ -229,3 +229,21 @@ test('IK V8 failures are propagated without retrying manifest routes', async t =
   await assert.rejects(editorApi.scene.readActorIkChains('scene.ini', 'actor', { archive_session: 'old' }), error => error === failure);
   await assert.rejects(editorApi.scene.setActorIkChains('scene.ini', 'actor', [], 4, { archive_session: 'old' }), error => error === failure);
 });
+
+test('actor context reads use one scoped typed V8 projection without the legacy tree facade', async t => {
+  const { native } = nativeScene(t), calls = [];
+  const result = {
+    archive_session: 'archive', scene: 'scene.ini', tree_revision: 8,
+    actors: [{ name: 'Probe', actor_guid: 'actor-guid', type: 'actor', semantic_role: 'probe',
+      geometry: { position: [1, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      size: [2, 3, 4], collision: 'box', physics_enabled: true }],
+  };
+  native.readActorTree = async (...args) => { calls.push(args); return result; };
+  const stringify = JSON.stringify, parse = JSON.parse;
+  t.after(() => { JSON.stringify = stringify; JSON.parse = parse; });
+  JSON.stringify = JSON.parse = () => { throw new Error('actor context JSON transport is forbidden'); };
+  const scope = { archive_session: 'archive' };
+  assert.equal(await editorApi.scene.readActorTree('scene.ini', scope), result);
+  assert.deepEqual(calls, [['scene.ini', scope]]);
+  assert.equal('listActorTree' in editorApi.scene, false);
+});
