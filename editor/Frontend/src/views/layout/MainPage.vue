@@ -111,6 +111,7 @@ import {
   editorApi,
 } from '@/api/editorApi.js';
 import { getWebMessages } from '@/api/webMessages.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { appService, isCurrentWindowEvent } from '@/services/appService.js';
 import { viewportControlsService } from '@/services/viewportControlsService.js';
 import { worldModeState } from '@/services/worldModeService.js';
@@ -157,14 +158,10 @@ const { error: logError, warn: logWarn } = useErrorHandler('MainPage');
 
 // Every asynchronous continuation belongs to the world instance that mounted it.
 const worldRevision = worldModeState.revision;
-let viewDisposed = false;
-const viewCurrent = () => !viewDisposed && worldModeState.revision === worldRevision;
-async function subscribeWhileCurrent(register, handler) {
-  const token = await register((...args) => { if (viewCurrent()) handler(...args); });
-  if (viewCurrent()) return token;
-  await editorApi.off(token).catch(() => {});
-  return null;
-}
+const viewLifetime = createViewLifetime(() => worldModeState.revision === worldRevision);
+const viewCurrent = viewLifetime.current;
+const subscribeWhileCurrent = (register, handler) => viewLifetime.subscribe(register, handler,
+  token => editorApi.off(token).catch(() => {}));
 
 const { t: translate } = useI18n();
 const dockStore = useDockStore();
@@ -2023,7 +2020,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   sendScriptInput.dispose();
-  viewDisposed = true;
+  viewLifetime.dispose();
   ++cabbageWorldLoadGeneration;
   ++cameraInputLockReconcileToken;
   cameraControls.dispose();
