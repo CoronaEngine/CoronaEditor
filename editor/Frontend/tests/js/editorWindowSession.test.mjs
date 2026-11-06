@@ -194,12 +194,21 @@ test('failed close remains registered for retry', async () => {
   assert.equal(h.commands.filter(command => command.cmd === 'closePanelTab').length, 1);
 });
 
-test('story and unreadable storage fail closed before sending window commands', async () => {
+test('legacy story metadata allows windows while unready projects remain blocked', async () => {
+  const h = harness();
+  h.world.mode = 'story';
+  await h.main.prepare(true);
+  await h.main.open(panel);
+  for (const status of ['idle', 'loading', 'error']) {
+    h.world.status = status;
+    await assert.rejects(h.main.open(panel), /不允许/);
+  }
+  assert.equal(h.commands.filter(command => command.cmd === panel.cmd).length, 1);
+});
+
+test('unreadable session state fails closed before sending window commands', async () => {
   const h = harness();
   await h.main.prepare(true);
-  h.world.mode = 'story';
-  await assert.rejects(h.main.open(panel), /不允许/);
-  h.world.mode = 'creative';
   h.storage.getItem = () => { throw new Error('storage unavailable'); };
   await assert.rejects(h.main.open(panel), /storage unavailable/);
   assert.equal(h.commands.filter(command => command.cmd === panel.cmd).length, 0);

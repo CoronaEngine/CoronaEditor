@@ -722,7 +722,7 @@ async function loadCabbageWorldContext({ reset = true } = {}) {
       && String(goal.prompt || '').trim()) {
       void initializeWorldTasks({
         prompt: String(goal.prompt || '').trim(),
-        mode: String(goal.mode || 'story'),
+        mode: 'creative',
         waitForCompletion: false,
       }).catch((error) => {
         console.warn(
@@ -829,7 +829,7 @@ const initializeCreativeRenderMode = async () => {
   const sceneId = currentMainSceneId();
   const cameraId = currentMainCameraId();
   const cameraHandle = cameraBindingState.value.cameraHandle;
-  const current = () => viewCurrent() && worldModeState.mode === 'creative'
+  const current = () => viewCurrent() && worldModeState.status === 'ready'
     && currentMainSceneId() === sceneId && currentMainCameraId() === cameraId
     && cameraBindingState.value.cameraHandle === cameraHandle;
   creativeRenderDefaultsBusy.value = true;

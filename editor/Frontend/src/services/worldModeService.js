@@ -1,9 +1,10 @@
-/** Project-mode presentation lifecycle. Mode policy lives in Web, not the native bridge. */
+/** Project readiness and lifetime. Every loaded project uses the same editor. */
 import { shallowReactive } from 'vue';
 import { editorApi } from '../api/editorApi.js';
 
-export const LAUNCHER_ROUTES = new Set(['/StartScreen', '/NewGame', '/JoinGame', '/RecentGames', '/Story']);
-export const normalizeWorldMode = (mode) => mode === 'story' ? 'story' : 'creative';
+export const LAUNCHER_ROUTES = new Set(['/StartScreen', '/NewGame', '/JoinGame', '/RecentGames']);
+// Keep the metadata field compatible with existing archives and callers.
+export const normalizeWorldMode = () => 'creative';
 export const normalizeProjectPath = (path) => String(path || '').trim()
   .replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
@@ -11,7 +12,7 @@ export function unwrapProjectInfo(response) {
   let info = response;
   for (let i = 0; i < 3 && info?.data && !info?.project_path; i++) info = info.data;
   if (typeof info?.project_path !== 'string' || !info.project_path.trim()) {
-    throw new Error('无法读取当前世界的模式，请重新打开世界。');
+    throw new Error('无法读取当前项目，请重新打开世界。');
   }
   return info;
 }
@@ -106,7 +107,7 @@ export const worldModeService = createWorldModeController({
   readProjectInfo: () => readWorldProjectInfo(editorApi),
   publish: (state) => Object.assign(worldModeState, state),
 });
-export const editorUiAllowed = () => worldModeState.status === 'ready' && worldModeState.mode === 'creative';
+export const editorUiAllowed = () => worldModeState.status === 'ready';
 
 /** Injectable guard shared by the real router and lifecycle regression tests. */
 export function createWorldModeRouteGuard({ controller, closePanel, notify }) {
@@ -116,20 +117,13 @@ export function createWorldModeRouteGuard({ controller, closePanel, notify }) {
     try {
       const session = await controller.resolve();
       if (!session) return false;
-      if (session.mode === 'story' && to.path !== '/') {
-        if (to.query?.standalone === '1') {
-          await closePanel();
-          return false;
-        }
-        return '/';
-      }
       return true;
     } catch (error) {
       if (to.query?.standalone === '1') {
         await closePanel().catch(() => {});
         return false;
       }
-      notify(error.message || '读取世界模式失败', error);
+      notify(error.message || '读取项目失败', error);
       return '/StartScreen';
     }
   };

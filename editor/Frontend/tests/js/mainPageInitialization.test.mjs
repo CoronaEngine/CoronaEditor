@@ -130,7 +130,7 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     },
     '@/api/editorApi.js': { editorApi: api },
     '@/api/webMessages.js': { getWebMessages: () => messages },
-    '@/services/worldModeService.js': { worldModeState: { mode: 'creative', revision: 1 } },
+    '@/services/worldModeService.js': { worldModeState: { status: 'ready', mode: 'creative', revision: 1 } },
     '@/services/worldRenderPolicy.js': worldRenderPolicy,
     '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
     '@/services/appService.js': { appService: { crossTabBroadcast: asyncNoop } },

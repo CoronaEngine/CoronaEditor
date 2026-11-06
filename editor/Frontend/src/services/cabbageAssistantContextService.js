@@ -281,13 +281,13 @@ export function initializeWorldTasks(options = {}) {
   return trackWorldSessionWork(initializeWorldTasksNow(options));
 }
 
-async function initializeWorldTasksNow({ prompt = '', mode = 'story', waitForCompletion = true } = {}) {
+async function initializeWorldTasksNow({ prompt = '', waitForCompletion = true } = {}) {
   const expectedScopeId = currentScopeId();
   const revision = worldModeState.revision;
   const response = await aiService.startCabbageGoalPlan({
     worldId: currentWorldId(),
     prompt: String(prompt || '').trim(),
-    mode: String(mode || 'story'),
+    mode: 'creative',
   });
   if (revision !== worldModeState.revision || !editorUiAllowed()) return null;
   if (response?.success !== true) throw goalPlanError(response);

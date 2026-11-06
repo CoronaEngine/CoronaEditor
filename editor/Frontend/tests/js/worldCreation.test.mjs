@@ -13,7 +13,7 @@ import lanchat from '../../src/stores/lanchat.js';
 // Compile the real creation page rather than duplicating its orchestration here.
 // Only lifecycle/router/UI dependencies are injected; the launcher is production code.
 const { descriptor } = parse(fs.readFileSync(new URL('../../src/views/layout/NewGame.vue', import.meta.url), 'utf8'));
-const compiled = compileScript(descriptor, { id: 'story-create-regression', genDefaultAs: 'NewGame' });
+const compiled = compileScript(descriptor, { id: 'world-create-regression', genDefaultAs: 'NewGame' });
 const imports = babelParse(compiled.content, { sourceType: 'module' }).program.body
   .filter(node => node.type === 'ImportDeclaration');
 let setupSource = compiled.content;
@@ -106,7 +106,7 @@ async function mountCreationPage(t, { stopResult = idle(), wrapped = true } = {}
   };
 }
 
-test('Test Mode is the first home button and opens the story without a project', async () => {
+test('home offers project creation without a separate story world entry', () => {
   const home = parse(fs.readFileSync(new URL('../../src/views/layout/StartScreen.vue', import.meta.url), 'utf8'));
   const routes = [];
   const tree = compile(home.descriptor.template.content)({
@@ -118,11 +118,10 @@ test('Test Mode is the first home button and opens the story without a project',
   const nav = tree.children.find(child => child.props?.class === 'nav-container');
   const buttons = nav.children.flatMap(child => Array.isArray(child.children) ? child.children : [child])
     .filter(child => child.type === 'button');
-  assert.deepEqual(buttons.map(button => button.children), ['start.testMode', 'start.newGame']);
-  await buttons[0].props.onClick();
-  assert.deepEqual(routes, ['/Story']);
-  const guard = worldMode.createWorldModeRouteGuard({ controller: { resolve: assert.fail }, notify: assert.fail, closePanel: assert.fail });
-  assert.equal(await guard({ path: routes[0] }), true);
+  assert.deepEqual(buttons.map(button => button.children), ['start.newGame']);
+  assert.equal(worldMode.LAUNCHER_ROUTES.has('/Story'), false);
+  const routerSource = fs.readFileSync(new URL('../../src/router/index.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(routerSource, /StoryWorld|WorldEntry|path: '\/Story'/);
 });
 
 test('creation keeps the old world on real failures and the button can retry', async t => {

@@ -20,8 +20,8 @@ test('does not restore old scene lists or active indexes', () => {
   assert.equal(resolveOpenedProjectScene({}), '');
 });
 
-test('only an explicit story marker selects story; legacy and multiplayer stay creative', () => {
-  assert.equal(normalizeWorldMode('story'), 'story');
+test('legacy story metadata uses the single editable world mode', () => {
+  assert.equal(normalizeWorldMode('story'), 'creative');
   for (const mode of [undefined, null, '', 'creative', '3d', 'multiplayer', 'Story']) assert.equal(normalizeWorldMode(mode), 'creative');
   assert.equal(normalizeProjectPath('D:\\Worlds\\Demo\\'), 'd:/worlds/demo');
   assert.equal(unwrapProjectInfo({ data: info('demo', 'story') }).mode, 'story');
@@ -62,8 +62,8 @@ test('deduplicates reads and rejects mismatched authoritative project paths', as
   const controller = createWorldModeController({ readProjectInfo: () => { calls++; return request.promise; } });
   const first = controller.resolve('D:/story'), second = controller.resolve('d:\\story\\');
   request.resolve(info('D:/story', 'story'));
-  assert.equal((await first).mode, 'story');
-  assert.equal((await second).mode, 'story');
+  assert.equal((await first).mode, 'creative');
+  assert.equal((await second).mode, 'creative');
   assert.equal(calls, 1);
   await assert.rejects(controller.resolve('D:/different'), /改变/);
   assert.equal(controller.state.mode, null);
@@ -79,7 +79,7 @@ test('stale success and failure cannot overwrite the most recent world', async (
     await current;
     if (fail) requests[0].reject(new Error('old failure')); else requests[0].resolve(info('old', 'creative'));
     assert.equal(await old, null);
-    assert.equal(controller.state.mode, 'story');
+    assert.equal(controller.state.mode, 'creative');
     assert.equal(controller.state.projectPath, 'current');
   }
 });
@@ -105,10 +105,10 @@ test('forced archive reopen supersedes even a pending read of the same project',
   const reopened = controller.resolve('world', { force: true });
   assert.equal(reads, 2);
   requests[1].resolve(info('world', 'story'));
-  assert.equal((await reopened).mode, 'story');
+  assert.equal((await reopened).mode, 'creative');
   requests[0].resolve(info('world', 'creative'));
   assert.equal(await old, null);
-  assert.equal(controller.state.mode, 'story');
+  assert.equal(controller.state.mode, 'creative');
 });
 
 test('open ownership token survives mode resolution but not a newer open', async () => {
@@ -122,7 +122,7 @@ test('open ownership token survives mode resolution but not a newer open', async
   assert.equal(controller.opening, false);
 });
 
-test('route guard permits launcher and world but closes story standalone editor routes', async () => {
+test('legacy story projects permit every editor route including standalone panels', async () => {
   let mode = 'story', closed = 0, reads = 0;
   const controller = createWorldModeController({ readProjectInfo: async () => { reads++; return info('world', mode); } });
   const guard = createWorldModeRouteGuard({ controller, closePanel: async () => { closed++; }, notify: assert.fail });
@@ -130,10 +130,10 @@ test('route guard permits launcher and world but closes story standalone editor 
   assert.equal(reads, 0);
   assert.equal(await guard({ path: '/' }), true);
   for (const path of ['/SetUp', '/NodeGraph', '/CameraView', '/CabbageChat']) {
-    assert.equal(await guard({ path }), '/');
-    assert.equal(await guard({ path, query: { standalone: '1' } }), false);
+    assert.equal(await guard({ path }), true);
+    assert.equal(await guard({ path, query: { standalone: '1' } }), true);
   }
-  assert.equal(closed, 4);
+  assert.equal(closed, 0);
   mode = 'creative'; controller.invalidate();
   assert.equal(await guard({ path: '/NodeGraph', query: { standalone: '1' } }), true);
   const token = controller.beginOpen('next');
@@ -150,7 +150,7 @@ test('failed mode reads return to launcher and never fall back to creative', asy
   assert.equal(controller.state.mode, null);
 });
 
-test('late native panel completion is closed even after creative -> story -> creative', async (t) => {
+test('late native panel completion is closed after switching between editable projects', async (t) => {
   t.mock.method(editorApi.scene, 'readActive', async () => ({ archive_session: '' }));
   const closed = [];
   const previousWindow = globalThis.window;
@@ -239,7 +239,7 @@ test('world cleanup still rejects real script restoration and stop failures', as
 });
 
 
-test('creative to story opens only after safe cleanup and can retry genuine failures', async (t) => {
+test('legacy projects open only after safe cleanup and can retry genuine failures', async (t) => {
   const calls = [];
   const idle = { status: 'stopped', restored: false, snapshotCaptured: false, restoreStatus: 'idle' };
   let stopResult = idle;
@@ -283,7 +283,7 @@ test('creative to story opens only after safe cleanup and can retry genuine fail
     }
     assert.equal((await projectLauncherService.openProject('story')).data.ok, true);
     assert.deepEqual(calls, ['script:true', 'open:story']);
-    assert.equal(worldModeService.state.mode, 'story');
+    assert.equal(worldModeService.state.mode, 'creative');
     assert.equal(worldModeService.state.projectPath, 'story');
     assert.equal(worldModeService.opening, false);
   }

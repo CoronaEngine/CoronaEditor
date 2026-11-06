@@ -37,11 +37,11 @@ function component(path, modules, window) {
   return result;
 }
 
-async function renderApp({ path = '/', standalone = false } = {}) {
+async function renderApp({ path = '/', standalone = false, mode = 'creative' } = {}) {
   const worldModeState = Vue.shallowReactive({
-    status: 'ready', mode: 'creative', projectPath: 'D:/worlds/kitchen', revision: 1,
+    status: 'ready', mode, projectPath: 'D:/worlds/kitchen', revision: 1,
   });
-  const editorUiAllowed = () => worldModeState.status === 'ready' && worldModeState.mode === 'creative';
+  const editorUiAllowed = () => worldModeState.status === 'ready';
   const storeSource = source('stores/dockStore.js').replace(/^import .*;\r?\n/gm, '')
     .replace('export const useDockStore', 'const useDockStore');
   const useDockStore = new Function('defineStore', 'PLUGIN_MANIFEST', 'editorUiAllowed',
@@ -119,6 +119,13 @@ test('a standalone panel renders its route without hosting more windows', async 
   assert.match(h.html, /class="standalone-route-shell"/);
   assert.doesNotMatch(h.html, /data-dock-zone=|standalone-resize-handle/);
   assert.deepEqual(h.opened, []);
+});
+
+test('legacy story projects mount the normal native editor and retain requested panels', async t => {
+  const h = await renderApp({ mode: 'story' });
+  t.after(h.dispose);
+  assert.equal(h.opened.length, 4);
+  assert.equal(h.store.panels.SceneTools.open, true);
 });
 
 test('refreshing metadata for the current project preserves open and user-closed panels', async t => {

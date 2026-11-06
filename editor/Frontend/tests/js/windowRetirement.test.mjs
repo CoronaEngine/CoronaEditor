@@ -61,7 +61,7 @@ test('real Vue watcher and launcher concurrent cleanup opens native project once
   assert.equal(settled, true);
   await opened; await Promise.all(watched);
   assert.equal(nativeOpens, 1);
-  assert.equal(worldModeState.mode, 'story');
+  assert.equal(worldModeState.mode, 'creative');
   assert.equal(worldModeService.opening, false);
 });
 test('failed retirement blocks opening but leaves queue available for retry', async (t) => {
