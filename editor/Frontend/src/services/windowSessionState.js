@@ -2,10 +2,10 @@ const METHOD = 'windowSession.state';
 const EVENT = 'windowSession.stateChanged';
 
 const clone = value => structuredClone(value);
-const initialState = owner => ({ owner, revision: -1, generation: null, enabled: false, records: [] });
+const initialState = (owner, generation) => ({ owner, revision: -1, generation, enabled: false, records: [] });
 
-export function createWindowSessionState(messages, { owner, main = false } = {}) {
-  let state = initialState(owner);
+export function createWindowSessionState(messages, { owner, main = false, generation = null } = {}) {
+  let state = initialState(owner, generation);
   const notify = () => messages.emit(EVENT, state).catch(() => {});
   let stopRequest = () => {};
   let stopEvent = () => {};
