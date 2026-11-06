@@ -51,3 +51,32 @@ test('a subscription resolving after disposal is removed and cannot deliver call
   assert.deepEqual(removed, [-7]);
   assert.equal(calls, 0);
 });
+
+for (const name of ['OnInitObjTree', 'RefreshCameraListOnly']) {
+  test(`SceneBar ${name} discards a native reply received after unmount`, async () => {
+    const source = fs.readFileSync(new URL('../../src/views/sidebar/SceneBar.vue', import.meta.url), 'utf8');
+    const script = parse(source).descriptor.scriptSetup.content;
+    const ast = babelParse(script, { sourceType: 'module' });
+    const declaration = ast.program.body.flatMap(node => node.declarations || [])
+      .find(node => node.id.name === name).init;
+    const pending = deferred();
+    let active = true, applied = 0, scheduled = 0;
+    const scope = {
+      currentSceneName: { value: 'scene' }, sceneTreeRequestSeq: 0,
+      cameraListRefreshInFlight: false, viewLifetime: { current: () => active },
+      editorApi: { sceneTools: { listSceneTree: () => pending.promise } },
+      archiveSession: { value: '' }, sceneTreeSettlement: { value: null }, sceneImages: { value: [] },
+      resolveSceneTreeSnapshot: () => ({ settlement: {}, commit: true, rows: [], retryInMs: 100 }),
+      applyCameraList: () => { applied++; }, scheduleSceneTreeSettleRetry: () => { scheduled++; },
+      logError: (message, error) => { throw error; },
+    };
+    const run = new Function('scope', `with (scope) { return (${script.slice(declaration.start, declaration.end)}); }`)(scope);
+    const request = run();
+    active = false;
+    pending.resolve({ data: { archive_session: 'archive', actors: [], cameras: [{}] } });
+    await request;
+    assert.equal(applied, 0);
+    assert.equal(scheduled, 0);
+    assert.equal(scope.archiveSession.value, '');
+  });
+}

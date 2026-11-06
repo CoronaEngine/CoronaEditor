@@ -1154,6 +1154,7 @@ const DeleteActor = async (scene) => {
 
 
 const OnInitObjTree = async () => {
+  if (!viewLifetime.current()) return;
   const sceneName = currentSceneName.value;
   const requestSeq = ++sceneTreeRequestSeq;
   if (!sceneName) return;
@@ -1161,7 +1162,7 @@ const OnInitObjTree = async () => {
     const result = await editorApi.sceneTools.listSceneTree(sceneName);
     // Scene switches and native tree notifications can overlap.  Only the most
     // recent request for the still-active route may replace the displayed tree.
-    if (requestSeq !== sceneTreeRequestSeq || sceneName !== currentSceneName.value) return;
+    if (!viewLifetime.current() || requestSeq !== sceneTreeRequestSeq || sceneName !== currentSceneName.value) return;
 
     // Both transports return the native payload in `data`, but keeping the
     // direct-payload fallback means a valid snapshot is never discarded when a
@@ -1199,7 +1200,7 @@ const OnInitObjTree = async () => {
       scheduleSceneTreeSettleRetry(decision.retryInMs, sceneName);
     }
   } catch (e) {
-    if (requestSeq === sceneTreeRequestSeq) logError('Failed to load scene tree', e);
+    if (viewLifetime.current() && requestSeq === sceneTreeRequestSeq) logError('Failed to load scene tree', e);
   }
 };
 
@@ -1283,18 +1284,19 @@ const applyCameraList = (cameras) => {
 };
 
 const RefreshCameraListOnly = async () => {
-  if (!currentSceneName.value || cameraListRefreshInFlight) {
+  if (!viewLifetime.current() || !currentSceneName.value || cameraListRefreshInFlight) {
     return;
   }
   cameraListRefreshInFlight = true;
   try {
     const result = await editorApi.sceneTools.listSceneTree(currentSceneName.value);
+    if (!viewLifetime.current()) return;
     const data = result?.data ?? result;
     if (Array.isArray(data?.cameras)) {
       applyCameraList(data.cameras);
     }
   } catch (e) {
-    logError('Failed to refresh camera list', e);
+    if (viewLifetime.current()) logError('Failed to refresh camera list', e);
   } finally {
     cameraListRefreshInFlight = false;
   }
