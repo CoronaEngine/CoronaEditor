@@ -12,6 +12,7 @@ import * as viewportPick from '../../src/utils/viewportPick.js';
 import * as scriptInput from '../../src/utils/scriptInput.js';
 import * as viewportGizmo from '../../src/utils/viewportGizmo.js';
 import * as viewportUiMode from '../../src/utils/viewportUiMode.js';
+import * as viewportCalibration from '../../src/services/viewportCalibrationService.js';
 import * as serviceInitialization from '../../src/utils/serviceInitialization.js';
 import * as viewLifetime from '../../src/utils/viewLifetime.js';
 import * as pluginManifest from '../../src/config/pluginManifest.js';
@@ -132,6 +133,8 @@ function mountMainPage(t, visionMode = 'path_tracing', { nativeCursor = false } 
     },
     '@/api/editorApi.js': { editorApi: api },
     '@/api/webMessages.js': { getWebMessages: () => messages },
+    '@/api/webDocument.js': { getWebDocumentIdentity: () => ({ owner: 'main-owner' }) },
+    '@/services/viewportCalibrationService.js': viewportCalibration,
     '@/services/worldModeService.js': { worldModeState: { status: 'ready', mode: 'creative', revision: 1 } },
     '@/services/worldRenderPolicy.js': worldRenderPolicy,
     '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
@@ -319,14 +322,14 @@ test('a native scene panel reports import progress and closing it clears the ove
 test('calibration edits from a native panel update only an active stereo main viewport', async t => {
   const h = mountMainPage(t);
   await h.mount();
-  const values = h.calibration.set({}, { pe: 24, angle: 0.5, offset: 1, parallaxScale: 2 });
+  const values = { pe: 24, angle: 0.5, offset: 1, parallaxScale: 2 };
   const changes = () => h.calls.filter(([kind, , , patch]) => kind === 'viewport' && patch.calibration);
-  await h.messages.emit('viewportUi.calibrationChanged', values);
+  await h.messages.request('main', 'viewportUi.calibration', { action: 'set', calibration: values });
   assert.equal(changes().length, 0);
   h.page.viewportUiMode.value = 'stereo3d';
   await h.messages.emit('viewportUi.otherChanged', {});
   assert.equal(changes().length, 0);
-  await h.messages.emit('viewportUi.calibrationChanged', values);
+  await h.messages.request('main', 'viewportUi.calibration', { action: 'set', calibration: values });
   await Vue.nextTick();
   assert.deepEqual(changes(), [['viewport', 'scene_v3.xml', 'camera-1', { archive_session: 'main-archive', calibration: values }]]);
 });

@@ -108,6 +108,8 @@ import {
 } from '@/utils/visionRenderModes.js';
 import { editorApi } from '@/api/editorApi.js';
 import { getWebMessages } from '@/api/webMessages.js';
+import { getWebDocumentIdentity } from '@/api/webDocument.js';
+import { createViewportCalibrationService } from '@/services/viewportCalibrationService.js';
 import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { appService, isCurrentWindowEvent } from '@/services/appService.js';
 import { viewportControlsService } from '@/services/viewportControlsService.js';
@@ -237,10 +239,13 @@ const viewportUiModeItems = [
   { mode: 'stereo3d', label: '3D UI', title: '光场屏立体 UI' },
 ];
 
-// 光场 3D UI 标定：标定面板通过共享存储同步修改，这里用活动相机句柄下发；
+// 光场 3D UI 标定：主文档持有活动值，标定面板通过公共 Web 消息修改；
 // 切到 stereo3d 自动打开标定 dock 面板并推送当前值，切回 flat2d 关闭。
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
 const webMessages = getWebMessages();
+const viewportCalibration = createViewportCalibrationService(webMessages, {
+  owner: getWebDocumentIdentity().owner, main: true, store: viewportUiCalibrationStore,
+});
 const VIEWPORT_UI_CALIBRATION_PANEL = 'LightFieldCalibration';
 const applyViewportUiCalibration = () => {
   viewportUiCalibrationStore.applyToNative({
@@ -248,7 +253,7 @@ const applyViewportUiCalibration = () => {
     sceneId: cameraBindingState.value.sceneId,
     cameraId: cameraBindingState.value.cameraId,
     archiveSession: cameraBindingState.value.archiveSession,
-    calibration: viewportUiCalibrationStore.get({}),
+    calibration: viewportCalibration.read(),
   }).catch(error => console.warn('[Viewport] Native configuration failed', error));
 };
 const syncViewportUiCalibrationPanel = (mode) => {
@@ -2010,7 +2015,7 @@ onMounted(async () => {
   cabbageCandidateTimer = window.setInterval(() => promoteDueCabbageTasks(), 1000);
   window.addEventListener('cabbage-run-failed', onCabbageRunFailed);
   stopProjectChanged = subscribeProjectChanged(onActiveProjectChanged);
-  stopViewportUiCalibrationMessages = webMessages.on('viewportUi.calibrationChanged', () => {
+  stopViewportUiCalibrationMessages = viewportCalibration.subscribe(() => {
     if (viewportUiMode.value === 'stereo3d') applyViewportUiCalibration();
   });
 });
@@ -2041,6 +2046,7 @@ onUnmounted(() => {
   stopProjectChanged = null;
   stopViewportUiCalibrationMessages?.();
   stopViewportUiCalibrationMessages = null;
+  viewportCalibration.dispose();
   closeTutorialSessionChannel();
   coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
   coronaEventBus.off('creative-panel-open', handleCreativePanelOpen);
