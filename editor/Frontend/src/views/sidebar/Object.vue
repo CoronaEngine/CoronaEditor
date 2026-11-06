@@ -275,6 +275,8 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
+const viewLifetime = createViewLifetime();
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
 import IkBoneSelect from '@/components/ui/IkBoneSelect.vue';
@@ -893,12 +895,15 @@ function handleGuidancePrepare(event) {
 onMounted(async () => {
   coronaEventBus.on('model-node-selection', handleModelNodeSelection);
   // Each window reads the current native selection on its first sample.
-  selectionToken = await editorApi.scene.observe('selection', handleSelection);
-  transformToken = await editorApi.scene.observe('transform', handleTransform);
+  selectionToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('selection', callback), handleSelection, editorApi.off);
+  if (!viewLifetime.current()) return;
+  transformToken = await viewLifetime.subscribe(callback => editorApi.scene.observe('transform', callback), handleTransform, editorApi.off);
+  if (!viewLifetime.current()) return;
   window.addEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 });
 
 onUnmounted(() => {
+  viewLifetime.dispose();
   coronaEventBus.off('model-node-selection', handleModelNodeSelection);
   loadSequence += 1;
   ikController.clear();
