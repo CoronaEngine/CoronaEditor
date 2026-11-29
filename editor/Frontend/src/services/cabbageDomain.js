@@ -1,13 +1,13 @@
 import { editorApi } from '../api/editorApi.js';
 import policy from './aiPolicy.json' with { type: 'json' };
 import { worldModeState } from './worldModeService.js';
+import { cloneWebDto as clone } from '../utils/cloneWebDto.js';
 
 export function roundScore(value) {
   const floor = Math.floor(value);
   return value - floor === 0.5 ? floor + (floor % 2) : Math.round(value);
 }
 
-const clone = (value) => JSON.parse(JSON.stringify(value));
 const documentName = 'CabbageAssistant/context.json';
 const normalizePath = (value) =>
   String(value || '')
@@ -15,9 +15,8 @@ const normalizePath = (value) =>
     .replace(/\/+$/, '')
     .toLowerCase();
 export function activeProjectPath() {
-  return String(window.localStorage?.getItem('corona.activeProjectPath') || '');
+  return String(worldModeState.activeProjectPath || '');
 }
-const unwrap = (response) => response?.data ?? response;
 const number = (data, ...keys) => {
   for (const key of keys)
     if (data[key] != null && data[key] !== '' && Number.isFinite(Number(data[key])))
@@ -143,6 +142,7 @@ export function normalizeContext(raw, projectPath, now = Date.now()) {
   }
   context.profileHistory = context.profileHistory.slice(-50);
   context.recentOperationEvents = context.recentOperationEvents.slice(-200);
+  retireUnsupportedGoalTasks(context, now);
   fillSlots(context, now);
   return context;
 }
@@ -162,18 +162,19 @@ export function projectIdentity(payload = {}) {
 }
 
 async function documentScope(projectPath) {
-  const scene = unwrap(await editorApi.scene.readActive());
+  const scene = await editorApi.scene.read_active();
   if (!scene?.archive_session || normalizePath(scene.project_path) !== normalizePath(projectPath))
     throw new Error('当前世界已切换');
   return { project_path: projectPath, archive_session: scene.archive_session, document: documentName };
 }
 
-export async function readContext(projectPath) {
-  projectIdentity({ projectPath });
-  const read = unwrap(
-    await editorApi.projectSettings.readProjectDocument(await documentScope(projectPath))
-  );
-  projectIdentity({ projectPath });
+export async function readContext(projectPath, { revision = worldModeState.revision } = {}) {
+  const origin = { projectPath, projectRevision: revision };
+  projectIdentity(origin);
+  const request = await documentScope(projectPath);
+  projectIdentity(origin);
+  const read = await editorApi.projectSettings.readProjectDocument(request);
+  projectIdentity(origin);
   if (!read?.success) throw new Error(read?.error || '读取助手状态失败');
   return { success: true, status: 'ok', context: normalizeContext(read.content, projectPath) };
 }
@@ -188,7 +189,7 @@ export async function contextTransaction(
   const request = await documentScope(projectPath);
   for (let attempt = 0; attempt < 12; attempt++) {
     if (signal?.aborted || revision !== worldModeState.revision) throw new Error('当前任务已取消');
-    const read = unwrap(await editorApi.projectSettings.readProjectDocument(request));
+    const read = await editorApi.projectSettings.readProjectDocument(request);
     if (!read?.success) throw new Error(read?.error || '读取助手状态失败');
     const context = normalizeContext(read.content, projectPath);
     const result = await reducer(context);
@@ -197,15 +198,19 @@ export async function contextTransaction(
     if (signal?.aborted || revision !== worldModeState.revision) throw new Error('当前任务已取消');
     fillSlots(context, Date.now());
     context.updatedAt = Math.max(Date.now(), context.updatedAt + 1);
-    const saved = unwrap(
-      await editorApi.projectSettings.commitProjectDocument({
+    let saved;
+    try {
+      saved = await editorApi.projectSettings.commitProjectDocument({
         ...request,
-        version: read.version,
+        revision: read.revision,
         content: context,
-      })
-    );
+      });
+    } catch (error) {
+      // A lost compare-and-swap rejects with DOCUMENT_CONFLICT: reload and retry once more.
+      if (error?.code === 'DOCUMENT_CONFLICT') continue;
+      throw error;
+    }
     if (saved?.success) return { success: true, status: 'ok', context, ...result };
-    if (saved?.error !== 'DOCUMENT_CONFLICT') throw new Error(saved?.error || '保存助手状态失败');
   }
   throw new Error('助手状态正在被其他窗口修改，请重试');
 }
@@ -223,19 +228,27 @@ function completeTask(context, key, now, status = 'completed') {
   return true;
 }
 
+// A world-goal task saved before a completion signal was removed can never
+// complete. Retire it into history with an auditable reason instead of
+// dropping it or auto-completing it.
+function retireUnsupportedGoalTasks(context, now) {
+  const liveSignals = new Set(policy.goalSignals);
+  for (const task of [...context.activeTasks]) {
+    if (task.type !== 'goal') continue;
+    const taskKey = String(task.taskKey || '').trim();
+    if (!taskKey) continue;
+    const signal = String(task.completionSignal || '');
+    if (liveSignals.has(signal)) continue;
+    task.retiredReason = 'completion_signal_removed';
+    task.retiredSignal = signal;
+    completeTask(context, taskKey, now, 'cancelled');
+  }
+}
+
 function tutorialProgress(context, event) {
   const session = context.tutorialSession;
   if (event.type === 'tutorial_completion_notice_dismissed') {
     session.completionNoticeExpiresAt = 0;
-    return [];
-  }
-  if (event.type === 'tutorial_baseline_captured' && event.success) {
-    try {
-      session.baseline = {
-        ...session.baseline,
-        ...JSON.parse(event.details?.baselineJson || '{}'),
-      };
-    } catch {}
     return [];
   }
   if (!event.success || session.status !== 'active') return [];
@@ -495,9 +508,6 @@ function tutorialProgress(context, event) {
           d.modelName === b.modelActorName &&
           String(d.direction).toUpperCase() === 'RIGHT';
       break;
-    case 'run_graph':
-      matched = type === 'run_clicked' && user;
-      break;
     case 'focus_ai_composer':
       matched = type === 'ai_composer_focused' && user;
       break;
@@ -564,8 +574,6 @@ function goalSignals(event) {
     signals.push('block_added');
     if (event.details.workspaceRole === 'condition') signals.push('transition_condition_set');
   }
-  if (['run_started', 'run_succeeded'].includes(event.type)) signals.push('node_graph_run');
-  if (event.type === 'run_succeeded') signals.push('run_succeeded');
   return signals;
 }
 
@@ -574,8 +582,8 @@ export function applyEvent(context, payload) {
     ...clone(payload),
     timestamp: Number(payload.timestamp) || Date.now(),
     success: payload.success !== false,
-    details: payload.details || {},
   };
+  event.details ||= {};
   context.recentOperationEvents.push(event);
   context.recentOperationEvents = context.recentOperationEvents.slice(-200);
   const metric = policy.metricsByEvent[event.type];
@@ -727,7 +735,6 @@ export function appendMessage(context, message) {
     'drag_block',
     'edit_block_parameter',
     'set_transition_condition',
-    'run_node_graph',
   ];
   if (!intents.includes(entry.guidanceIntent)) {
     entry.guidanceIntent = '';

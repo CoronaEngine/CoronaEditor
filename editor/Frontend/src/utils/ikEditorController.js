@@ -135,20 +135,17 @@ export function createIkEditorController(api, state) {
     Object.assign(state, createIkEditorState());
   };
 
-  async function select(sceneName, actorName) {
+  async function select(sceneName, actorName, scope) {
     clear();
     if (!sceneName || !actorName) return;
-    const session = { sceneName, actorName, revision: 0, pending: null, flushing: null };
+    const session = { sceneName, actorName, scope, revision: 0, pending: null, flushing: null };
     active = session;
     state.loading = true;
     try {
-      const [skeletonRaw, configRaw] = await Promise.all([
-        api.getActorSkeletonLeaves(sceneName, actorName),
-        api.getActorIkChains(sceneName, actorName),
-      ]);
+      const rig = await api.read_actor_rig(sceneName, actorName, scope);
       if (active !== session) return;
-      const skeleton = resultData(skeletonRaw);
-      const config = resultData(configRaw);
+      const skeleton = resultData(rig.skeleton);
+      const config = resultData(rig.ik);
       if (config.ready !== true) throw new Error('IK 数据尚未就绪，请刷新后重试');
       if (!Number.isSafeInteger(config.revision) || config.revision < 0) {
         throw new Error('IK 配置版本无效，请刷新后重试');
@@ -172,7 +169,7 @@ export function createIkEditorController(api, state) {
         const chains = session.pending;
         session.pending = null;
         const response = resultData(
-          await api.setActorIkChains(session.sceneName, session.actorName, chains, session.revision)
+          await api.set_actor_ik_chains(session.sceneName, session.actorName, chains, session.revision, session.scope)
         );
         if (active !== session) return;
         if (!Number.isSafeInteger(response.revision) || response.revision <= session.revision) {
@@ -217,7 +214,7 @@ export function createIkEditorController(api, state) {
     const session = active;
     if (!session) return;
     if (session.flushing) await session.flushing;
-    if (active === session) await select(session.sceneName, session.actorName);
+    if (active === session) await select(session.sceneName, session.actorName, session.scope);
   }
 
   return { select, apply, refresh, clear };

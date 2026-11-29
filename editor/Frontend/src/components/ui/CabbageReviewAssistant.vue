@@ -56,9 +56,7 @@
                   <span class="chapter-step-content">
                     <strong>{{ localizedTaskField(task, 'title') }}</strong>
                     <small>
-                      {{ taskCompletionTimestamp(task)
-                        ? `${t('cabbageReview.stepCompletedAt')} ${formatTimestamp(taskCompletionTimestamp(task))}`
-                        : t('cabbageReview.notCompleted') }}
+                      {{ taskProgressText(task) }}
                     </small>
                   </span>
                   <span class="chapter-step-check">
@@ -75,6 +73,9 @@
                   class="chapter-step-detail"
                 >
                   <p class="history-task-description">{{ taskDescription(task) }}</p>
+                  <p v-if="task.retiredReason" class="history-task-description">
+                    {{ retiredReasonText(task) }}
+                  </p>
                   <div class="task-suggestion">
                     <strong>{{ t('cabbageReview.howToComplete') }}</strong>
                     <p>{{ completionText(task) }}</p>
@@ -178,11 +179,11 @@ const props = defineProps({
   resident: { type: Boolean, default: false },
 });
 
-const TUTORIAL_TOTAL = 39;
+const TUTORIAL_TOTAL = 38;
 const CHAPTER_TOTALS = Object.freeze({
   chapter_viewport: 6,
   chapter_scene: 9,
-  chapter_nodes: 20,
+  chapter_nodes: 19,
   chapter_ai: 4,
 });
 const REMOVED_TUTORIAL_TASK_KEYS = new Set([
@@ -194,6 +195,7 @@ const REMOVED_TUTORIAL_TASK_KEYS = new Set([
   'tutorial.basics.add_true_condition',
   'tutorial.basics.choose_select_tool',
   'tutorial.basics.choose_clear_tool',
+  'tutorial.basics.run_graph',
 ]);
 const NOTICE_FADE_MS = 650;
 const { t, locale } = useI18n();
@@ -310,7 +312,14 @@ function chapterTotal(chapterKey) {
   const catalogCount = basicTaskCatalog.value.filter((task) => task.chapterKey === chapterKey).length;
   return Math.max(Number(CHAPTER_TOTALS[chapterKey]) || 0, catalogCount);
 }
+function isCancelledTask(task) {
+  return ['cancelled', 'canceled', 'retired'].includes(String(task?.status || '').toLowerCase());
+}
 function taskCompletionTimestamp(task) {
+  // A cancelled task was retired, not completed. `resolvedAt` records when and why it
+  // left the board; treating it as a completion time made a cancelled task render a
+  // check mark and "Completed at" and count toward its group's completion.
+  if (isCancelledTask(task)) return 0;
   return Math.max(
     Number(task?.completedAt) || 0,
     Number(task?.resolvedAt) || 0,
@@ -318,6 +327,12 @@ function taskCompletionTimestamp(task) {
       ? Number(task?.updatedAt) || 0
       : 0
   );
+}
+function taskProgressText(task) {
+  const completedAt = taskCompletionTimestamp(task);
+  if (completedAt) return `${t('cabbageReview.stepCompletedAt')} ${formatTimestamp(completedAt)}`;
+  if (isCancelledTask(task)) return retiredReasonText(task) || t('cabbageReview.retiredTask');
+  return t('cabbageReview.notCompleted');
 }
 function latestCompletion(tasks) { return tasks.reduce((value, task) => Math.max(value, taskCompletionTimestamp(task)), 0); }
 function sortHistoryRecords(left, right) { return taskCompletionTimestamp(right) - taskCompletionTimestamp(left); }
@@ -350,6 +365,11 @@ function historyStatusLabel(status) {
     not_started: 'cabbageReview.notStarted', archived: 'cabbageReview.archived',
   };
   return t(labels[status] || labels.archived);
+}
+function retiredReasonText(task) {
+  if (String(task?.retiredReason || '') !== 'completion_signal_removed') return '';
+  // The stored signal is an internal token (for example `run_succeeded`); never show it raw.
+  return t('cabbageReview.retiredSignalRemoved');
 }
 function formatTimestamp(timestamp) {
   const value = Number(timestamp) || 0;

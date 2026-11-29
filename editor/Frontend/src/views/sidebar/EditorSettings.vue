@@ -50,7 +50,7 @@
             @change="setRenderMode"
           >
             <option v-for="mode in viewportControlState.renderModes" :key="mode.value"
-                    :value="mode.value" :disabled="mode.disabled">
+                    :value="mode.value">
               {{ mode.label }}
             </option>
           </select>
@@ -88,18 +88,6 @@
             @input="handleCameraSpeedInput"
           />
           <strong>{{ cameraSpeedLabel }}</strong>
-        </label>
-
-        <label class="viewport-setting-row grid-setting" data-guidance="settings-grid">
-          <span class="setting-label">{{ t('editorSettings.editGrid') }}</span>
-          <input
-            v-model="viewportControlState.gridEnabled"
-            type="checkbox"
-            :disabled="!viewportControlState.available || gridApplying"
-            :title="t('editorSettings.editGridDescription')"
-            @change="setGridEnabled"
-          />
-          <span class="setting-description">{{ t('editorSettings.editGridDescription') }}</span>
         </label>
       </section>
 
@@ -171,9 +159,11 @@ import { setLocale } from '@/i18n/index.js';
 import { appService } from '@/services/appService.js';
 import { editorApi } from '@/api/editorApi.js';
 import { aiSettings } from '@/services/aiSessionService.js';
-import { coronaEventBus } from '@/utils/eventBus.js';
+import { viewportControlsService } from '@/services/viewportControlsService.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 
 const { t, locale } = useI18n();
+const viewLifetime = createViewLifetime();
 const confirmHome = ref(false);
 const aiKeyInput = ref('');
 const aiKeyEditing = ref(false);
@@ -181,11 +171,10 @@ const aiKeyBusy = ref(false);
 const aiKeyStatus = ref({ configured: false, masked_key: '' });
 const aiKeyMessage = ref('');
 const aiKeyMessageType = ref('');
-const EDITOR_CONTROLS_KEY = '__coronaEditorControls';
 const defaultViewportControls = {
   available: false,
   sceneId: '',
-  renderMode: 'native',
+  renderMode: 'path_tracing',
   renderModes: [],
   viewportUiMode: 'flat2d',
   viewportUiModes: [
@@ -193,14 +182,13 @@ const defaultViewportControls = {
     { mode: 'stereo3d', label: '3D UI' },
   ],
   cameraSpeed: 0.2,
-  gridEnabled: true,
 };
 const viewportControlState = ref({ ...defaultViewportControls });
-const gridApplying = ref(false);
 const renderApplying = ref(false);
 const renderError = ref(false);
 const cameraSpeedLabel = computed(() => Number(viewportControlState.value.cameraSpeed || 0).toFixed(2));
-let viewportControlPollTimer = null;
+let unsubscribeViewportControls = null;
+const viewportRequests = new globalThis.AbortController();
 let speedApplyTimer = null;
 
 function normalizeViewportControls(state = {}) {
@@ -211,7 +199,9 @@ function normalizeViewportControls(state = {}) {
   return {
     available: Boolean(state.available),
     sceneId: String(state.sceneId || ''),
-    renderMode: String(state.renderMode || 'native'),
+    cameraId: state.cameraId,
+    cameraHandle: state.cameraHandle,
+    renderMode: String(state.renderMode || 'path_tracing'),
     renderModes: Array.isArray(state.renderModes) ? state.renderModes : [],
     viewportUiMode: String(state.viewportUiMode || defaultViewportControls.viewportUiMode),
     viewportUiModes: modes.map((item) => ({
@@ -222,116 +212,69 @@ function normalizeViewportControls(state = {}) {
     cameraSpeed: Number.isFinite(speed)
       ? Math.min(2, Math.max(0.01, speed))
       : defaultViewportControls.cameraSpeed,
-    gridEnabled: typeof state.gridEnabled === 'boolean'
-      ? state.gridEnabled
-      : defaultViewportControls.gridEnabled,
   };
 }
 
-function getEditorControls() {
-  return typeof window === 'undefined' ? null : window[EDITOR_CONTROLS_KEY] || null;
-}
-
 function syncViewportControls(state = {}) {
+  if (!viewLifetime.current()) return;
   viewportControlState.value = normalizeViewportControls(state);
 }
 
 function requestViewportControlsState() {
-  const controls = getEditorControls();
-  if (controls && typeof controls.getState === 'function') {
-    try {
-      syncViewportControls(controls.getState());
-      return;
-    } catch (error) {
-      console.warn('[EditorSettings] failed to read viewport controls', error);
-    }
-  }
-  appService.crossTabBroadcast('viewport-controls-request', { action: 'getState' }).catch(() => {});
+  if (!viewLifetime.current()) return;
+  void viewportControlsService.request({ action: 'getState' }, { signal: viewportRequests.signal })
+    .then(syncViewportControls).catch(() => {});
+}
+
+async function updateViewportControls(payload) {
+  if (!viewLifetime.current()) return;
+  const { sceneId, cameraId, cameraHandle } = viewportControlState.value;
+  const state = await viewportControlsService.request({ ...payload, sceneId, cameraId, cameraHandle },
+    { signal: viewportRequests.signal });
+  syncViewportControls(state);
 }
 
 async function setRenderMode() {
-  if (renderApplying.value) return;
+  if (!viewLifetime.current() || renderApplying.value) return;
   renderApplying.value = true;
   renderError.value = false;
   try {
     const mode = viewportControlState.value.renderMode;
-    const controls = getEditorControls();
-    if (controls && typeof controls.selectRenderMode === 'function') {
-      renderError.value = await controls.selectRenderMode(mode) === false;
-      requestViewportControlsState();
-    } else {
-      await appService.crossTabBroadcast('viewport-controls-request', {
-        action: 'selectRenderMode', mode, sceneId: viewportControlState.value.sceneId,
-      });
-    }
+    await updateViewportControls({ action: 'selectRenderMode', mode });
   } catch (error) {
+    if (!viewLifetime.current()) return;
     renderError.value = true;
     requestViewportControlsState();
   } finally {
-    renderApplying.value = false;
+    if (viewLifetime.current()) renderApplying.value = false;
   }
 }
 
 async function setViewportUiMode(mode) {
-  const controls = getEditorControls();
-  if (controls && typeof controls.setViewportUiMode === 'function') {
-    const nextState = await controls.setViewportUiMode(mode);
-    if (nextState !== false) syncViewportControls(nextState);
-    return;
-  }
+  if (!viewLifetime.current()) return;
   viewportControlState.value.viewportUiMode = mode;
-  appService.crossTabBroadcast('viewport-controls-request', {
+  updateViewportControls({
     action: 'setViewportUiMode',
     mode,
   }).catch(() => requestViewportControlsState());
 }
 
 async function applyCameraSpeed(value) {
+  if (!viewLifetime.current()) return;
   const speed = Math.min(2, Math.max(0.01, Number(value) || defaultViewportControls.cameraSpeed));
-  const controls = getEditorControls();
-  if (controls && typeof controls.setCameraSpeed === 'function') {
-    const nextState = await controls.setCameraSpeed(speed);
-    if (nextState !== false) syncViewportControls(nextState);
-    return;
-  }
-  appService.crossTabBroadcast('viewport-controls-request', {
+  updateViewportControls({
     action: 'setCameraSpeed',
     value: speed,
   }).catch(() => requestViewportControlsState());
 }
 
 function handleCameraSpeedInput() {
+  if (!viewLifetime.current()) return;
   if (speedApplyTimer) window.clearTimeout(speedApplyTimer);
   speedApplyTimer = window.setTimeout(() => {
     speedApplyTimer = null;
     void applyCameraSpeed(viewportControlState.value.cameraSpeed);
   }, 60);
-}
-
-async function setGridEnabled() {
-  if (gridApplying.value || !viewportControlState.value.sceneId) return;
-  const enabled = Boolean(viewportControlState.value.gridEnabled);
-  const sceneId = viewportControlState.value.sceneId;
-  gridApplying.value = true;
-  try {
-    const controls = getEditorControls();
-    if (controls && typeof controls.setGridEnabled === 'function') {
-      const nextState = await controls.setGridEnabled(enabled, sceneId);
-      if (nextState === false) requestViewportControlsState();
-      else syncViewportControls(nextState);
-      return;
-    }
-    await appService.crossTabBroadcast('viewport-controls-request', {
-      action: 'setGridEnabled',
-      enabled,
-      sceneId,
-    });
-  } catch (error) {
-    console.warn('[EditorSettings] failed to update scene grid', error);
-    requestViewportControlsState();
-  } finally {
-    gridApplying.value = false;
-  }
 }
 
 function viewportModeTitle(item = {}) {
@@ -353,9 +296,11 @@ function normalizeAiKeyStatus(payload) {
 }
 
 async function loadAiKeyStatus() {
+  if (!viewLifetime.current()) return;
   try {
     const response = await aiSettings.get();
-    const data = response?.data ?? response;
+    if (!viewLifetime.current()) return;
+    const data = response;
     aiKeyStatus.value = normalizeAiKeyStatus(data);
     if (!aiKeyEditing.value) {
       aiKeyInput.value = aiKeyStatus.value.configured
@@ -363,18 +308,19 @@ async function loadAiKeyStatus() {
         : '';
     }
   } catch (error) {
+    if (!viewLifetime.current()) return;
     console.warn('[EditorSettings] failed to read DeepSeek API key status', error);
   }
 }
 
 function beginAiKeyEdit() {
-  if (aiKeyBusy.value || aiKeyEditing.value) return;
+  if (!viewLifetime.current() || aiKeyBusy.value || aiKeyEditing.value) return;
   aiKeyEditing.value = true;
   aiKeyInput.value = '';
 }
 
 function restoreAiKeyMask() {
-  if (aiKeyBusy.value || !aiKeyEditing.value) return;
+  if (!viewLifetime.current() || aiKeyBusy.value || !aiKeyEditing.value) return;
   if (aiKeyInput.value.trim()) return;
   aiKeyEditing.value = false;
   aiKeyInput.value = aiKeyStatus.value.configured
@@ -383,13 +329,15 @@ function restoreAiKeyMask() {
 }
 
 async function saveAiKey() {
+  if (!viewLifetime.current()) return;
   const key = aiKeyInput.value.trim();
   if (!key || aiKeyBusy.value || !aiKeyEditing.value) return;
   aiKeyBusy.value = true;
   aiKeyMessage.value = '';
   try {
     const response = await aiSettings.saveApiKey(key);
-    const data = response?.data ?? response;
+    if (!viewLifetime.current()) return;
+    const data = response;
     aiKeyStatus.value = normalizeAiKeyStatus(data);
     aiKeyEditing.value = false;
     aiKeyInput.value = aiKeyStatus.value.configured
@@ -398,37 +346,42 @@ async function saveAiKey() {
     aiKeyMessageType.value = 'success';
     aiKeyMessage.value = t('editorSettings.ai.saved');
   } catch (error) {
+    if (!viewLifetime.current()) return;
     aiKeyMessageType.value = 'error';
     aiKeyMessage.value = String(error?.message || t('editorSettings.ai.saveFailed'));
   } finally {
-    aiKeyBusy.value = false;
+    if (viewLifetime.current()) aiKeyBusy.value = false;
   }
 }
 
 function handleLocaleChange(nextLocale) {
+  if (!viewLifetime.current()) return;
   setLocale(nextLocale);
 }
 
 onMounted(() => {
-  coronaEventBus.on('viewport-controls-state', onViewportControlsState);
+  if (!viewLifetime.current()) return;
+  unsubscribeViewportControls = viewportControlsService.subscribe(onViewportControlsState);
   requestViewportControlsState();
   void loadAiKeyStatus();
-  viewportControlPollTimer = window.setInterval(requestViewportControlsState, 1000);
 });
 
 onBeforeUnmount(() => {
-  coronaEventBus.off('viewport-controls-state', onViewportControlsState);
-  if (viewportControlPollTimer) window.clearInterval(viewportControlPollTimer);
-  viewportControlPollTimer = null;
+  void viewLifetime.dispose();
+  unsubscribeViewportControls?.();
+  unsubscribeViewportControls = null;
+  viewportRequests.abort();
   if (speedApplyTimer) window.clearTimeout(speedApplyTimer);
   speedApplyTimer = null;
 });
 
 function cancelHome() {
+  if (!viewLifetime.current()) return;
   confirmHome.value = false;
 }
 
 function goHome() {
+  if (!viewLifetime.current()) return;
   confirmHome.value = false;
   void appService.crossTabBroadcast('creative-return-to-launcher', {});
 }
@@ -646,16 +599,6 @@ function goHome() {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-
-.grid-setting {
-  grid-template-columns: minmax(76px, auto) auto minmax(0, 1fr);
-}
-
-.grid-setting input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent-strong);
 }
 
 .setting-description {

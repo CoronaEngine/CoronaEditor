@@ -16,6 +16,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useErrorHandler } from '@/composables/useErrorHandler.js';
 import { registerDataNamesFromState } from '@/blockly/blocks/variable.js';
+import { cloneWebDto } from '@/utils/cloneWebDto.js';
 
 const props = defineProps({
   workspaceKey: { type: String, default: '' },
@@ -114,7 +115,7 @@ function hasSerializedWorkspaceContent(state) {
 
 function cloneState(state) {
   try {
-    return JSON.parse(JSON.stringify(state || {}));
+    return cloneWebDto(state || {});
   } catch {
     return {};
   }
@@ -138,7 +139,6 @@ async function registerBlocks() {
   if (blocksRegistered) return;
   const [
     { defineAudioBlocks },
-    { defineCameraBlocks },
     { defineEngineBlocks },
     { defineAppearanceBlocks },
     { defineEventBlocks },
@@ -151,7 +151,6 @@ async function registerBlocks() {
     { defineUiBlocks },
   ] = await Promise.all([
     import('@/blockly/blocks/audio.js'),
-    import('@/blockly/blocks/camera.js'),
     import('@/blockly/blocks/engine.js'),
     import('@/blockly/blocks/appearance.js'),
     import('@/blockly/blocks/event.js'),
@@ -166,7 +165,6 @@ async function registerBlocks() {
 
   await import('blockly/blocks');
   defineAudioBlocks();
-  defineCameraBlocks();
   defineEngineBlocks();
   defineAppearanceBlocks();
   defineEventBlocks(ref([]), () => {});

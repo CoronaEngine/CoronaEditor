@@ -1,19 +1,16 @@
 <template>
   <div class="relative flex flex-col flex-1 min-h-0 h-full w-full" tabindex="0">
     <div
-      ref="viewportPickSurfaceRef"
+      ref="viewportSurfaceRef"
       tabindex="0"
       class="relative flex-1 min-h-0 w-full"
-      :class="{ 'viewport-cursor-hidden': nativeViewportCursorEnabled && viewportUiMode === 'stereo3d' }"
-      :style="nativeViewportCursorEnabled && viewportUiMode === 'stereo3d' ? { cursor: 'none' } : null"
-      data-viewport-pick-surface
+      data-viewport-surface
       data-guidance="main-viewport"
       @focus="handleViewportFocus"
       @pointermove="handleViewportPointer"
       @pointerdown="handleViewportPointerDown"
       @pointerup="handleViewportPointer"
       @pointercancel="handleViewportPointerCancel"
-      @pointerleave="handleViewportPointerLeave"
       @click="handleViewportClick"
       @wheel.prevent="handleWheel"
     ></div>
@@ -106,31 +103,25 @@ import {
   normalizeVisionRenderMode, visionAccumulationFromCamera, visionDenoiseFromCamera, visionStablePlanesFromCamera, visionRenderModes,
   visionDenoisers, visionDenoiserFromCamera,
 } from '@/utils/visionRenderModes.js';
-import {
-  Bridge,
-  editorApi,
-} from '@/api/editorApi.js';
+import { editorApi } from '@/api/editorApi.js';
+import { getObserverRuntime } from '@/api/observerRuntime.js';
+import { getWebMessages } from '@/api/webMessages.js';
+import { getWebDocumentIdentity } from '@/api/webDocument.js';
+import { createViewportCalibrationService } from '@/services/viewportCalibrationService.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { appService, isCurrentWindowEvent } from '@/services/appService.js';
+import { viewportControlsService } from '@/services/viewportControlsService.js';
 import { worldModeState } from '@/services/worldModeService.js';
-import { initializeWorldRenderBackend } from '@/services/worldRenderPolicy.js';
-import { projectLauncherService, resolveOpenedProjectScene } from '@/services/projectLauncherService.js';
 import { useErrorHandler } from '@/composables/useErrorHandler.js';
 import { useDockStore } from '@/stores/dockStore.js';
 import { PLUGIN_MANIFEST } from '@/config/pluginManifest.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
-import { createViewportPickController, indexActorsByHandle } from '@/utils/viewportPick.js';
-import { cameraMovementKey, createViewportCameraController } from '@/utils/viewportCameraController.js';
-import {
-  createViewportGizmoController,
-  isViewportGizmoSelectionOwner,
-  resolveViewportGizmoTarget,
-} from '@/utils/viewportGizmo.js';
+import { createScriptInputSender } from '@/utils/scriptInput.js';
+import { cameraMovementKey, createViewportCameraController, readAppliedCameraPose } from '@/utils/viewportCameraController.js';
 import {
   createViewportUiModeStore,
   createViewportUiCalibrationStore,
-  createViewportUiPointerController,
-  isNativeViewportCursorEnabled,
 } from '@/utils/viewportUiMode.js';
 import { createServiceInitializationRetry } from '@/utils/serviceInitialization.js';
 import { reviewScopeId, subscribeNodeGraphReviews } from '@/services/nodeGraphReviewService.js';
@@ -145,22 +136,18 @@ import {
   subscribeCabbagePreWarnings,
 } from '@/services/cabbageAssistantContextService.js';
 import { cancelActiveNodeGraphGeneration } from '@/services/nodeGraphGenerationService.js';
-import { setActorContext } from '@/blockly/composables/useActorContext.js';
 import { closeTutorialSessionChannel } from '@/services/cabbageTutorialSessionService.js';
 import { provideCreativePanelState } from '@/services/creativePanelState.js';
+import { subscribeProjectChanged } from '@/services/projectMessages.js';
 
 const { error: logError, warn: logWarn } = useErrorHandler('MainPage');
 
 // Every asynchronous continuation belongs to the world instance that mounted it.
 const worldRevision = worldModeState.revision;
-let viewDisposed = false;
-const viewCurrent = () => !viewDisposed && worldModeState.revision === worldRevision;
-async function subscribeWhileCurrent(register, handler) {
-  const token = await register((...args) => { if (viewCurrent()) handler(...args); });
-  if (viewCurrent()) return token;
-  await editorApi.off(token).catch(() => {});
-  return null;
-}
+const viewLifetime = createViewLifetime(() => worldModeState.revision === worldRevision);
+const viewCurrent = viewLifetime.current;
+const subscribeWhileCurrent = (register, handler) => viewLifetime.subscribe(register, handler,
+  token => getObserverRuntime().off(token));
 
 const { t: translate } = useI18n();
 const dockStore = useDockStore();
@@ -200,8 +187,10 @@ const handleNodeGraphPanelOpenRequest = () => handleCreativePanelOpen({ panelId:
 const importProgress = ref(null);
 const projectResourceLoadStatus = ref(null);
 let projectResourceLoadPollTimer = null;
+let stopProjectChanged = null;
 
 const currentSceneId = ref(DEFAULT_SCENE_NAME);
+const environmentArchiveSession = ref('');
 
 const cameraState = ref({
   position: [0.0, 5.0, 10.0],
@@ -215,39 +204,36 @@ const cameraBindingState = ref({
   cameraId: null,
   cameraName: null,
   cameraHandle: null,
+  archiveSession: '',
 });
-let actorPickIndex = new Map();
-let actorPickResultCallbackToken = null;
-let actorSelectionCallbackToken = null;
-let gizmoPointerResultCallbackToken = null;
-let actorTransformCallbackToken = null;
-let projectOpenedCallbackToken = null;
 const actorTransformBaselines = new Map();
 const ACTOR_TRANSFORM_EPSILON = 1e-5;
-let gizmoDownRequestId = '';
-let gizmoDownPointerId = null;
-let gizmoDownConsumed = false;
-let gizmoClickTimer = 0;
-const viewportPickSurfaceRef = ref(null);
+let clickDeferTimer = 0;
+const viewportSurfaceRef = ref(null);
 const viewportLayoutVersion = ref(0);
 const viewportUiMode = ref('flat2d');
 const viewportUiModeStore = createViewportUiModeStore();
-const nativeViewportCursorEnabled = isNativeViewportCursorEnabled();
 const viewportUiModeItems = [
   { mode: 'flat2d', label: '2D UI', title: '普通屏幕 UI' },
   { mode: 'stereo3d', label: '3D UI', title: '光场屏立体 UI' },
 ];
 
-// 光场 3D UI 标定：标定面板通过共享存储同步修改，这里用活动相机句柄下发；
+// 光场 3D UI 标定：主文档持有活动值，标定面板通过公共 Web 消息修改；
 // 切到 stereo3d 自动打开标定 dock 面板并推送当前值，切回 flat2d 关闭。
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
+const webMessages = getWebMessages();
+const viewportCalibration = createViewportCalibrationService(webMessages, {
+  owner: getWebDocumentIdentity().owner, main: true, store: viewportUiCalibrationStore,
+});
 const VIEWPORT_UI_CALIBRATION_PANEL = 'LightFieldCalibration';
 const applyViewportUiCalibration = () => {
-  viewportUiCalibrationStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: cameraBindingState.value.cameraHandle,
-    calibration: viewportUiCalibrationStore.get({}),
-  });
+  viewportUiCalibrationStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId: cameraBindingState.value.sceneId,
+    cameraId: cameraBindingState.value.cameraId,
+    archiveSession: cameraBindingState.value.archiveSession,
+    calibration: viewportCalibration.read(),
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
 };
 const syncViewportUiCalibrationPanel = (mode) => {
   if (mode === 'stereo3d') {
@@ -260,7 +246,6 @@ const syncViewportUiCalibrationPanel = (mode) => {
 
 // 摄像头移动速度（可调节）
 const cameraSpeed = ref(0.2);
-const sceneGridEnabled = ref(true);
 const sceneLightSettings = reactive({
   enabled: true,
   direction: { x: 1, y: 1, z: 1 },
@@ -298,7 +283,7 @@ const computeCameraViewportRenderSize = (width, height, scale) => {
   };
 };
 
-const getViewportHitRect = () => viewportPickSurfaceRef.value?.getBoundingClientRect?.() ?? null;
+const getViewportHitRect = () => viewportSurfaceRef.value?.getBoundingClientRect?.() ?? null;
 
 const getViewportRenderRect = () => {
   const rect = getViewportHitRect();
@@ -340,16 +325,20 @@ const transformVectorChanged = (previous, next) => ['x', 'y', 'z'].some((axis) =
   Math.abs(Number(previous?.[axis] || 0) - Number(next?.[axis] || 0)) > ACTOR_TRANSFORM_EPSILON
 ));
 
-const seedActorTransformBaseline = async (sceneId, actorName) => {
+const seedActorTransformBaseline = async (sceneId, actorName, isCurrent = () => true) => {
   const scene = String(sceneId || '').trim();
   const actor = String(actorName || '').trim();
-  if (!scene || !actor) return;
+  const archive = cameraBindingState.value.archiveSession;
+  if (!scene || !actor || !archive || cameraBindingState.value.sceneId !== scene || !viewCurrent() || !isCurrent()) return;
+  const key = actorTransformKey(scene, actor);
+  const context = mainSceneOperation(`transform:${key}`);
+  if (!context.current() || context.archive !== archive || context.sceneId !== scene) return;
   try {
-    const result = await editorApi.scene.getActor(scene, actor);
-    const data = result?.data ?? result ?? {};
-    if (!data || data.status === 'error') return;
+    const data = await editorApi.scene.read_actor_properties(scene, actor, { archive_session: archive });
+    if (!viewCurrent() || !context.current() || !isCurrent() || cameraBindingState.value.archiveSession !== archive
+        || cameraBindingState.value.sceneId !== scene || data?.archive_session !== archive || data?.scene !== scene) return;
     actorTransformBaselines.set(
-      actorTransformKey(scene, actor),
+      key,
       normalizeActorTransform(data.geometry || {}),
     );
   } catch (_) {
@@ -360,8 +349,10 @@ const seedActorTransformBaseline = async (sceneId, actorName) => {
 const handleActorTransformForCabbage = (payload = {}) => {
   const sceneId = String(payload?.scene || payload?.scene_id || '').trim();
   const actorName = String(payload?.actor || payload?.actor_name || '').trim();
-  if (!sceneId || !actorName) return;
+  if (!viewCurrent() || !sceneId || !actorName || sceneId !== currentSceneId.value
+      || !environmentArchiveSession.value || payload.archive_session !== environmentArchiveSession.value) return;
   const key = actorTransformKey(sceneId, actorName);
+  mainSceneOperations.delete(`transform:${key}`);
   const previous = actorTransformBaselines.get(key);
   const next = normalizeActorTransform(payload, previous || {});
   actorTransformBaselines.set(key, next);
@@ -387,113 +378,44 @@ const handleActorTransformForCabbage = (payload = {}) => {
   }
 };
 
-const emitActorChangeFast = (type, sceneId, actorName, nodeContext = {}) => {
-  editorApi.sceneTools.selectActor(sceneId, type, actorName, {
-    ...nodeContext,
-    sourceViewport: 'main',
-    sourceCameraHandle: Number(cameraBindingState.value.cameraHandle || 0),
-  }).catch((error) => {
-    logError('Failed to publish actor selection', error);
-  });
+const handleModelNodeSelection = (identity) => {
+  mainSceneOperations.delete('selection');
 };
 
 const handleActorSelectionForObjectDock = async (payload = {}, maybeSceneId = '', maybeActorName = '') => {
-  coronaEventBus.modelNodeSelection = pickedNodeIdentity(payload);
-  coronaEventBus.emit('model-node-selection', coronaEventBus.modelNodeSelection);
+  if (!viewCurrent()) return false;
   const actorType = String(payload?.actor_type || payload?.type || '').trim().toLowerCase();
   const sceneId = String(payload?.scene || payload?.scene_id || maybeSceneId || '').trim();
   const actorName = String(payload?.actor || payload?.actor_name || maybeActorName || '').trim();
+  const resolvedSceneId = sceneId || currentSceneId.value || DEFAULT_SCENE_NAME;
+  const archive = String(payload?.archive_session || payload?.archiveSession || '').trim();
+  if (resolvedSceneId !== (currentSceneId.value || DEFAULT_SCENE_NAME)
+      || (archive && archive !== environmentArchiveSession.value)) return false;
+  coronaEventBus.modelNodeSelection = pickedNodeIdentity(payload);
+  coronaEventBus.emit('model-node-selection', coronaEventBus.modelNodeSelection);
+  const context = mainSelectionOperation();
+  if (!context.current()) return false;
   if (!actorName || actorType === 'scene') {
-    viewportGizmoController.clearTarget();
-    return;
+    return true;
   }
 
-  const resolvedSceneId = sceneId || currentSceneId.value || DEFAULT_SCENE_NAME;
-  setActorContext(resolvedSceneId, actorName);
-  void seedActorTransformBaseline(resolvedSceneId, actorName);
-  const ownsGizmo = isViewportGizmoSelectionOwner({
-    viewportScope: 'main',
-    cameraHandle: cameraBindingState.value.cameraHandle,
-    selection: payload,
-  });
-  if (ownsGizmo) {
-    await syncMainViewportGizmoSelection({
-      ...payload,
-      scene: resolvedSceneId,
-      actor: actorName,
-      actor_type: actorType,
-    });
-  } else {
-    viewportGizmoController.clearTarget();
-  }
+  void seedActorTransformBaseline(resolvedSceneId, actorName, context.current);
+  if (!context.current()) return false;
   if (!dockStore.panels.Object?.open) {
     dockStore.openPanel('Object');
   }
+  return true;
 };
-
-const viewportPickController = createViewportPickController({
-  getBridge: () => window.coronaBridge,
-  getCameraBinding: () => cameraBindingState.value,
-  getHitRect: getViewportHitRect,
-  getRenderRect: getViewportRenderRect,
-  getActorIndex: () => actorPickIndex,
-  emitActorChange: (type, sceneId, actorName, nodeContext) => emitActorChangeFast(type, sceneId, actorName, nodeContext),
-});
-
-const viewportGizmoController = createViewportGizmoController({
-  getBridge: () => window.coronaBridge,
-  getCameraBinding: () => cameraBindingState.value,
-  getHitRect: getViewportHitRect,
-  getRenderRect: getViewportRenderRect,
-});
-
-const handleModelNodeGizmoSelection = (identity) => { if (identity) viewportGizmoController.clearTarget(); };
-const syncMainViewportGizmoSelection = async (selection = {}, pickResult = null) => {
-  if (coronaEventBus.modelNodeSelection) { viewportGizmoController.clearTarget(); return; }
-  const sceneId =
-    String(cameraBindingState.value.sceneId || currentSceneId.value || '').trim();
-  let target = resolveViewportGizmoTarget({
-    sceneId,
-    selection,
-    pickResult,
-    actorIndex: actorPickIndex,
-  });
-  if (!target && selection?.actor && String(selection.actor_type || selection.type) !== 'scene') {
-    await refreshActorPickIndex(sceneId).catch(() => false);
-    target = resolveViewportGizmoTarget({
-      sceneId,
-      selection,
-      pickResult,
-      actorIndex: actorPickIndex,
-    });
-  }
-  if (target && !coronaEventBus.modelNodeSelection) {
-    viewportGizmoController.setTarget(target);
-  } else {
-    viewportGizmoController.clearTarget();
-  }
-  return target;
-};
-
-const viewportUiPointerController = createViewportUiPointerController({
-  getBridge: () => window.coronaBridge,
-  getCameraHandle: () => cameraBindingState.value.cameraHandle,
-  getEnabled: () => viewportUiMode.value === 'stereo3d',
-  getNativeCursorEnabled: () => nativeViewportCursorEnabled,
-  getHitRect: getViewportHitRect,
-  getRenderRect: getViewportRenderRect,
-});
 
 let cameraViewportSyncRafId = null;
 let cameraViewportResizeObserver = null;
 let lastCameraViewportSignature = '';
 
-const syncCameraViewportRect = () => {
+const syncCameraViewportRect = async () => {
   if (!viewCurrent()) return false;
-  const bridge = window.coronaBridge;
-  const cameraHandle = Number(cameraBindingState.value.cameraHandle || 0);
+  const { sceneId, cameraId, archiveSession } = cameraBindingState.value;
   const rect = getViewportHitRect();
-  if (!bridge || typeof bridge.setCameraViewport !== 'function' || !cameraHandle || !rect) {
+  if (!sceneId || !cameraId || !archiveSession || !rect) {
     return false;
   }
 
@@ -507,24 +429,23 @@ const syncCameraViewportRect = () => {
     Math.max(Number(rect.height || 0), 0),
     scale,
   );
-  const signature = `${cameraHandle}:${x}:${y}:${width}:${height}:${renderSize.width}:${renderSize.height}`;
+  const signature = `${archiveSession}:${sceneId}:${cameraId}:${x}:${y}:${width}:${height}:${renderSize.width}:${renderSize.height}`;
   if (signature === lastCameraViewportSignature) {
     return true;
   }
 
-  if (bridge.setCameraViewport(
-    cameraHandle,
-    x,
-    y,
-    width,
-    height,
-    renderSize.width,
-    renderSize.height,
-  )) {
-    lastCameraViewportSignature = signature;
+  lastCameraViewportSignature = signature;
+  try {
+    await editorApi.viewport.configure(sceneId, cameraId, {
+      archive_session: archiveSession,
+      bounds: { x, y, width, height, renderWidth: renderSize.width, renderHeight: renderSize.height },
+    });
     return true;
+  } catch (error) {
+    if (lastCameraViewportSignature === signature) lastCameraViewportSignature = '';
+    console.warn('[Viewport] Native bounds update failed', error);
+    return false;
   }
-  return false;
 };
 
 const scheduleCameraViewportSync = () => {
@@ -544,27 +465,25 @@ const handleViewportLayoutChange = () => {
 const syncViewportUiMode = () => {
   const mode = viewportUiModeStore.get(currentViewportUiDescriptor());
   viewportUiMode.value = mode;
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: cameraBindingState.value.cameraHandle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId: cameraBindingState.value.sceneId,
+    cameraId: cameraBindingState.value.cameraId,
+    archiveSession: cameraBindingState.value.archiveSession,
     mode,
-  });
-  if (mode !== 'stereo3d') {
-    viewportUiPointerController.hide();
-  }
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   syncViewportUiCalibrationPanel(mode);
 };
 
 const selectViewportUiMode = (mode) => {
   viewportUiMode.value = viewportUiModeStore.set(currentViewportUiDescriptor(), mode);
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: cameraBindingState.value.cameraHandle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId: cameraBindingState.value.sceneId,
+    cameraId: cameraBindingState.value.cameraId,
+    archiveSession: cameraBindingState.value.archiveSession,
     mode: viewportUiMode.value,
-  });
-  if (viewportUiMode.value !== 'stereo3d') {
-    viewportUiPointerController.hide();
-  }
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   syncViewportUiCalibrationPanel(viewportUiMode.value);
 };
 
@@ -586,10 +505,6 @@ const cameraControls = createViewportCameraController({
 const isRealtimeCameraInputActive = cameraControls.isInputActive;
 const scheduleCameraUpdate = cameraControls.scheduleUpdate;
 
-const visionAvailable = ref(false);
-const creativeRenderDefaultsBusy = ref(true);
-const creativeRenderDefaultsError = ref('');
-const mainRenderBackend = ref('vision');
 const mainVisionRenderMode = ref('path_tracing');
 const mainVisionAccumulation = ref(false);
 const mainVisionAccumulationBusy = ref(false);
@@ -607,7 +522,7 @@ const currentMainCamera = ref(null);
 window.__coronaEditorInputLocks = window.__coronaEditorInputLocks instanceof Set
   ? window.__coronaEditorInputLocks
   : new Set();
-const EDITOR_CONTROLS_KEY = '__coronaEditorControls';
+let unregisterViewportControls = null;
 
 // 物理参数状态
 const physicsParams = ref({
@@ -619,17 +534,9 @@ const physicsParams = ref({
   fixedDt: 1.0 / 60.0,
 });
 
-const mainRenderModeOptions = [
-  { value: 'native', backend: 'native', label: 'Native' },
-  ...visionRenderModes,
-];
-const mainRenderModeLabel = computed(() => {
-  if (mainRenderBackend.value !== 'vision') {
-    return 'Native';
-  }
-  return mainRenderModeOptions.find((mode) => mode.value === mainVisionRenderMode.value)?.label
-    || 'Vision PT';
-});
+const mainRenderModeLabel = computed(() =>
+  visionRenderModes.find((mode) => mode.value === mainVisionRenderMode.value)?.label
+    || 'Vision PT');
 let pendingMainRenderSelection = null;
 let pendingMainAccumulationSelection = null;
 let pendingMainDenoiseSelection = null;
@@ -640,6 +547,64 @@ const currentMainCameraId = () =>
 const currentMainSceneId = () =>
   cameraBindingState.value.sceneId || currentSceneId.value || DEFAULT_SCENE_NAME;
 
+const mainRenderOperations = new Map();
+const mainCameraOperation = (kind) => {
+  const sceneId = currentMainSceneId(), cameraId = currentMainCameraId();
+  const { archiveSession: archive, cameraHandle } = cameraBindingState.value;
+  const token = {};
+  mainRenderOperations.set(kind, token);
+  return { sceneId, cameraId, archive, current: () => viewCurrent() && !!archive && !!cameraId
+    && mainRenderOperations.get(kind) === token
+    && sceneId === currentMainSceneId() && cameraId === currentMainCameraId()
+    && archive === cameraBindingState.value.archiveSession && archive === environmentArchiveSession.value
+    && cameraHandle === cameraBindingState.value.cameraHandle };
+};
+const retireMainRenderOperations = () => {
+  mainRenderOperations.clear();
+  pendingMainRenderSelection = null;
+  pendingMainAccumulationSelection = null;
+  pendingMainDenoiseSelection = null;
+  pendingMainDenoiserSelection = null;
+  pendingMainStablePlanesSelection = null;
+  mainVisionAccumulationBusy.value = false;
+  mainVisionDenoiseBusy.value = false;
+  mainVisionDenoiserBusy.value = false;
+  mainVisionStablePlanesBusy.value = false;
+};
+
+const mainSceneOperations = new Map();
+const mainEnvironmentWrites = new Map();
+let mainEnvironmentRevision = 0;
+const mainSceneOperation = (kind) => {
+  const sceneId = currentSceneId.value || DEFAULT_SCENE_NAME, archive = environmentArchiveSession.value;
+  const token = {};
+  mainSceneOperations.set(kind, token);
+  return { sceneId, archive, current: () => viewCurrent() && !!archive
+    && sceneId === (currentSceneId.value || DEFAULT_SCENE_NAME) && archive === environmentArchiveSession.value
+    && mainSceneOperations.get(kind) === token };
+};
+
+const mainSelectionOperation = () => {
+  const context = mainSceneOperation('selection');
+  const { sceneId, cameraId, cameraHandle, archiveSession } = cameraBindingState.value;
+  return { ...context, current: () => context.current()
+    && sceneId === cameraBindingState.value.sceneId && cameraId === cameraBindingState.value.cameraId
+    && cameraHandle === cameraBindingState.value.cameraHandle
+    && archiveSession === cameraBindingState.value.archiveSession };
+};
+const beginEnvironmentWrite = (kind) => {
+  const context = mainSceneOperation(kind);
+  if (context.current()) {
+    mainEnvironmentRevision++;
+    mainEnvironmentWrites.set(kind, context);
+  }
+  return { ...context, finish: () => {
+    if (mainEnvironmentWrites.get(kind) !== context) return;
+    mainEnvironmentWrites.delete(kind);
+    mainEnvironmentRevision++;
+  } };
+};
+
 // Cabbage assistant: world-scoped tutorial and node-logic tasks.
 let unsubscribeNodeGraphReview = null;
 let unsubscribeCabbageContext = null;
@@ -647,8 +612,6 @@ let unsubscribeCabbagePreWarnings = null;
 let cabbageCandidateTimer = null;
 let cabbageWorldLoadGeneration = 0;
 const cabbageWorldInitializationRetry = createServiceInitializationRetry();
-const ACTIVE_PROJECT_PATH_KEY = 'corona.activeProjectPath';
-
 function normalizeActiveProjectPath(value) {
   return String(value || '')
     .trim()
@@ -658,7 +621,7 @@ function normalizeActiveProjectPath(value) {
 }
 
 function readActiveProjectPath() {
-  return String(window.localStorage?.getItem(ACTIVE_PROJECT_PATH_KEY) || '').trim();
+  return String(worldModeState.activeProjectPath || '').trim();
 }
 
 let activeProjectPathSnapshot = normalizeActiveProjectPath(readActiveProjectPath());
@@ -669,15 +632,28 @@ function currentProjectReviewScopeId() {
 
 async function persistCabbageTaskActions(actions = []) {
   const validActions = Array.isArray(actions) ? actions.filter((item) => item?.task) : [];
-  for (const action of validActions) {
-    try {
-      await cabbageContextService.updateTask(action);
-    } catch (error) {
-      console.warn('[CabbageContext] failed to persist task', error?.message || error);
+  if (!validActions.length || !viewCurrent()) return;
+  // Each batch remains independent; scene/archive retirement invalidates all batches.
+  const kind = Symbol('cabbage-tasks');
+  const context = mainSceneOperation(kind);
+  const projectPath = normalizeActiveProjectPath(readActiveProjectPath());
+  const current = () => context.current()
+    && projectPath === normalizeActiveProjectPath(readActiveProjectPath());
+  try {
+    for (const action of validActions) {
+      if (!current()) return;
+      try {
+        await cabbageContextService.updateTask(action);
+      } catch (error) {
+        if (!current()) return;
+        console.warn('[CabbageContext] failed to persist task', error?.message || error);
+      }
     }
-  }
-  if (validActions.length) {
-    void cabbageContextService.requestProfileScoreUpdate().catch(() => {});
+    if (current()) {
+      void cabbageContextService.requestProfileScoreUpdate().catch(() => {});
+    }
+  } finally {
+    mainSceneOperations.delete(kind);
   }
 }
 
@@ -711,7 +687,7 @@ async function loadCabbageWorldContext({ reset = true } = {}) {
       && String(goal.prompt || '').trim()) {
       void initializeWorldTasks({
         prompt: String(goal.prompt || '').trim(),
-        mode: String(goal.mode || 'story'),
+        mode: 'creative',
         waitForCompletion: false,
       }).catch((error) => {
         console.warn(
@@ -770,21 +746,13 @@ function applyActualProjectChange(projectPath, { refreshCamera = true } = {}) {
 }
 
 function onActiveProjectChanged(event) {
-  const detail = event?.detail;
-  const projectPath = typeof detail === 'string'
-    ? detail
-    : detail?.projectPath || detail?.path || readActiveProjectPath();
+  const projectPath = typeof event === 'string'
+    ? event
+    : event?.projectPath || event?.path || readActiveProjectPath();
   applyActualProjectChange(projectPath);
 }
 
-function onEditorStorageChanged(event) {
-  if (event?.key === viewportUiCalibrationStore.keyFor({}) && viewportUiMode.value === 'stereo3d') {
-    applyViewportUiCalibration();
-    return;
-  }
-  if (event?.key !== ACTIVE_PROJECT_PATH_KEY) return;
-  applyActualProjectChange(event?.newValue);
-}
+let stopViewportUiCalibrationMessages = null;
 
 async function handleNodeGraphReview(result) {
   if (result?.projectScopeId && result.projectScopeId !== currentProjectReviewScopeId()) return;
@@ -797,112 +765,42 @@ async function handleNodeGraphReview(result) {
   await persistCabbageTaskActions(actions);
 }
 
-function promoteDueCabbageTasks(options = {}) {
-  const promoted = cabbageAssistant.promoteDueCandidates(options);
+function promoteDueCabbageTasks() {
+  const promoted = cabbageAssistant.promoteDueCandidates();
   if (!promoted.length) return;
   publishCabbageAssistantContext(cabbageAssistant);
   void persistCabbageTaskActions(promoted.map((task) => ({ action: 'upsert', task })));
 }
 
-function onCabbageRunFailed(event) {
-  promoteDueCabbageTasks({ runtimeFailed: true });
-  if (event?.detail?.contextRecorded) return;
-  void cabbageContextService.recordEvent({
-    type: 'run_failed',
-    category: 'runtime',
-    success: false,
-    details: {
-      source: String(event?.detail?.source || 'editor'),
-      error: String(event?.detail?.error || '').slice(0, 500),
-    },
-  });
-}
-
 // Assistant state has been initialized above.
 
-// Apply Vision both before first binding and after restoring camera windows,
-// which can recreate the camera from an archive that still remembers Native.
-const initializeCreativeRenderMode = async () => {
-  const sceneId = currentMainSceneId();
-  const cameraId = currentMainCameraId();
-  const cameraHandle = cameraBindingState.value.cameraHandle;
-  const current = () => viewCurrent() && worldModeState.mode === 'creative'
-    && currentMainSceneId() === sceneId && currentMainCameraId() === cameraId
-    && cameraBindingState.value.cameraHandle === cameraHandle;
-  creativeRenderDefaultsBusy.value = true;
-  creativeRenderDefaultsError.value = '';
-  try {
-    if (!await initializeWorldRenderBackend({ api: editorApi, sceneId, cameraId, isCurrent: current })) return false;
-    pendingMainRenderSelection = { sceneId, cameraId, backend: 'vision',
-      visionMode: mainVisionRenderMode.value, expiresAt: Date.now() + 3000 };
-    mainRenderBackend.value = 'vision';
-    await syncSceneCameraBinding(sceneId, { preservePose: true });
-    return true;
-  } catch (error) {
-    if (current()) {
-      creativeRenderDefaultsError.value = `初始化创造模式渲染设置失败：${error.message}`;
-      logError('Failed to initialize creative viewport rendering', error);
-    }
-    return false;
-  } finally {
-    creativeRenderDefaultsBusy.value = false;
-  }
-};
-
 const selectMainRenderMode = async (mode) => {
-  const sceneId = currentMainSceneId();
-  const cameraId = currentMainCameraId();
-  const previousBackend = mainRenderBackend.value;
+  if (!visionRenderModes.some(item => item.value === mode)) return false;
+  const context = mainCameraOperation('mode');
+  if (!context.current()) return false;
+  const { sceneId, cameraId } = context;
   const previousMode = mainVisionRenderMode.value;
 
   try {
-    if (mode === 'native') {
-      pendingMainRenderSelection = {
-        sceneId,
-        cameraId,
-        backend: 'native',
-        visionMode: mainVisionRenderMode.value,
-        expiresAt: Date.now() + 3000,
-      };
-      mainRenderBackend.value = 'native';
-      const result = unwrapBridgeData(
-        await editorApi.sceneTools.setRenderBackend('native', sceneId, cameraId),
-      );
-      mainRenderBackend.value = result?.mode || 'native';
-      await syncSceneCameraBinding(sceneId);
-      return true;
-    }
-
     pendingMainRenderSelection = {
       sceneId,
       cameraId,
-      backend: 'vision',
       visionMode: mode,
       expiresAt: Date.now() + 3000,
     };
-    mainRenderBackend.value = 'vision';
     mainVisionRenderMode.value = mode;
 
-    const modeResult = unwrapBridgeData(
-      await editorApi.sceneTools.setVisionRenderMode(sceneId, cameraId, mode),
-    );
-    mainVisionRenderMode.value = modeResult?.pending ? mode : modeResult?.mode || mode;
-
-    await editorApi.sceneTools.setOutputMode(sceneId, cameraId, 'final_color');
-
-    const backendResult = unwrapBridgeData(
-      await editorApi.sceneTools.setRenderBackend('vision', sceneId, cameraId),
-    );
-    mainRenderBackend.value = backendResult?.mode || 'native';
-    if (mainRenderBackend.value !== 'vision') {
-      pendingMainRenderSelection = null;
-      return false;
-    }
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: context.archive,
+      vision: { render_mode: mode },
+    });
+    if (!context.current()) return false;
+    mainVisionRenderMode.value = result?.pending ? mode : result?.vision?.render_mode || mode;
     await syncSceneCameraBinding(sceneId);
-    return true;
+    return context.current();
   } catch (error) {
+    if (!context.current()) return false;
     pendingMainRenderSelection = null;
-    mainRenderBackend.value = previousBackend;
     mainVisionRenderMode.value = previousMode;
     logError('Failed to set main viewport render mode', error);
     return false;
@@ -912,76 +810,78 @@ const selectMainRenderMode = async (mode) => {
 const toggleMainVisionAccumulation = async () => {
   const sceneId = currentMainSceneId();
   const cameraId = currentMainCameraId();
-  if (mainRenderBackend.value !== 'vision' || mainVisionRenderMode.value === 'ssat'
+  if (mainVisionRenderMode.value === 'ssat'
     || mainVisionAccumulationBusy.value || !cameraId) return false;
+  const context = mainCameraOperation('Accumulation');
+  if (!context.current()) return false;
   const previous = mainVisionAccumulation.value;
   const previousSelection = pendingMainAccumulationSelection;
   const selection = { sceneId, cameraId, enabled: !previous };
-  const isCurrent = () => currentMainSceneId() === sceneId && currentMainCameraId() === cameraId;
+  const isCurrent = context.current;
   pendingMainAccumulationSelection = selection;
   mainVisionAccumulationBusy.value = true;
   mainVisionAccumulation.value = selection.enabled;
   mainVisionAccumulationError.value = '';
   try {
-    const result = unwrapBridgeData(
-      await editorApi.sceneTools.setVisionAccumulation(sceneId, cameraId, selection.enabled),
-    );
-    if (isCurrent()) {
-      selection.enabled = result?.pending || typeof result?.enabled !== 'boolean'
-        ? selection.enabled : result.enabled;
-      mainVisionAccumulation.value = selection.enabled;
-      if (currentMainCamera.value) currentMainCamera.value.vision_accumulation = selection.enabled;
-    }
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: context.archive,
+      vision: { accumulation: selection.enabled },
+    });
+    if (!isCurrent()) return false;
+    selection.enabled = result?.pending || typeof result?.vision?.accumulation !== 'boolean'
+      ? selection.enabled : result.vision.accumulation;
+    mainVisionAccumulation.value = selection.enabled;
+    if (currentMainCamera.value) currentMainCamera.value.vision_accumulation = selection.enabled;
     return true;
   } catch (error) {
-    if (isCurrent()) {
-      pendingMainAccumulationSelection = previousSelection;
-      mainVisionAccumulation.value = previous;
-      if (currentMainCamera.value) currentMainCamera.value.vision_accumulation = previous;
-      mainVisionAccumulationError.value = error.message;
-    }
+    if (!isCurrent()) return false;
+    pendingMainAccumulationSelection = previousSelection;
+    mainVisionAccumulation.value = previous;
+    if (currentMainCamera.value) currentMainCamera.value.vision_accumulation = previous;
+    mainVisionAccumulationError.value = error.message;
     logError('Failed to set main viewport sample accumulation', error);
     return false;
   } finally {
-    mainVisionAccumulationBusy.value = false;
+    if (isCurrent()) mainVisionAccumulationBusy.value = false;
   }
 };
 
 const toggleMainVisionDenoise = async () => {
   const sceneId = currentMainSceneId();
   const cameraId = currentMainCameraId();
-  if (mainRenderBackend.value !== 'vision' || mainVisionRenderMode.value === 'ssat'
+  if (mainVisionRenderMode.value === 'ssat'
     || mainVisionDenoiseBusy.value || !cameraId) return false;
+  const context = mainCameraOperation('Denoise');
+  if (!context.current()) return false;
   const previous = mainVisionDenoise.value;
   const previousSelection = pendingMainDenoiseSelection;
   const selection = { sceneId, cameraId, enabled: !previous };
-  const isCurrent = () => currentMainSceneId() === sceneId && currentMainCameraId() === cameraId;
+  const isCurrent = context.current;
   pendingMainDenoiseSelection = selection;
   mainVisionDenoiseBusy.value = true;
   mainVisionDenoise.value = selection.enabled;
   mainVisionDenoiseError.value = '';
   try {
-    const result = unwrapBridgeData(
-      await editorApi.sceneTools.setVisionDenoise(sceneId, cameraId, selection.enabled),
-    );
-    if (isCurrent()) {
-      selection.enabled = result?.pending || typeof result?.enabled !== 'boolean'
-        ? selection.enabled : result.enabled;
-      mainVisionDenoise.value = selection.enabled;
-      if (currentMainCamera.value) currentMainCamera.value.vision_denoise = selection.enabled;
-    }
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: context.archive,
+      vision: { denoise: selection.enabled },
+    });
+    if (!isCurrent()) return false;
+    selection.enabled = result?.pending || typeof result?.vision?.denoise !== 'boolean'
+      ? selection.enabled : result.vision.denoise;
+    mainVisionDenoise.value = selection.enabled;
+    if (currentMainCamera.value) currentMainCamera.value.vision_denoise = selection.enabled;
     return true;
   } catch (error) {
-    if (isCurrent()) {
-      pendingMainDenoiseSelection = previousSelection;
-      mainVisionDenoise.value = previous;
-      if (currentMainCamera.value) currentMainCamera.value.vision_denoise = previous;
-      mainVisionDenoiseError.value = error.message;
-    }
+    if (!isCurrent()) return false;
+    pendingMainDenoiseSelection = previousSelection;
+    mainVisionDenoise.value = previous;
+    if (currentMainCamera.value) currentMainCamera.value.vision_denoise = previous;
+    mainVisionDenoiseError.value = error.message;
     logError('Failed to set main viewport denoising', error);
     return false;
   } finally {
-    mainVisionDenoiseBusy.value = false;
+    if (isCurrent()) mainVisionDenoiseBusy.value = false;
   }
 };
 
@@ -989,75 +889,77 @@ const selectMainVisionDenoiser = async (type) => {
 
   const sceneId = currentMainSceneId();
   const cameraId = currentMainCameraId();
-  if (mainRenderBackend.value !== 'vision' || mainVisionRenderMode.value === 'ssat'
+  if (mainVisionRenderMode.value === 'ssat'
     || mainVisionDenoiserBusy.value || !cameraId) return false;
+  const context = mainCameraOperation('Denoiser');
+  if (!context.current()) return false;
   const previous = mainVisionDenoiser.value;
   const previousSelection = pendingMainDenoiserSelection;
   const selection = { sceneId, cameraId, type };
-  const isCurrent = () => currentMainSceneId() === sceneId && currentMainCameraId() === cameraId;
+  const isCurrent = context.current;
   pendingMainDenoiserSelection = selection;
   mainVisionDenoiserBusy.value = true;
   mainVisionDenoiser.value = type;
   mainVisionDenoiserError.value = '';
   try {
-    const result = unwrapBridgeData(
-      await editorApi.sceneTools.setVisionDenoiser(sceneId, cameraId, type),
-    );
-    if (isCurrent()) {
-      if (!result?.pending && result?.type) selection.type = result.type;
-      mainVisionDenoiser.value = selection.type;
-      if (currentMainCamera.value) currentMainCamera.value.vision_denoiser = selection.type;
-    }
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: context.archive,
+      vision: { denoiser: type },
+    });
+    if (!isCurrent()) return false;
+    if (!result?.pending && result?.vision?.denoiser) selection.type = result.vision.denoiser;
+    mainVisionDenoiser.value = selection.type;
+    if (currentMainCamera.value) currentMainCamera.value.vision_denoiser = selection.type;
     return true;
   } catch (error) {
-    if (isCurrent()) {
-      pendingMainDenoiserSelection = previousSelection;
-      mainVisionDenoiser.value = previous;
-      if (currentMainCamera.value) currentMainCamera.value.vision_denoiser = previous;
-      mainVisionDenoiserError.value = error.message;
-    }
+    if (!isCurrent()) return false;
+    pendingMainDenoiserSelection = previousSelection;
+    mainVisionDenoiser.value = previous;
+    if (currentMainCamera.value) currentMainCamera.value.vision_denoiser = previous;
+    mainVisionDenoiserError.value = error.message;
     logError('Failed to set main viewport denoiser type', error);
     return false;
   } finally {
-    mainVisionDenoiserBusy.value = false;
+    if (isCurrent()) mainVisionDenoiserBusy.value = false;
   }
 };
 
 const toggleMainVisionStablePlanes = async () => {
   const sceneId = currentMainSceneId();
   const cameraId = currentMainCameraId();
-  if (mainRenderBackend.value !== 'vision' || mainVisionRenderMode.value !== 'restir'
+  if (mainVisionRenderMode.value !== 'restir'
     || mainVisionStablePlanesBusy.value || !cameraId) return false;
+  const context = mainCameraOperation('StablePlanes');
+  if (!context.current()) return false;
   const previous = mainVisionStablePlanes.value;
   const previousSelection = pendingMainStablePlanesSelection;
   const selection = { sceneId, cameraId, enabled: !previous };
-  const isCurrent = () => currentMainSceneId() === sceneId && currentMainCameraId() === cameraId;
+  const isCurrent = context.current;
   pendingMainStablePlanesSelection = selection;
   mainVisionStablePlanesBusy.value = true;
   mainVisionStablePlanes.value = selection.enabled;
   mainVisionStablePlanesError.value = '';
   try {
-    const result = unwrapBridgeData(
-      await editorApi.sceneTools.setVisionStablePlanes(sceneId, cameraId, selection.enabled),
-    );
-    if (isCurrent()) {
-      selection.enabled = result?.pending || typeof result?.enabled !== 'boolean'
-        ? selection.enabled : result.enabled;
-      mainVisionStablePlanes.value = selection.enabled;
-      if (currentMainCamera.value) currentMainCamera.value.vision_stable_planes = selection.enabled;
-    }
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: context.archive,
+      vision: { stable_planes: selection.enabled },
+    });
+    if (!isCurrent()) return false;
+    selection.enabled = result?.pending || typeof result?.vision?.stable_planes !== 'boolean'
+      ? selection.enabled : result.vision.stable_planes;
+    mainVisionStablePlanes.value = selection.enabled;
+    if (currentMainCamera.value) currentMainCamera.value.vision_stable_planes = selection.enabled;
     return true;
   } catch (error) {
-    if (isCurrent()) {
-      pendingMainStablePlanesSelection = previousSelection;
-      mainVisionStablePlanes.value = previous;
-      if (currentMainCamera.value) currentMainCamera.value.vision_stable_planes = previous;
-      mainVisionStablePlanesError.value = error.message;
-    }
+    if (!isCurrent()) return false;
+    pendingMainStablePlanesSelection = previousSelection;
+    mainVisionStablePlanes.value = previous;
+    if (currentMainCamera.value) currentMainCamera.value.vision_stable_planes = previous;
+    mainVisionStablePlanesError.value = error.message;
     logError('Failed to set main viewport stable planes', error);
     return false;
   } finally {
-    mainVisionStablePlanesBusy.value = false;
+    if (isCurrent()) mainVisionStablePlanesBusy.value = false;
   }
 };
 
@@ -1068,18 +970,10 @@ let sceneCameraBindingRefreshPromise = null;
 let sceneCameraBindingLastRefreshAt = 0;
 const SCENE_CAMERA_BINDING_REFRESH_INTERVAL_MS = 1000;
 
-const sceneGridEnabledFromSnapshot = (snapshot = {}) => {
-  if (typeof snapshot?.grid?.enabled === 'boolean') return snapshot.grid.enabled;
-  if (typeof snapshot?.floor_grid_enabled === 'boolean') return snapshot.floor_grid_enabled;
-  return null;
-};
-
-const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => {
-  // Native snapshots use `scene` for the route, not a nested snapshot.
-  const data = payload?.data ?? payload;
-  const snapshot = data?.scene && typeof data.scene === 'object' && !Array.isArray(data.scene)
-    ? data.scene : data;
+const applySceneSnapshot = (sceneId, payload, { preservePose = false, preserveEnvironment = false } = {}) => {
+  const snapshot = payload;
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    retireMainRenderOperations();
     resetRealtimeCameraInput();
     currentMainCamera.value = null;
     mainVisionAccumulation.value = false;
@@ -1095,36 +989,43 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
       cameraId: null,
       cameraName: null,
       cameraHandle: null,
+      archiveSession: '',
     };
     return;
   }
 
   const normalizedSceneId =
     snapshot.scene_id ?? snapshot.sceneId ?? snapshot.id ?? sceneId ?? DEFAULT_SCENE_NAME;
-  const gridEnabled = sceneGridEnabledFromSnapshot(snapshot);
-  if (gridEnabled !== null) sceneGridEnabled.value = gridEnabled;
-  const sun = snapshot.sun && typeof snapshot.sun === 'object' ? snapshot.sun : {};
-  const lightDirection = Array.isArray(sun.direction) ? sun.direction : [1, 1, 1];
-  sceneLightSettings.enabled = sun.enabled !== false;
-  sceneLightSettings.direction.x = Number(lightDirection[0] ?? 1);
-  sceneLightSettings.direction.y = Number(lightDirection[1] ?? 1);
-  sceneLightSettings.direction.z = Number(lightDirection[2] ?? 1);
+  if (!preserveEnvironment) {
+    const sun = snapshot.sun && typeof snapshot.sun === 'object' ? snapshot.sun : {};
+    const lightDirection = Array.isArray(sun.direction) ? sun.direction : [1, 1, 1];
+    sceneLightSettings.enabled = sun.enabled !== false;
+    sceneLightSettings.direction.x = Number(lightDirection[0] ?? 1);
+    sceneLightSettings.direction.y = Number(lightDirection[1] ?? 1);
+    sceneLightSettings.direction.z = Number(lightDirection[2] ?? 1);
+  }
   const cameras = Array.isArray(snapshot.cameras) ? snapshot.cameras : [];
-  actorPickIndex = indexActorsByHandle(Array.isArray(snapshot.actors) ? snapshot.actors : []);
   const activeCameraName =
     snapshot.active_camera_name ?? snapshot.activeCameraName ?? cameras[0]?.name ?? null;
   const activeCamera =
-    cameras.find((cam) => cam?.name === activeCameraName) ?? cameras[0] ?? snapshot.camera ?? null;
+    cameras.find((cam) => cam?.camera_id === snapshot.active_camera_id)
+    ?? cameras.find((cam) => cam?.name === activeCameraName) ?? cameras[0] ?? snapshot.camera ?? null;
 
-  const nextHandle = activeCamera?.handle ?? activeCamera?.camera_handle ?? null;
+  const nextHandle = activeCamera?.opaque_handle ?? activeCamera?.handle ?? activeCamera?.camera_handle ?? null;
   const bindingChanged = cameraBindingState.value.sceneId !== normalizedSceneId
-    || cameraBindingState.value.cameraHandle !== nextHandle;
-  if (bindingChanged) resetRealtimeCameraInput();
+    || cameraBindingState.value.cameraHandle !== nextHandle
+    || cameraBindingState.value.cameraId !== (activeCamera?.camera_id ?? activeCamera?.id ?? null)
+    || cameraBindingState.value.archiveSession !== (activeCamera?.archive_session || snapshot.archive_session || '');
+  if (bindingChanged) {
+    retireMainRenderOperations();
+    resetRealtimeCameraInput();
+  }
   cameraBindingState.value = {
     sceneId: normalizedSceneId,
+    archiveSession: activeCamera?.archive_session || snapshot.archive_session || '',
     cameraId: activeCamera?.camera_id ?? activeCamera?.id ?? null,
-    cameraName: activeCameraName,
-    cameraHandle: activeCamera?.handle ?? activeCamera?.camera_handle ?? null,
+    cameraName: activeCamera?.name ?? activeCameraName,
+    cameraHandle: nextHandle,
   };
   currentMainCamera.value = activeCamera;
   if (bindingChanged) {
@@ -1142,11 +1043,9 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
     pendingMainRenderSelection.cameraId === currentMainCameraId() &&
     Date.now() < pendingMainRenderSelection.expiresAt
   ) {
-    mainRenderBackend.value = pendingMainRenderSelection.backend;
     mainVisionRenderMode.value = pendingMainRenderSelection.visionMode;
   } else {
     pendingMainRenderSelection = null;
-    mainRenderBackend.value = activeCamera?.render_backend || 'native';
     mainVisionRenderMode.value = normalizeVisionRenderMode(activeCamera?.vision_render_mode);
   }
   const snapshotAccumulation = visionAccumulationFromCamera(activeCamera);
@@ -1219,19 +1118,30 @@ const applySceneSnapshot = (sceneId, payload, { preservePose = false } = {}) => 
 };
 
 const syncSceneCameraBinding = async (sceneId, { preservePose = false } = {}) => {
-  if (!viewCurrent() || !sceneId) {
+  const archive = environmentArchiveSession.value;
+  if (!viewCurrent() || !sceneId || !archive) {
     return false;
   }
 
+  const environmentRevision = mainEnvironmentRevision;
   const requestRevision = ++sceneCameraBindingRequestRevision;
+  const current = () => viewCurrent() && requestRevision === sceneCameraBindingRequestRevision
+    && archive === environmentArchiveSession.value && sceneId === currentSceneId.value;
   try {
-    const result = await editorApi.scene.getSnapshot(sceneId);
-    if (!viewCurrent() || requestRevision !== sceneCameraBindingRequestRevision) return false;
-    applySceneSnapshot(sceneId, result, { preservePose });
+    const scope = { archive_session: archive };
+    const [snapshot, environment] = await Promise.all([
+      editorApi.scene.read_scene({ ...scope, scene: sceneId, actors: 'index', cameras: true }),
+      editorApi.scene.read_environment(sceneId, scope),
+    ]);
+    if (!current() || [snapshot, environment].some(value => value.archive_session !== archive || value.scene !== sceneId)) return false;
+    applySceneSnapshot(sceneId, { ...snapshot, scene_id: snapshot.scene,
+      sun: environment.sun }, { preservePose,
+      ...(environmentRevision !== mainEnvironmentRevision || mainEnvironmentWrites.size
+        ? { preserveEnvironment: true } : {}) });
     broadcastViewportControlsState();
     return true;
   } catch (e) {
-    if (requestRevision === sceneCameraBindingRequestRevision) {
+    if (current()) {
       logError('Failed to sync scene camera binding', e);
     }
     return false;
@@ -1240,35 +1150,31 @@ const syncSceneCameraBinding = async (sceneId, { preservePose = false } = {}) =>
 
 const updateSceneLight = async (axis = '') => {
   if (sceneLightBusy.value) return false;
-  const sceneId = cameraBindingState.value.sceneId
-    || currentSceneId.value
-    || DEFAULT_SCENE_NAME;
-  const direction = sceneLightSettings.direction;
+  const context = beginEnvironmentWrite('light');
+  if (!context.current()) return false;
+  const { sceneId, archive } = context;
+  const direction = { ...sceneLightSettings.direction };
+  const sun = { enabled: sceneLightSettings.enabled,
+    direction: [Number(direction.x) || 0, Number(direction.y) || 0, Number(direction.z) || 0] };
   sceneLightBusy.value = true;
   try {
-    await editorApi.sceneTools.sunDirection(sceneId, sceneLightSettings.enabled, [
-      Number(direction.x) || 0,
-      Number(direction.y) || 0,
-      Number(direction.z) || 0,
-    ]);
+    await editorApi.scene.set_environment(sceneId, { archive_session: archive, sun });
+    if (!context.current()) return false;
     void cabbageContextService.recordEvent({
-      type: 'lighting_changed',
-      category: 'lighting',
-      success: true,
-      details: {
-        sceneName: sceneId,
-        axis: String(axis || '').toLowerCase(),
-        value: axis ? Number(direction[axis]) || 0 : undefined,
-        source: 'property_panel',
-      },
+      type: 'lighting_changed', category: 'lighting', success: true,
+      details: { sceneName: sceneId, axis: String(axis || '').toLowerCase(),
+        value: axis ? Number(direction[axis]) || 0 : undefined, source: 'property_panel' },
     });
     return true;
   } catch (error) {
+    if (!context.current()) return false;
     logError('更新场景光照失败', error);
+    context.finish();
     await syncSceneCameraBinding(sceneId, { preservePose: true });
     return false;
   } finally {
-    sceneLightBusy.value = false;
+    context.finish();
+    if (context.current()) sceneLightBusy.value = false;
   }
 };
 
@@ -1292,40 +1198,28 @@ const refreshSceneCameraBinding = ({ force = false, preservePose = true } = {}) 
 };
 
 const restoreCameraViews = async (sceneId) => {
-  if (!viewCurrent() || !sceneId) return;
+  const archive = environmentArchiveSession.value;
+  const current = () => viewCurrent() && archive === environmentArchiveSession.value;
+  if (!current() || !sceneId || !archive) return;
   try {
-    const result = await editorApi.sceneTools.listCameraViews(sceneId);
-    const payload = result?.data ?? result;
+    const payload = await editorApi.scene.read_scene({ archive_session: archive, scene: sceneId, cameras: true });
+    if (!current() || payload.archive_session !== archive || payload.scene !== sceneId) return;
     const openCameras = Array.isArray(payload?.cameras)
       ? payload.cameras.filter((camera) => camera.view_open)
       : [];
     for (const camera of openCameras) {
-      if (!viewCurrent()) return;
-      if (!await initializeWorldRenderBackend({ api: editorApi, sceneId,
-        cameraId: camera.camera_id || camera.name, isCurrent: viewCurrent })) return;
+      if (!current()) return;
       await appService.createCameraView({ ...camera, scene_id: sceneId });
     }
   } catch (e) {
-    logError('Failed to restore camera views', e);
+    if (current()) logError('Failed to restore camera views', e);
   }
 };
 
-const scratchMouseButton = (button) => ({ 0: 'LeftButton', 1: 'MiddleButton', 2: 'RightButton' }[button] || '');
-const sendScratchPointerEvent = (type, event, pickedActor = '') => {
-  const renderRect = getViewportRenderRect();
-  const localX = Number(event.clientX || 0) - Number(renderRect.left || 0);
-  const localY = Number(event.clientY || 0) - Number(renderRect.top || 0);
-  editorApi.scripts.sendMouseEvent(
-    type,
-    scratchMouseButton(event.button),
-    event.clientX || 0,
-    event.clientY || 0,
-    localX,
-    localY,
-    renderRect.width || 0,
-    renderRect.height || 0,
-    pickedActor || ''
-  ).catch(() => {});
+const sendScriptInput = createScriptInputSender({ api: editorApi,
+  getBinding: () => cameraBindingState.value, getRenderRect: getViewportRenderRect });
+const sendScratchPointerEvent = (type, event) => {
+  sendScriptInput(type, event).catch(error => logError('Script input failed', error));
 };
 const vectorDistance = (left = [], right = []) => Math.sqrt(
   left.reduce((sum, value, index) => sum + ((Number(value) || 0) - (Number(right[index]) || 0)) ** 2, 0)
@@ -1363,29 +1257,6 @@ const handleKeyDown = (event) => {
   }
   const tag = event.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if (
-    (event.key === 'Escape' || event.code === 'Escape')
-    && viewportGizmoController.isDragging()
-  ) {
-    event.preventDefault();
-    viewportGizmoController.cancel('escape');
-    return;
-  }
-  const modifiers = [
-    event.ctrlKey ? 'Ctrl' : '',
-    event.altKey ? 'Alt' : '',
-    event.shiftKey ? 'Shift' : '',
-    event.metaKey ? 'Meta' : '',
-  ].filter(Boolean).join(',');
-  // Native SDL is authoritative in the editor; this is browser-dev fallback.
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyEvent(
-      event.code || event.key || '',
-      modifiers,
-      event.key || event.code || ''
-    ).catch(() => {});
-  }
   if (isEditorInputLocked()) {
     resetRealtimeCameraInput();
     return;
@@ -1411,13 +1282,6 @@ const handleKeyUp = (event) => {
   cameraControls.keyUp(event);
   const tag = event.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyUpEvent(
-      event.code || event.key || '',
-      event.key || event.code || ''
-    ).catch(() => {});
-  }
   if (isEditorInputLocked()) {
     resetRealtimeCameraInput();
     return;
@@ -1476,9 +1340,9 @@ let cameraInputLockReconcileToken = 0;
 async function reconcileEditorCameraInputLocks() {
   const token = ++cameraInputLockReconcileToken;
   try {
-    const result = await editorApi.scripts.getStatus();
+    const result = { status: 'idle' };
     if (!viewCurrent() || token !== cameraInputLockReconcileToken) return;
-    const state = unwrapBridgeData(result) || {};
+    const state = result || {};
     setEditorCameraInputLock('node_graph', Boolean(state.threadAlive && state.inputLocked));
   } catch (error) {
     logWarn('无法读取脚本输入状态', error);
@@ -1502,79 +1366,40 @@ const vec3 = {
   },
 };
 
-const viewportCursorShape = () => (cameraControls.isLooking() ? 'grabbing' : 'arrow');
-
 const handleViewportPointer = (event) => {
-  viewportGizmoController.pointer(event, event.type);
   if (event.type === 'pointerup') {
     try {
-      viewportPickSurfaceRef.value?.releasePointerCapture?.(event.pointerId);
+      viewportSurfaceRef.value?.releasePointerCapture?.(event.pointerId);
     } catch (_) {
       // Pointer capture may already have been released.
     }
   }
   sendScratchPointerEvent(event.type === 'pointerup' ? 'mouseup' : 'move', event);
-  viewportUiPointerController.send(event, event.type, viewportCursorShape());
 };
 
 const handleViewportPointerDown = (event) => {
   try {
-    viewportPickSurfaceRef.value?.setPointerCapture?.(event.pointerId);
+    viewportSurfaceRef.value?.setPointerCapture?.(event.pointerId);
   } catch (_) {
     // Pointer capture is best effort on embedded browser surfaces.
   }
-  gizmoDownConsumed = false;
-  gizmoDownPointerId = event.pointerId;
-  gizmoDownRequestId = viewportGizmoController.pointer(event, event.type) || '';
   sendScratchPointerEvent('mousedown', event);
-  viewportUiPointerController.send(
-    event,
-    event.type,
-    event.button === 2 ? 'grabbing' : viewportCursorShape(),
-  );
 };
 
 const handleViewportPointerCancel = (event) => {
   resetRealtimeCameraInput();
-  if (event.pointerId !== gizmoDownPointerId) return;
   try {
-    viewportPickSurfaceRef.value?.releasePointerCapture?.(event.pointerId);
+    viewportSurfaceRef.value?.releasePointerCapture?.(event.pointerId);
   } catch (_) {
     // Pointer capture may already have been released.
-  }
-  viewportGizmoController.cancel('pointercancel');
-};
-
-const handleViewportPointerLeave = () => {
-  viewportUiPointerController.hide();
-};
-
-const handleViewportGizmoPointerResult = (payload = {}) => {
-  const result = viewportGizmoController.handleResult(payload);
-  if (payload.requestId === gizmoDownRequestId && payload.consumed) {
-    gizmoDownConsumed = true;
-  }
-  if (result.status === 'ended' || result.status === 'cancelled') {
-    gizmoDownRequestId = '';
-    gizmoDownPointerId = null;
   }
 };
 
 const handleMainViewportBlur = () => {
   resetRealtimeCameraInput();
-  viewportGizmoController.cancel('blur');
 };
 const handleMainViewportVisibility = () => {
   if (document.hidden) handleMainViewportBlur();
-};
-
-let pendingScratchClick = null;
-
-const finishPendingScratchClick = (pickedActor = '') => {
-  const pending = pendingScratchClick;
-  if (!pending) return;
-  pendingScratchClick = null;
-  sendScratchPointerEvent('click', pending.event, pickedActor);
 };
 
 const handleViewportScratchClick = (event) => {
@@ -1583,52 +1408,27 @@ const handleViewportScratchClick = (event) => {
     clientY: Number(event?.clientY || 0),
     button: Number(event?.button || 0),
   };
-  const requestId = viewportPickController.pickAt(event);
-  if (!requestId) {
-    sendScratchPointerEvent('click', eventSnapshot, '');
-    return;
-  }
-
-  // A newer click supersedes an unfinished request. The engine may still
-  // complete the old request, but viewportPickController filters it by the
-  // latest requestId and finishScratchClickFromPick ignores its old pending
-  // entry. This keeps a later blank click from being swallowed by a slow pick.
-  pendingScratchClick = {
-    requestId,
-    event: eventSnapshot,
-  };
+  sendScratchPointerEvent('click', eventSnapshot, '');
 };
 
 const handleViewportClick = (event) => {
   // A single click owns selection/clearing. Ignore the synthetic second
-  // click from a rapid double-click so it cannot reset an active Gizmo drag.
+  // click from a rapid double-click so it cannot clear the selection twice.
   if (Number(event?.detail || 0) > 1) return;
-  if (gizmoClickTimer) window.clearTimeout(gizmoClickTimer);
+  if (clickDeferTimer) window.clearTimeout(clickDeferTimer);
   const eventSnapshot = {
     clientX: Number(event?.clientX || 0),
     clientY: Number(event?.clientY || 0),
     button: Number(event?.button || 0),
   };
-  gizmoClickTimer = window.setTimeout(() => {
-    gizmoClickTimer = 0;
-    if (!gizmoDownConsumed) handleViewportScratchClick(eventSnapshot);
+  clickDeferTimer = window.setTimeout(() => {
+    clickDeferTimer = 0;
+    handleViewportScratchClick(eventSnapshot);
   }, 45);
 };
 
-const finishScratchClickFromPick = (payload, result) => {
-  if (!pendingScratchClick || payload?.requestId !== pendingScratchClick.requestId) return;
-  if (result?.status === 'stale') return;
-  const pickedActor =
-    result?.actor?.name ||
-    payload?.actorName ||
-    payload?.name ||
-    payload?.actor?.name ||
-    '';
-  finishPendingScratchClick(pickedActor);
-};
-
 const onMouseDown = (event) => {
-  if (!viewportPickSurfaceRef.value?.contains(event.target)) return;
+  if (!viewportSurfaceRef.value?.contains(event.target)) return;
   if (cameraControls.pointerDown(event)) {
     mouseRotateStartForward = [...cameraState.value.forward];
     mouseRotateMoved = false;
@@ -1660,99 +1460,40 @@ const onContextMenu = (event) => {
   event.preventDefault();
 };
 
-const refreshActorPickIndex = async (sceneId) => {
-  if (!sceneId) return false;
-  const result = await editorApi.sceneTools.listSceneTree(sceneId);
-  const snapshot = result?.data ?? result;
-  const actors = Array.isArray(snapshot?.actors) ? snapshot.actors : [];
-  actorPickIndex = indexActorsByHandle(actors);
-  return actorPickIndex.size > 0;
-};
-
-const applyActorPickResult = (result, payload = result?.payload) => {
-  if (result.status === 'pending' || result.status === 'stale') return;
-  if (result.status === 'selected') coronaEventBus.emit('model-node-picked', { ...payload, actor_name: payload?.actor_name || result.actor?.name });
-  if (result.status === 'miss') coronaEventBus.emit('model-node-picked', payload);
-
-  if (result.status !== 'selected') {
-    const fallbackActorHandle = Number(payload?.actorHandle || 0);
-    if (
-      result.status === 'unknown' &&
-      payload?.status === 'success' &&
-      Number.isFinite(fallbackActorHandle) &&
-      fallbackActorHandle > 0
-    ) {
-      emitActorChangeFast(
-        payload?.actorType || 'actor',
-        payload?.sceneId || cameraBindingState.value.sceneId || DEFAULT_SCENE_NAME,
-        payload?.actorName || `Actor ${fallbackActorHandle}`
-      );
-      return;
-    }
-    return;
-  }
-
-  // 选中结果已由 viewportPickController 内部 emitActorChange 驱动属性面板，
-  // 此处无需额外处理。
-};
-
-const handleActorPickResult = (payload) => {
-  const result = viewportPickController.handlePickResult(payload);
-  applyActorPickResult(result, payload);
-  // Gizmo synchronization is owned exclusively by actorSelectionChanged.
-  // A miss still publishes the empty scene selection so that the same
-  // selection path clears the property panel and Gizmo exactly once.
-  if (result.status === 'miss') {
-    emitActorChangeFast(
-      'scene',
-      payload?.sceneId || cameraBindingState.value.sceneId || DEFAULT_SCENE_NAME,
-      '',
-    );
-  }
-  finishScratchClickFromPick(payload, result);
-};
-
 const sendCameraUpdateFast = () => {
   if (!viewCurrent()) return;
   // During Blockly/node-graph execution the editor must not publish camera
   // poses. Keyboard/mouse events are still sent to Scratch by their handlers.
   if (isEditorInputLocked()) return true;
-  const handle = cameraBindingState.value.cameraHandle;
-  if (!handle) return false;
-  const bridge = window.coronaBridge;
-  if (!bridge || typeof bridge.cameraMove !== 'function') {
-    if (!window._coronaBridgeWarned) {
-      window._coronaBridgeWarned = true;
-      console.warn(
-        '[Camera] coronaBridge 缺失或 cameraMove 不可用，' +
-        'CEF 子进程可能未运行。快速通道摄像头更新已禁用。'
-      );
-    }
-    return false;
-  }
+  const { sceneId, cameraId, archiveSession } = cameraBindingState.value;
+  if (!sceneId || !cameraId || !archiveSession) return false;
   try {
-    bridge.cameraMove(
-      handle,
-      [...cameraState.value.position],
-      [...cameraState.value.forward],
-      [...cameraState.value.up],
-      cameraState.value.fov
-    );
+    editorApi.scene.update_camera(sceneId, cameraId, {
+      archive_session: archiveSession,
+      position: [...cameraState.value.position],
+      forward: [...cameraState.value.forward],
+      world_up: [...cameraState.value.up],
+      fov: cameraState.value.fov,
+    }).catch(error => {
+      if (viewCurrent() && archiveSession === cameraBindingState.value.archiveSession)
+        console.warn('[Camera] Native camera update failed', error);
+    });
     return true;
-  } catch (e) {
+  } catch {
     return false;
   }
 };
 
-/** 发送当前 cameraState 到引擎——已移除，全部走快速通道 */
-
 const handleCameraMove = (direction) => cameraControls.move(direction);
 
 const handleApplyPhysics = async () => {
-  const sceneId = currentSceneId.value || DEFAULT_SCENE_NAME;
+  const context = beginEnvironmentWrite('physics');
+  if (!context.current()) return false;
+  const { sceneId } = context;
+  const scope = { archive_session: context.archive };
 
   try {
-    const result = await editorApi.sceneTools.setPhysicsParams(sceneId, {
+    await editorApi.scene.set_environment(sceneId, { ...scope, physics: {
       gravity: [
         physicsParams.value.gravityX,
         physicsParams.value.gravityY,
@@ -1761,25 +1502,28 @@ const handleApplyPhysics = async () => {
       floor_y: physicsParams.value.floorY,
       floor_restitution: physicsParams.value.floorRestitution,
       fixed_dt: physicsParams.value.fixedDt,
-    });
-    const data = unwrapBridgeData(result);
-    if (data?.status === 'error' || data?.success === false) {
-      logError('Apply physics params failed', data?.message || data?.error);
-      return false;
-    }
-    return true;
+    } });
+    return context.current();
   } catch (e) {
+    if (!context.current()) return false;
     logError('Apply physics params failed', e);
     return false;
+  } finally {
+    context.finish();
   }
 };
 
 const loadPhysicsParams = async () => {
-  const sceneId = currentSceneId.value || DEFAULT_SCENE_NAME;
+  if (mainEnvironmentWrites.has('physics')) return false;
+  const context = mainSceneOperation('physics');
+  if (!context.current()) return false;
+  const { sceneId } = context;
+  const scope = { archive_session: context.archive };
   try {
-    const result = await editorApi.sceneTools.getPhysicsParams(sceneId);
-    const data = result?.data ?? result;
-    if (data && data.status !== 'error') {
+    const environment = await editorApi.scene.read_environment(sceneId, scope);
+    if (!context.current() || environment.archive_session !== context.archive || environment.scene !== sceneId) return false;
+    const data = environment.physics;
+    if (data) {
       const g = data.gravity || [0, -9.8, 0];
       physicsParams.value.gravityX = g[0];
       physicsParams.value.gravityY = g[1];
@@ -1791,14 +1535,14 @@ const loadPhysicsParams = async () => {
     }
     return false;
   } catch (e) {
+    if (!context.current()) return false;
     logError('Load physics params failed', e);
     return false;
   }
 };
 
-const unwrapBridgeData = (result) => result?.data ?? result;
-
 const stopProjectResourceLoadPolling = () => {
+  mainSceneOperations.delete('resources');
   if (projectResourceLoadPollTimer !== null) {
     window.clearTimeout(projectResourceLoadPollTimer);
     projectResourceLoadPollTimer = null;
@@ -1808,25 +1552,41 @@ const stopProjectResourceLoadPolling = () => {
 const pollProjectResourceLoadStatus = async () => {
   if (!viewCurrent()) return;
   stopProjectResourceLoadPolling();
+  const context = mainSceneOperation('resources');
+  if (!context.current()) return;
   try {
-    const status = unwrapBridgeData(
-      await editorApi.project.getProjectLoadStatus(),
-    );
-    if (!viewCurrent()) return;
+    const status = await editorApi.project.get_project_load_status();
+    if (!context.current()) return;
     projectResourceLoadStatus.value = status?.active ? status : null;
     if (status?.loading) {
       projectResourceLoadPollTimer = window.setTimeout(
-        pollProjectResourceLoadStatus,
+        () => { if (context.current()) void pollProjectResourceLoadStatus(); },
         250,
       );
     } else {
       projectResourceLoadStatus.value = null;
     }
   } catch (error) {
+    if (!context.current()) return;
     projectResourceLoadStatus.value = null;
     logWarn('Failed to query project resource load status', error);
   }
 };
+
+watch(() => [currentSceneId.value, environmentArchiveSession.value], () => {
+  mainSceneOperations.clear();
+  actorTransformBaselines.clear();
+  mainEnvironmentWrites.clear();
+  mainEnvironmentRevision++;
+  sceneLightBusy.value = false;
+  stopProjectResourceLoadPolling();
+  projectResourceLoadStatus.value = null;
+}, { flush: 'sync' });
+
+watch([
+  () => cameraBindingState.value.sceneId, () => cameraBindingState.value.cameraId,
+  () => cameraBindingState.value.cameraHandle, () => cameraBindingState.value.archiveSession,
+], () => mainSceneOperations.delete('selection'), { flush: 'sync' });
 
 const getPhysicsSnapshot = () => ({
   gravityX: Number(physicsParams.value.gravityX),
@@ -1857,28 +1617,8 @@ const setViewportUiModeFromPanel = (mode) => {
   return getEditorControlsState();
 };
 
-const setSceneGridEnabledFromPanel = async (enabled, requestedSceneId = '') => {
-  const sceneId = currentSceneId.value || DEFAULT_SCENE_NAME;
-  const requested = String(requestedSceneId || '').trim();
-  if (requested && requested !== sceneId) {
-    await syncSceneCameraBinding(sceneId, { preservePose: true });
-    broadcastViewportControlsState();
-    return getEditorControlsState();
-  }
-
-  const nextEnabled = Boolean(enabled);
-  try {
-    await editorApi.sceneTools.floorGrid(sceneId, nextEnabled);
-    sceneGridEnabled.value = nextEnabled;
-    broadcastViewportControlsState();
-    return getEditorControlsState();
-  } catch (error) {
-    logError('更新场景编辑网格失败', error);
-    return false;
-  }
-};
-
 const applyPhysicsFromSettings = async (nextParams = {}) => {
+  if (!viewCurrent() || !environmentArchiveSession.value) return false;
   const current = getPhysicsSnapshot();
   physicsParams.value = {
     gravityX: coerceNumber(nextParams.gravityX, current.gravityX),
@@ -1893,19 +1633,15 @@ const applyPhysicsFromSettings = async (nextParams = {}) => {
   return getEditorControlsState();
 };
 
-const currentMainRenderMode = () =>
-  mainRenderBackend.value === 'vision' ? mainVisionRenderMode.value : 'native';
-
 const getEditorControlsState = () => ({
   available: true,
   sceneId: currentSceneId.value || DEFAULT_SCENE_NAME,
-  visionAvailable: visionAvailable.value,
-  renderMode: currentMainRenderMode(),
+  cameraId: cameraBindingState.value.cameraId,
+  renderMode: mainVisionRenderMode.value,
   renderLabel: mainRenderModeLabel.value,
-  renderModes: mainRenderModeOptions.map((mode) => ({
+  renderModes: visionRenderModes.map((mode) => ({
     ...mode,
-    active: currentMainRenderMode() === mode.value,
-    disabled: mode.backend === 'vision' && !visionAvailable.value,
+    active: mainVisionRenderMode.value === mode.value,
   })),
   viewportUiMode: viewportUiMode.value,
   viewportUiModes: viewportUiModeItems.map((item) => ({
@@ -1913,71 +1649,33 @@ const getEditorControlsState = () => ({
     active: item.mode === viewportUiMode.value,
   })),
   cameraSpeed: Number(cameraSpeed.value),
-  gridEnabled: Boolean(sceneGridEnabled.value),
   physics: getPhysicsSnapshot(),
 });
 
 const broadcastViewportControlsState = () => {
   if (!viewCurrent()) return;
-  appService
-    .crossTabBroadcast('viewport-controls-state', getEditorControlsState())
+  viewportControlsService
+    .publish(getEditorControlsState())
     .catch(() => {});
 };
 
-const handleViewportControlsRequest = async (payload = {}) => {
-  if (!payload || typeof payload !== 'object') {
-    broadcastViewportControlsState();
-    return;
-  }
-
-  if (payload.action === 'setViewportUiMode') {
-    setViewportUiModeFromPanel(payload.mode);
-    return;
-  }
-
-  if (payload.action === 'selectRenderMode') {
-    if (payload.sceneId === getEditorControlsState().sceneId &&
-        mainRenderModeOptions.some((mode) => mode.value === payload.mode &&
-          (mode.backend !== 'vision' || visionAvailable.value))) {
-      await selectMainRenderMode(payload.mode);
-    }
-    broadcastViewportControlsState();
-    return;
-  }
-
-  if (payload.action === 'setCameraSpeed') {
-    setCameraSpeedFromPanel(payload.value);
-    return;
-  }
-
-  if (payload.action === 'setGridEnabled') {
-    await setSceneGridEnabledFromPanel(payload.enabled, payload.sceneId);
-    return;
-  }
-
-  broadcastViewportControlsState();
-};
-
 const registerEditorControls = () => {
-  window[EDITOR_CONTROLS_KEY] = {
-    getState: getEditorControlsState,
-    refreshPhysics: async () => {
-      const loaded = await loadPhysicsParams();
-      if (loaded === false) return false;
-      return getEditorControlsState();
+  unregisterViewportControls = viewportControlsService.provide({
+    snapshot: getEditorControlsState,
+    isCurrent: viewCurrent,
+    actions: {
+      selectRenderMode: payload => {
+        return selectMainRenderMode(payload.mode);
+      },
+      setViewportUiMode: payload => setViewportUiModeFromPanel(payload.mode),
+      setCameraSpeed: payload => setCameraSpeedFromPanel(payload.value),
     },
-    applyPhysics: applyPhysicsFromSettings,
-    selectRenderMode: selectMainRenderMode,
-    setViewportUiMode: setViewportUiModeFromPanel,
-    setCameraSpeed: setCameraSpeedFromPanel,
-    setGridEnabled: setSceneGridEnabledFromPanel,
-  };
+  });
 };
 
 const unregisterEditorControls = () => {
-  if (window[EDITOR_CONTROLS_KEY]?.getState === getEditorControlsState) {
-    delete window[EDITOR_CONTROLS_KEY];
-  }
+  unregisterViewportControls?.();
+  unregisterViewportControls = null;
 };
 
 const onSceneImportProgress = payload => {
@@ -1987,62 +1685,49 @@ watch(() => dockStore.panels.SceneTools?.open, open => {
   if (!open) importProgress.value = null;
 });
 
-const applyCameraPose = (pose = {}) => {
-  const toVector3 = (value) => {
-    if (!isVector3(value)) return null;
-    const next = value.map((item) => Number(item));
-    return next.every((item) => Number.isFinite(item)) ? next : null;
-  };
-
-  const position = toVector3(pose.position);
-  const forward = toVector3(pose.forward);
-  const up = toVector3(pose.up);
-  if (!position || !forward || !up) {
-    return false;
-  }
-
+const onCameraPoseApplied = (result = {}) => {
+  if (!viewCurrent()) return false;
+  const pose = readAppliedCameraPose(result, { archiveSession: environmentArchiveSession.value,
+    sceneId: currentMainSceneId(), cameraId: currentMainCameraId() });
+  if (!pose) return false;
   resetRealtimeCameraInput();
-  cameraState.value = {
-    position,
-    forward,
-    up,
-    fov: Number.isFinite(Number(pose.fov)) ? Number(pose.fov) : cameraState.value.fov,
-  };
-
-  if (Number.isFinite(Number(pose.cameraHandle))) {
-    cameraBindingState.value = {
-      ...cameraBindingState.value,
-      cameraHandle: Number(pose.cameraHandle),
-      cameraId: pose.cameraId ?? cameraBindingState.value.cameraId,
-      cameraName: pose.cameraName ?? cameraBindingState.value.cameraName,
-    };
-  }
-
-  scheduleCameraUpdate();
+  cameraState.value = pose;
   return true;
 };
 
 
 let projectOpenedRefreshRevision = 0;
+let projectOpenedRequestSequence = 0;
 const onProjectOpenedEvent = async (payload = {}) => {
-  const refreshRevision = ++projectOpenedRefreshRevision;
-  const openedSceneRoute = resolveOpenedProjectScene(payload);
-  applyActualProjectChange(payload?.path, { refreshCamera: false });
-
+  if (!viewCurrent()) return;
+  const refreshRevision = ++projectOpenedRequestSequence;
+  let archive = environmentArchiveSession.value, scene = currentSceneId.value;
+  const current = () => viewCurrent() && refreshRevision >= projectOpenedRefreshRevision
+    && archive === environmentArchiveSession.value && scene === currentSceneId.value;
   try {
-    const result = await editorApi.main.onInit();
-    if (!viewCurrent() || refreshRevision !== projectOpenedRefreshRevision) return;
-    currentSceneId.value = resolveOpenedProjectScene(result?.data ?? result)
-      || openedSceneRoute || DEFAULT_SCENE_NAME;
+    const active = await editorApi.scene.read_active();
+    if (!current()) return;
+    const sceneId = typeof active?.scene === 'string' ? active.scene.trim() : '';
+    // A sampled project event can arrive after a newer world has committed.
+    // Only the active native archive may establish this view's binding.
+    if (!payload.archive_session || active?.archive_session !== payload.archive_session || !sceneId) return;
+    projectOpenedRefreshRevision = refreshRevision;
+    environmentArchiveSession.value = active.archive_session;
+    currentSceneId.value = sceneId;
+    archive = active.archive_session;
+    scene = sceneId;
+    applyActualProjectChange(active.project_path, { refreshCamera: false });
+    void pollProjectResourceLoadStatus();
     resetRealtimeCameraInput();
-    const sceneId = currentSceneId.value || openedSceneRoute || DEFAULT_SCENE_NAME;
     await syncSceneCameraBinding(sceneId, { preservePose: false });
-    if (!viewCurrent() || refreshRevision !== projectOpenedRefreshRevision) return;
+    if (!current() || refreshRevision !== projectOpenedRefreshRevision) return;
     syncViewportUiMode();
     scheduleCameraViewportSync();
     broadcastViewportControlsState();
   } catch (error) {
-    logError('Failed to restore editor state after opening project', error);
+    if (current()) {
+      logError('Failed to restore editor state after opening project', error);
+    }
   }
 };
 
@@ -2050,23 +1735,18 @@ onMounted(async () => {
   // A reused CEF page must not inherit camera locks from a previous world.
   // Real active workers are added back by reconcileEditorCameraInputLocks().
   clearKnownEditorCameraInputLocks();
-  const result = await editorApi.main.onInit();
+  const active = await editorApi.scene.read_active();
   if (!viewCurrent()) return;
-  const initData = result?.data ?? result;
-  const openedSceneId = resolveOpenedProjectScene(initData) || DEFAULT_SCENE_NAME;
+  const openedSceneId = typeof active?.scene === 'string' ? active.scene.trim() : '';
+  if (!active?.archive_session || !openedSceneId) return;
+  environmentArchiveSession.value = active.archive_session;
   currentSceneId.value = openedSceneId;
-  if (!await initializeCreativeRenderMode() || !viewCurrent()) return;
+  // Render settings require the observed archive and exact camera identity.
+  // A retired or failed binding must not leave a partially mounted viewport.
+  if (!await syncSceneCameraBinding(openedSceneId) || !viewCurrent()) return;
   await pollProjectResourceLoadStatus();
   if (!viewCurrent()) return;
-  try {
-    const visionResult = unwrapBridgeData(await editorApi.sceneTools.isVisionAvailable());
-    if (!viewCurrent()) return;
-    visionAvailable.value = !!visionResult?.available;
-  } catch (error) {
-    visionAvailable.value = false;
-  }
 
-  if (!viewCurrent()) return;
   // 等待 Vue 渲染 dock 面板（SceneBar/Object 等），确保 eventBus 监听就绪
   await nextTick();
   if (!viewCurrent()) return;
@@ -2075,9 +1755,9 @@ onMounted(async () => {
   if (!viewCurrent()) return;
   syncViewportUiMode();
   scheduleCameraViewportSync();
-  if (typeof ResizeObserver !== 'undefined' && viewportPickSurfaceRef.value) {
+  if (typeof ResizeObserver !== 'undefined' && viewportSurfaceRef.value) {
     cameraViewportResizeObserver = new ResizeObserver(handleViewportLayoutChange);
-    cameraViewportResizeObserver.observe(viewportPickSurfaceRef.value);
+    cameraViewportResizeObserver.observe(viewportSurfaceRef.value);
   }
   await restoreCameraViews(initialSceneId);
   if (!viewCurrent()) return;
@@ -2086,7 +1766,6 @@ onMounted(async () => {
   // current camera handle rather than the camera object that was just destroyed.
   await syncSceneCameraBinding(initialSceneId);
   if (!viewCurrent()) return;
-  if (!await initializeCreativeRenderMode() || !viewCurrent()) return;
   // The CEF window can survive project creation/switching, so discard stale
   // frontend lock reasons using the backend's self-healed runtime truth.
   await reconcileEditorCameraInputLocks();
@@ -2107,23 +1786,18 @@ onMounted(async () => {
   // 跨窗口事件监听：panel / loading / viewport 等 UI 本地通道
   coronaEventBus.on('creative-panel-open', handleCreativePanelOpen);
   coronaEventBus.on('scene-import-progress', onSceneImportProgress);
-  coronaEventBus.on('camera-pose-request', applyCameraPose);
-  coronaEventBus.on('viewport-controls-request', handleViewportControlsRequest);
+  coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
   coronaEventBus.on('node-graph-panel-open-request', handleNodeGraphPanelOpenRequest);
   if (!viewCurrent()) return;
-  projectOpenedCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('project', callback), onProjectOpenedEvent);
+  await subscribeWhileCurrent(callback => getObserverRuntime().observe('project', callback), onProjectOpenedEvent);
   if (!viewCurrent()) return;
   if (!viewCurrent()) return;
-  actorSelectionCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('selection', callback), handleActorSelectionForObjectDock);
+  await subscribeWhileCurrent(callback => getObserverRuntime().observe('selection', callback), handleActorSelectionForObjectDock);
   if (!viewCurrent()) return;
-  actorTransformCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('transform', callback), handleActorTransformForCabbage);
+  await subscribeWhileCurrent(callback => getObserverRuntime().observe('transform', callback), handleActorTransformForCabbage);
   if (!viewCurrent()) return;
-  actorPickResultCallbackToken = await subscribeWhileCurrent(callback => editorApi.scene.observe('actorPickResult', callback), handleActorPickResult);
-  if (!viewCurrent()) return;
-  gizmoPointerResultCallbackToken =
-    await subscribeWhileCurrent(callback => editorApi.scene.observe('viewportGizmoPointerResult', callback), handleViewportGizmoPointerResult);
     if (!viewCurrent()) return;
-  coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
+  coronaEventBus.on('model-node-selection', handleModelNodeSelection);
 
   await syncSceneCameraBinding(initialSceneId);
   if (!viewCurrent()) return;
@@ -2132,7 +1806,7 @@ onMounted(async () => {
   // Subscribe to proactive DeepSeek reviews and the world-scoped assistant context.
   unsubscribeNodeGraphReview = subscribeNodeGraphReviews(handleNodeGraphReview);
   unsubscribeCabbageContext = subscribeCabbageAssistantContext(
-    (snapshot) => cabbageAssistant.hydrateContext(snapshot),
+    cabbageAssistant.hydrateContext,
     { projectScopeId: currentProjectReviewScopeId, emitCurrent: true }
   );
   unsubscribeCabbagePreWarnings = subscribeCabbagePreWarnings(
@@ -2142,13 +1816,19 @@ onMounted(async () => {
   await loadCabbageWorldContext({ reset: true });
   if (!viewCurrent()) return;
   cabbageCandidateTimer = window.setInterval(() => promoteDueCabbageTasks(), 1000);
-  window.addEventListener('cabbage-run-failed', onCabbageRunFailed);
-  window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.addEventListener('storage', onEditorStorageChanged);
+  stopProjectChanged = subscribeProjectChanged(onActiveProjectChanged);
+  stopViewportUiCalibrationMessages = viewportCalibration.subscribe(() => {
+    if (viewportUiMode.value === 'stereo3d') applyViewportUiCalibration();
+  });
+  // Explicit "this page finished mounting" signal for integration probes. Borrowing an
+  // incidental listener as a readiness probe broke a smoke when that feature was deleted.
+  window.__coronaMainPageReady = true;
 });
 
 onUnmounted(() => {
-  viewDisposed = true;
+  window.__coronaMainPageReady = false;
+  sendScriptInput.dispose();
+  viewLifetime.dispose();
   ++cabbageWorldLoadGeneration;
   ++cameraInputLockReconcileToken;
   cameraControls.dispose();
@@ -2166,52 +1846,21 @@ onUnmounted(() => {
   unsubscribeCabbagePreWarnings = null;
   if (cabbageCandidateTimer) window.clearInterval(cabbageCandidateTimer);
   cabbageCandidateTimer = null;
-  window.removeEventListener('cabbage-run-failed', onCabbageRunFailed);
   void cabbageContextService.flush();
-  window.removeEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.removeEventListener('storage', onEditorStorageChanged);
+  stopProjectChanged?.();
+  stopProjectChanged = null;
+  stopViewportUiCalibrationMessages?.();
+  stopViewportUiCalibrationMessages = null;
+  viewportCalibration.dispose();
   closeTutorialSessionChannel();
-  coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
+  coronaEventBus.off('model-node-selection', handleModelNodeSelection);
   coronaEventBus.off('creative-panel-open', handleCreativePanelOpen);
   coronaEventBus.off('scene-import-progress', onSceneImportProgress);
-  coronaEventBus.off('camera-pose-request', applyCameraPose);
-  coronaEventBus.off('viewport-controls-request', handleViewportControlsRequest);
+  coronaEventBus.off('camera-pose-applied', onCameraPoseApplied);
   coronaEventBus.off('node-graph-panel-open-request', handleNodeGraphPanelOpenRequest);
-  if (gizmoClickTimer) window.clearTimeout(gizmoClickTimer);
-  gizmoClickTimer = 0;
-  viewportGizmoController.cancel('cancel');
-  viewportGizmoController.clearTarget();
-  if (actorPickResultCallbackToken) {
-    editorApi.off(actorPickResultCallbackToken).catch((error) => {
-      logError('Failed to unregister actor pick result callback', error);
-    });
-    actorPickResultCallbackToken = null;
-  }
-  if (actorSelectionCallbackToken) {
-    editorApi.off(actorSelectionCallbackToken).catch((error) => {
-      logError('Failed to unregister actor selection callback', error);
-    });
-    actorSelectionCallbackToken = null;
-  }
-  if (gizmoPointerResultCallbackToken) {
-    editorApi.off(gizmoPointerResultCallbackToken).catch((error) => {
-      logError('Failed to unregister viewport gizmo callback', error);
-    });
-    gizmoPointerResultCallbackToken = null;
-  }
-  if (actorTransformCallbackToken) {
-    editorApi.off(actorTransformCallbackToken).catch((error) => {
-      logError('Failed to unregister actor transform callback', error);
-    });
-    actorTransformCallbackToken = null;
-  }
+  if (clickDeferTimer) window.clearTimeout(clickDeferTimer);
+  clickDeferTimer = 0;
   actorTransformBaselines.clear();
-  if (projectOpenedCallbackToken) {
-    editorApi.off(projectOpenedCallbackToken).catch((error) => {
-      logError('Failed to unregister project opened callback', error);
-    });
-    projectOpenedCallbackToken = null;
-  }
   window.removeEventListener('resize', handleViewportLayoutChange);
   window.removeEventListener('blur', handleMainViewportBlur);
   window.removeEventListener('pointercancel', resetRealtimeCameraInput);
@@ -2224,8 +1873,6 @@ onUnmounted(() => {
   }
   cameraViewportResizeObserver?.disconnect?.();
   cameraViewportResizeObserver = null;
-  viewportPickController.dispose();
-  viewportUiPointerController.dispose();
   document.removeEventListener('keydown', handleKeyDown);
   document.removeEventListener('keyup', handleKeyUp);
   document.removeEventListener('mousedown', onMouseDown);
@@ -2236,9 +1883,9 @@ onUnmounted(() => {
 provideCreativePanelState(() => ({
   sceneId: currentMainSceneId(), cameraId: currentMainCameraId(),
   cameraHandle: cameraBindingState.value.cameraHandle,
-  available: !creativeRenderDefaultsBusy.value && Boolean(cameraBindingState.value.cameraHandle),
-  mainRenderBackend: mainRenderBackend.value, mainRenderModeLabel: mainRenderModeLabel.value,
-  mainRenderModeOptions, visionAvailable: visionAvailable.value,
+  available: Boolean(cameraBindingState.value.cameraHandle),
+  mainRenderModeLabel: mainRenderModeLabel.value,
+  mainRenderModeOptions: visionRenderModes,
   mainVisionRenderMode: mainVisionRenderMode.value, mainVisionDenoiser: mainVisionDenoiser.value,
   mainVisionAccumulation: mainVisionAccumulation.value, mainVisionDenoise: mainVisionDenoise.value,
   mainVisionStablePlanes: mainVisionStablePlanes.value,
@@ -2246,35 +1893,32 @@ provideCreativePanelState(() => ({
   mainVisionDenoiserBusy: mainVisionDenoiserBusy.value, mainVisionStablePlanesBusy: mainVisionStablePlanesBusy.value,
   mainVisionAccumulationError: mainVisionAccumulationError.value, mainVisionDenoiseError: mainVisionDenoiseError.value,
   mainVisionDenoiserError: mainVisionDenoiserError.value, mainVisionStablePlanesError: mainVisionStablePlanesError.value,
-  creativeRenderDefaultsBusy: creativeRenderDefaultsBusy.value, creativeRenderDefaultsError: creativeRenderDefaultsError.value,
-  cameraSpeed: cameraSpeed.value, sceneGridEnabled: sceneGridEnabled.value, viewportUiMode: viewportUiMode.value,
-  sceneLightSettings, sceneLightBusy: sceneLightBusy.value,
+  cameraSpeed: cameraSpeed.value, viewportUiMode: viewportUiMode.value,
+  sceneLightSettings: { enabled: sceneLightSettings.enabled, direction: { ...sceneLightSettings.direction } },
+  sceneLightBusy: sceneLightBusy.value,
   physics: getPhysicsSnapshot(),
 }), {
   refreshPhysics: loadPhysicsParams, applyPhysics: applyPhysicsFromSettings,
   selectMainRenderMode, selectMainVisionDenoiser, toggleMainVisionAccumulation,
   toggleMainVisionDenoise, toggleMainVisionStablePlanes, setCameraSpeedFromPanel,
   setSceneLightEnabled: async enabled => {
+    if (!viewCurrent() || !environmentArchiveSession.value) return false;
     sceneLightSettings.enabled = Boolean(enabled);
-    await updateSceneLight();
+    return updateSceneLight();
   },
   setSceneLightDirection: async (axis, value) => {
-    if (!['x', 'y', 'z'].includes(axis) || !Number.isFinite(value)) return;
+    if (!viewCurrent() || !environmentArchiveSession.value) return false;
+    if (!['x', 'y', 'z'].includes(axis) || !Number.isFinite(value)) return false;
     sceneLightSettings.direction[axis] = value;
-    await updateSceneLight(axis);
+    return updateSceneLight(axis);
   },
 }, viewCurrent);
 
 </script>
 
 <style scoped>
-[data-viewport-pick-surface] {
+[data-viewport-surface] {
   touch-action: none;
-}
-
-.viewport-cursor-hidden,
-.viewport-cursor-hidden * {
-  cursor: none !important;
 }
 
 .dock-shortcut-bar {

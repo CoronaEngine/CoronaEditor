@@ -1,13 +1,13 @@
 <?xml version='1.0' encoding='utf-8'?>
 <CoronaBlocksDocument schemaVersion="1" documentPurpose="internal-ai-node-graph-contract" contractVersion="5" updatedAt="2026-07-31">
-  <InternalAiContract catalogLocked="true" visualGraphIsSourceOfTruth="true" pythonProducedByEngine="true">
+  <InternalAiContract catalogLocked="true" visualGraphIsSourceOfTruth="true">
     <Purpose lang="zh-CN">这是 CoronaEngine 包菜答疑使用的项目级节点积木能力与生成合同。宿主会提供用户指令、当前世界上下文、完整现有节点图和本文档；AI 只能返回完整、可见、可校验的 JSON 节点图。</Purpose>
     <Purpose lang="en-US">Project-global node graph capability and generation contract used by Cabbage Q&amp;A. The host sends the user instruction, current world context, complete current graph, and this file; the model may return only a complete visible JSON node graph.</Purpose>
     <FixedTarget targetId="node_graph:project:global" targetType="project" scriptKind="node_graph" actorBinding="none" />
     <SupportedOperations values="create extend edit delete" queryRoute="node_graph.review.chat.start" />
     <SourceOfTruth>Nodes, edges, Blockly workspaces, Boolean edge conditions, global data blocks, and node x/y layout are the complete visible logic source. The model must not hide gameplay in text or code.</SourceOfTruth>
-    <NoPythonFromModel>The model must not produce Python. After validation and atomic application, CoronaEngine calls nodeGraphToCode on the visible workspace and saves the compiled Python itself.</NoPythonFromModel>
-    <HostApplicationApi function="applyGeneratedNodeGraph" accepts="JSON object" atomic="true" staleResponseRejected="true">The host validates and compiles the complete result before changing the editor. Invalid, stale, cancelled, or cross-world results leave the current project graph unchanged.</HostApplicationApi>
+    <NoPythonFromModel>The model must not produce Python. After validation and atomic application, CoronaEngine saves the visible node graph itself.</NoPythonFromModel>
+    <HostApplicationApi function="applyGeneratedNodeGraph" accepts="JSON object" atomic="true" staleResponseRejected="true">The host validates and applies the complete result before changing the editor. Invalid, stale, cancelled, or cross-world results leave the current project graph unchanged.</HostApplicationApi>
   </InternalAiContract>
   <HostInputContract>
     <RequestIdentity required="true" fields="requestId targetId projectScopeId baseGraphRevision operation" />
@@ -71,26 +71,26 @@
     <EdgeConditionRule index="3">Conditional flow uses logic_compare, logic_operation, logic_negate, input detection, collision, raycast, region, distance, variable, score, lives, or countdown Boolean combinations.</EdgeConditionRule>
     <EdgeConditionRule index="4">Number, text, coordinate, distance, score, and lives blocks are not valid outer conditions; connect them to a comparison block.</EdgeConditionRule>
     <ObjectTargetRule index="1">Project-global object actions must identify a real scene object or tag. Prefer the Catalog object_reference output connected to OBJECT value inputs when available.</ObjectTargetRule>
-    <ObjectTargetRule index="2">Do not leave movement, rotation, physics, collision, camera-follow, damage, spawn ownership, or deletion actions without a concrete target.</ObjectTargetRule>
+    <ObjectTargetRule index="2">Do not leave movement, rotation, physics, collision, damage, spawn ownership, or deletion actions without a concrete target.</ObjectTargetRule>
     <ObjectTargetRule index="3">Do not serialize placeholder actor names such as object, actor, target, TODO, unknown, empty string, or arbitrary names absent from RuntimeContext.</ObjectTargetRule>
     <ObjectTargetRule index="4">Every statically resolvable object_reference must resolve to an exact RuntimeContext actor name. If the referenced object does not exist, the result is invalid and must be corrected before return.</ObjectTargetRule>
     <GameplaySafetyRule index="1">Repeated shooting, spawning, damage, audio, or expensive raycast logic inside active loops requires a cooldown, wait, edge-trigger, or equivalent rate limit.</GameplaySafetyRule>
     <GameplaySafetyRule index="2">Variables used by win, loss, lives, score, layer, checkpoint, wave, or objective conditions must be initialized and updated on reachable paths.</GameplaySafetyRule>
-    <GameplaySafetyRule index="3">Movement and camera logic must target real RuntimeContext objects and use compatible first-person, third-person, orbit, follow, or free-camera behavior.</GameplaySafetyRule>
+    <GameplaySafetyRule index="3">Movement logic must target real RuntimeContext objects and use compatible first-person or third-person movement behavior.</GameplaySafetyRule>
     <GameplaySafetyRule index="4">Use collision, raycast, region, distance, ground, and tag detection blocks for 3D interactions rather than inventing unsupported physics behavior.</GameplaySafetyRule>
   </GenerationRules>
   <ProjectObjectBindingRules fixedTargetActorBinding="none">
     <Rule index="1">The project-global graph has no implicit current actor. Every newly generated single-object action must bind a concrete RuntimeContext object through its exact NAME field or an OBJECT value input.</Rule>
     <Rule index="2">When a block exposes an OBJECT value input, connect object_reference. Set object_reference.OBJECT to an exact current-scene object option; use OBJECT=__manual__ with MANUAL only for a runtime-created object name that is explicitly established by reachable logic.</Rule>
-    <Rule index="3">When a project-safe block exposes a direct NAME, PLAYER, BALL, PADDLE, CAMERA, TARGET, or similar object field instead of OBJECT, copy an exact object name from RuntimeContext or a valid runtime-created name from ExistingGraph.</Rule>
+    <Rule index="3">When a project-safe block exposes a direct NAME, PLAYER, BALL, PADDLE, TARGET, or similar object field instead of OBJECT, copy an exact object name from RuntimeContext or a valid runtime-created name from ExistingGraph.</Rule>
     <Rule index="4">Never emit empty object names, __none__, default sample names, translated object names, or placeholders such as Actor, Object, Player, Target, TODO, and unknown unless that exact name exists in RuntimeContext.</Rule>
-    <Rule index="5">Blocks that cooperate on one controlled object, such as movement, jump, camera follow, health, collision response, and checkpoint restore, must use the same exact object binding unless the user explicitly requests different objects.</Rule>
+    <Rule index="5">Blocks that cooperate on one controlled object, such as movement, jump, health, collision response, and checkpoint restore, must use the same exact object binding unless the user explicitly requests different objects.</Rule>
     <Rule index="6">Use tags only for groups whose real tag is present in RuntimeContext or ExistingGraph. Do not replace a unique object request with a tag-wide action.</Rule>
     <Rule index="7">Do not introduce projectUsage=actor-context blocks into this fixed project-global graph. They require an implicit actor that this target does not provide; choose a project-safe explicit-object or tag-based alternative instead.</Rule>
   </ProjectObjectBindingRules>
   <NodeLifecycleRootRules>
     <Rule index="1">For newly generated state-node logic, top-level execution roots must be node_when_enter, node_while_active, or node_when_exit. Put executable statements under the root's DO input; never leave a statement block as an orphan top-level root.</Rule>
-    <Rule index="2">Use node_when_enter for one-time initialization, camera setup, initial placement, variable initialization, initial spawning, and audio start.</Rule>
+    <Rule index="2">Use node_when_enter for one-time initialization, initial placement, variable initialization, initial spawning, and audio start.</Rule>
     <Rule index="3">Use node_while_active for repeated input polling, movement, physics stepping, enemy updates, collision or raycast checks, cooldown checks, and other per-update gameplay.</Rule>
     <Rule index="4">Use node_when_exit only for cleanup, stopping temporary effects or audio, and state hand-off work that must happen once.</Rule>
     <Rule index="5">Generate at most one root of each lifecycle type per node. Combine actions through next.block under the same DO chain rather than creating duplicate lifecycle roots.</Rule>
@@ -117,7 +117,6 @@
     <Capability name="object-removal" keywords="destroy remove delete recycle despawn">Remove, recycle, or deactivate a real scene actor.</Capability>
     <Capability name="visibility" keywords="show hide visible invisible visibility">Show or hide a real scene actor.</Capability>
     <Capability name="rotation" keywords="rotate rotation spin angle yaw pitch roll">Rotate one actor or a tag-addressed actor group.</Capability>
-    <Capability name="camera-follow" keywords="camera follow orbit first person third person track">Bind a camera behavior to an exact real scene actor.</Capability>
     <Capability name="timer" keywords="timer wait delay cooldown duration countdown">Time-based waiting, cooldown, or duration logic.</Capability>
     <Capability name="state" keywords="variable state value initialize store update">Variables and persistent project node-graph state.</Capability>
     <Capability name="multi-object" keywords="multiple objects actors group tag all every">Operate on multiple real scene actors, normally through a real shared tag.</Capability>
@@ -127,8 +126,7 @@
     <Rule index="1">For follow, attraction, pursuit, or other dynamic actor-to-actor movement, each requested movement axis must depend on the live coordinate of the specified source actor.</Rule>
     <Rule index="2">Fixed world coordinates or unrelated numeric constants do not satisfy a dynamic actor relation.</Rule>
     <Rule index="3">A distance condition must contain both requested actors in the same Boolean condition and must use live coordinates for the compared position.</Rule>
-    <Rule index="4">A camera follow, orbit, or first-person block must bind NAME to the exact real actor requested by the user, independently from attraction or movement source roles.</Rule>
-    <Rule index="5">A tag-wide operation may cover multiple targets only when RuntimeContext proves that every requested target shares that exact tag.</Rule>
+    <Rule index="4">A tag-wide operation may cover multiple targets only when RuntimeContext proves that every requested target shares that exact tag.</Rule>
   </DynamicActorRelationRules>
   <MacroEdgeSerializationRules machineReadable="true">
     <EdgeShape requiredFields="id name source target conditionWorkspace" sourceFields="nodeId side index" targetFields="nodeId side index">{"id":"...","name":"...","source":{"nodeId":"...","side":"right","index":0},"target":{"nodeId":"...","side":"left","index":0},"conditionWorkspace":{}}</EdgeShape>
@@ -145,7 +143,7 @@
   </ContractRepairRules>
   <BlockSelectionPriority>
     <Priority rank="1">Use recommended=true and projectUsage=project-safe blocks that express the user's requested behavior directly.</Priority>
-    <Priority rank="2">For single-object WASD, jump, first-person, third-person, camera follow, or common gameplay behavior, prefer the dedicated project-safe template whose fields explicitly name the object.</Priority>
+    <Priority rank="2">For single-object WASD, jump, first-person, third-person, or common gameplay behavior, prefer the dedicated project-safe template whose fields explicitly name the object.</Priority>
     <Priority rank="3">For generic transforms and movement blocks with an OBJECT input, connect object_reference rather than relying on an implicit actor.</Priority>
     <Priority rank="4">Use tag-based blocks only when the user requests a group or RuntimeContext confirms a real tag shared by multiple objects.</Priority>
     <Avoid>Do not choose projectUsage=actor-context, recommended=false legacy blocks when an equivalent project-safe explicit-object block exists.</Avoid>
@@ -153,7 +151,7 @@
   </BlockSelectionPriority>
   <SafeCompositionPatterns>
     <Pattern name="SingleObjectWasdAndJump">In one reachable node_while_active DO chain, use object_third_person_move followed by object_arcade_jump. Bind both NAME fields to the same exact RuntimeContext object. Do not add camera, score, lives, combat, or win/lose logic unless requested.</Pattern>
-    <Pattern name="FirstPersonControl">In node_when_enter configure camera_first_person_follow for the controlled object, then in node_while_active use object_first_person_move and optional object_arcade_jump with the same object name. Use only a real obstacle tag; if no obstacle tag exists, do not invent one.</Pattern>
+    <Pattern name="FirstPersonControl">In node_while_active use object_first_person_move and optional object_arcade_jump with the same object name. Use only a real obstacle tag; if no obstacle tag exists, do not invent one.</Pattern>
     <Pattern name="RateLimitedShooting">Gate mouse or key input with control_cooldown_ready or an equivalent edge trigger, perform the raycast and hit action, then consume or start the cooldown. Never fire, damage, spawn, or play audio every active update without a rate limit.</Pattern>
     <Pattern name="RateLimitedSpawning">Any spawn or object-generation action reachable from node_while_active must be guarded by control_wait, control_cooldown_ready, control_start_cooldown, a one-shot input edge, or a state transition.</Pattern>
     <Pattern name="ProgressVariable">Initialize score, lives, floor, wave, checkpoint, or objective data on a reachable enter path, update the same variable on a reachable gameplay path, and compare that same variable in win or lose transitions.</Pattern>
@@ -161,21 +159,20 @@
   </SafeCompositionPatterns>
   <ThreeDDemoCompositionPatterns>
     <Pattern name="StateMachine">Use start for initialization, one or more custom nodes for active gameplay, and end nodes for win and lose. Give every transition a visible Boolean condition.</Pattern>
-    <Pattern name="Initialization">In node_when_enter, initialize score/lives/global data, configure camera, spawn or place objects, set physics, and start audio.</Pattern>
+    <Pattern name="Initialization">In node_when_enter, initialize score/lives/global data, spawn or place objects, set physics, and start audio.</Pattern>
     <Pattern name="GameplayLoop">In node_while_active, run player movement, enemy behavior, collision/raycast actions, cooldown checks, scoring, life changes, recycling, and area logic.</Pattern>
     <Pattern name="ObjectAddressing">Use object-name blocks for unique objects and tag-based blocks for groups. Names and tags must match RuntimeContext.</Pattern>
     <Pattern name="RandomMovement">Combine math_random_int or math_random_float with object_set_tag_velocity_axis, object_set_random_position, object_scatter_tag, or timed state changes.</Pattern>
     <Pattern name="EnemyBehavior">Use combat_enemy_chase_tag for pursuit, combat_enemy_contact_damage for contact attacks, and combat_melee_attack or raycast blocks for player attacks.</Pattern>
-    <Pattern name="CameraAndControl">Choose first-person, third-person, orbit, or follow camera blocks and pair them with the corresponding movement template and input checks.</Pattern>
     <Pattern name="PhysicsAndDetection">Combine velocity, gravity, impulse, collision, ground, raycast, region, and distance blocks. Use Boolean detection blocks on transition edges.</Pattern>
     <Pattern name="ProgressAndRules">Use score, lives, countdown, cooldown, checkpoints, object counts, and variables to make explicit win, lose, wave, or objective conditions.</Pattern>
   </ThreeDDemoCompositionPatterns>
   <HostValidationPipeline>
     <Step index="1">Validate schemaVersion, request identity, fixed targetId, projectScopeId, baseGraphRevision, operation, workspace shape, IDs, finite positions, node types, and edge endpoints.</Step>
     <Step index="2">Validate every serialized block against Catalog type, fields, inputs, dropdown options, connection shape, and output type.</Step>
-    <Step index="3">Validate exactly one start node, graph reachability, global workspace roots, and one Boolean condition block per edge.</Step>
-    <Step index="4">Deserialize candidate Blockly workspaces and run validateNodeGraph and nodeGraphToCode before changing the visible graph.</Step>
-    <Step index="5">Reject stale or cross-world responses, then apply atomically to the mounted project-global editor and save only after successful compilation; otherwise restore the previous graph.</Step>
+    <Step index="3">Structural checks cover exactly one start node and valid node/edge IDs, endpoints, and ports (the rules validateNodeGraph enforces). Graph reachability, global workspace roots, and per-edge Boolean condition blocks are not validated.</Step>
+    <Step index="4">Validate the complete candidate node graph with validateNodeGraph before changing the visible graph.</Step>
+    <Step index="5">Reject stale or cross-world responses, then apply atomically to the mounted project-global editor and save only after successful validation; otherwise restore the previous graph.</Step>
   </HostValidationPipeline>
   <GenerationScopingRules>
     <Rule index="1">Implement only the capabilities explicitly requested by UserInstruction. A request to add object controls is not permission to add score, lives, combat, enemies, win, lose, or unrelated states.</Rule>
@@ -219,7 +216,7 @@
     "globalVariablesWorkspace": {}
   }
 }</ExampleResult>
-  <Catalog generatedFrom="editor/Frontend/src/blockly/configs/toolboxConfig.js and registered Blockly definitions" blockCount="259" locked="true">
+  <Catalog generatedFrom="editor/Frontend/src/blockly/configs/toolboxConfig.js and registered Blockly definitions" blockCount="249" locked="true">
     <CatalogRules>
       <Rule>AI must preserve this Catalog and may use only listed Block type, Field name, Input name, check type, and dropdown value combinations.</Rule>
       <Rule>projectUsage=project-safe means suitable for the unbound project graph. projectUsage=actor-context means the block expects a current actor context and should normally be avoided here.</Rule>
@@ -231,7 +228,6 @@
       <Group category="控制" types="control_wait control_if control_else control_cooldown_ready control_start_cooldown" />
       <Group category="条件" types="logic_boolean logic_compare logic_operation logic_negate math_number math_arithmetic variable_get variable_exists detect_object_exists detect_object_not_exists detect_keyboard1 detect_keyboard0 detect_mouse1 detect_mouse0 detect_mouse_x_ratio detect_inside_axis detect_inside_box detect_position_near detect_raycast detect_raycast_hit_tag ui_countdown_finished ui_score ui_lives" />
       <Group category="运动" types="object_set_position object_move_direction object_get_x object_get_y object_get_z object_move_tag" />
-      <Group category="摄像机" types="camera_follow_object camera_third_person_orbit camera_first_person_follow camera_raycast" />
       <Group category="侦测" types="detect_crossed_x_once detect_crossed_z_once detect_mouse_pick_object detect_mouse_pick_hit_tag" />
       <Group category="界面" types="ui_set_score ui_add_score ui_set_lives ui_game_win ui_game_over" />
       <Group category="音效" types="audio_play" />
@@ -276,7 +272,7 @@
       <Block type="node_when_enter" category="事件" shape="definition" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="当进入当前节点时 执行 …" aiUse="Lifecycle root for one-time initialization when a macro node becomes active.">
         <Input name="DO" kind="statement" check="" />
       </Block>
-      <Block type="node_while_active" category="事件" shape="definition" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="当前节点持续时 执行 …" aiUse="Lifecycle root for continuous per-update logic; place dynamic movement, attraction, rotation, and camera updates under DO.">
+      <Block type="node_while_active" category="事件" shape="definition" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="当前节点持续时 执行 …" aiUse="Lifecycle root for continuous per-update logic; place dynamic movement, attraction, and rotation under DO.">
         <Input name="DO" kind="statement" check="" />
       </Block>
       <Block type="node_when_exit" category="事件" shape="definition" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="当离开当前节点时 执行 …" aiUse="Lifecycle root for cleanup performed when a macro node stops being active.">
@@ -655,35 +651,6 @@
         <Input name="NAME" kind="value" check="String" />
         <Field name="NAME_TEXT" kind="string" defaultJson="&quot;&quot;" inputOwner="NAME" />
       </Block>
-      <Block type="camera_lock_mouse" category="摄像机" shape="statement" projectUsage="project-safe" recommended="false" outputCheck="" dynamic="false" label="锁定鼠标" capabilities="camera-follow" />
-      <Block type="camera_unlock_mouse" category="摄像机" shape="statement" projectUsage="project-safe" recommended="false" outputCheck="" dynamic="false" label="解锁鼠标" capabilities="camera-follow" />
-      <Block type="camera_mouse_dx" category="摄像机" shape="output" projectUsage="project-safe" recommended="false" outputCheck="Number" dynamic="false" label="鼠标移动 X" />
-      <Block type="camera_mouse_dy" category="摄像机" shape="output" projectUsage="project-safe" recommended="false" outputCheck="Number" dynamic="false" label="鼠标移动 Y" />
-      <Block type="camera_set_fov" category="摄像机" shape="statement" projectUsage="project-safe" recommended="false" outputCheck="" dynamic="false" label="视野设为 75 度">
-        <Field name="FOV" kind="number" defaultJson="75" inputOwner="" />
-      </Block>
-      <Block type="camera_follow_object" category="摄像机" shape="statement" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="摄像机跟随对象  偏移 X 0 Y 5 Z -10" capabilities="camera-follow" aiUse="NAME must be the exact real actor that the user requested the camera to follow.">
-        <Field name="NAME" kind="string" defaultJson="&quot;&quot;" inputOwner="" />
-        <Field name="OX" kind="number" defaultJson="0" inputOwner="" />
-        <Field name="OY" kind="number" defaultJson="5" inputOwner="" />
-        <Field name="OZ" kind="number" defaultJson="-10" inputOwner="" />
-      </Block>
-      <Block type="camera_third_person_orbit" category="摄像机" shape="statement" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="第三人称摄像机跟随 CoinHero 距离 7 高度 2.4 鼠标灵敏度 0.18" capabilities="camera-follow" aiUse="NAME must be the exact real actor used as the third-person orbit target.">
-        <Field name="NAME" kind="string" defaultJson="&quot;CoinHero&quot;" inputOwner="" />
-        <Field name="DISTANCE" kind="number" defaultJson="7" inputOwner="" />
-        <Field name="HEIGHT" kind="number" defaultJson="2.4" inputOwner="" />
-        <Field name="SENSITIVITY" kind="number" defaultJson="0.18" inputOwner="" />
-      </Block>
-      <Block type="camera_first_person_follow" category="摄像机" shape="statement" projectUsage="project-safe" recommended="true" outputCheck="" dynamic="false" label="第一人称摄像机跟随 FighterPlayer 高度 1.55 灵敏度 0.16 武器 Sword" capabilities="camera-follow" aiUse="NAME must be the exact real actor used as the first-person follow target.">
-        <Field name="NAME" kind="string" defaultJson="&quot;FighterPlayer&quot;" inputOwner="" />
-        <Field name="HEIGHT" kind="number" defaultJson="1.55" inputOwner="" />
-        <Field name="SENSITIVITY" kind="number" defaultJson="0.16" inputOwner="" />
-        <Field name="WEAPON" kind="string" defaultJson="&quot;Sword&quot;" inputOwner="" />
-      </Block>
-      <Block type="camera_raycast" category="摄像机" shape="output" projectUsage="project-safe" recommended="true" outputCheck="Boolean" dynamic="false" label="从摄像机发射射线 距离 100 命中？">
-        <Field name="MAX_DIST" kind="number" defaultJson="100" inputOwner="" />
-      </Block>
-      <Block type="camera_raycast_object" category="摄像机" shape="output" projectUsage="project-safe" recommended="false" outputCheck="" dynamic="false" label="摄像机射线命中的对象" />
       <Block type="appearance_cartoonSet" category="外观" shape="statement" projectUsage="actor-context" recommended="false" outputCheck="" dynamic="false" label="换成 0 动画">
         <Field name="INDEX" kind="number" defaultJson="0" inputOwner="" />
       </Block>

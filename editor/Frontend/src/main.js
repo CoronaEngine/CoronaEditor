@@ -2,6 +2,7 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
 import { initializeAiSession } from './services/aiSessionService.js';
+import { getObserverRuntime, startObserverRuntime } from './api/observerRuntime.js';
 import Router from './router/index.js';
 import { i18n, setupLocaleSync } from './i18n/index.js';
 import { setupDomTranslation } from './i18n/domTranslator.js';
@@ -14,6 +15,17 @@ import './style.css';
 // `tests/python/test_frontend_panel_lazy_loading.py` pins this.
 
 initializeAiSession();
+// Explicit bootstrap: the observer runtime owns the unique scene read chain
+// and its DOM listeners (visibilitychange/pagehide/pageshow). Importing the
+// facade or the runtime registers nothing until this start.
+startObserverRuntime();
+
+// Instrumentation handle. The packaged integration smokes (scene pull / view
+// lifetime) patch observe/off here to hold native replies; it is the same
+// singleton every view uses, and constructing it has no listener side effects.
+// The window handle is required because minification drops unused entry exports.
+export const observerRuntime = getObserverRuntime();
+if (typeof window !== 'undefined') window.__coronaObserverRuntime = observerRuntime;
 
 const app = createApp(App);
 app.use(createPinia());
@@ -41,12 +53,16 @@ app.directive('click-outside', {
     // 缓存到 el 上,unmounted 时移除
     el.__clickOutsideHandler__ = handler;
     // 延迟一帧再绑定,避免与触发打开的 click 事件重叠导致立即关闭
-    setTimeout(() => {
+    el.__clickOutsideTimer__ = setTimeout(() => {
+      if (el.__clickOutsideHandler__ !== handler) return;
+      el.__clickOutsideTimer__ = null;
       document.addEventListener('mousedown', handler, true);
       document.addEventListener('touchstart', handler, true);
     }, 0);
   },
   unmounted(el) {
+    clearTimeout(el.__clickOutsideTimer__);
+    el.__clickOutsideTimer__ = null;
     const handler = el.__clickOutsideHandler__;
     if (handler) {
       document.removeEventListener('mousedown', handler, true);

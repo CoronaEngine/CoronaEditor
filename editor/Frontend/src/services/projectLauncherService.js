@@ -5,15 +5,13 @@ import { appService } from './appService.js';
 import { editorApi } from '../api/editorApi.js';
 import { worldModeService, worldModeState } from './worldModeService.js';
 import { drainWorldSession, withWorldTimeout } from './worldSessionLifecycle.js';
-import lanchat from '../stores/lanchat.js';
+import { publishProjectChanged } from './projectMessages.js';
 
 let projectOpenQueue = Promise.resolve();
 let selectionVersion = 0;
 let runtimeCleanupRequired = false;
-const pendingWorldSaves = new Set();
 const superseded = () => ({ ok: false, status: 'superseded' });
-export const projectOpenResult = (result) => result?.data ?? result;
-export const isProjectOpenSuperseded = (result) => projectOpenResult(result)?.status === 'superseded';
+export const isProjectOpenSuperseded = (result) => result?.status === 'superseded';
 
 export const resolveOpenedProjectScene = (payload = {}) => {
   const route = payload?.scene?.path;
@@ -46,56 +44,27 @@ function worldRuntimeCleanupError(kind, result) {
 }
 
 // Finish restoring the OLD scene before native open replaces it. Never run a
-// stop/restore against the new story scene, and fail closed if workers persist.
+// stop/restore against the new scene, and fail closed if workers persist.
 export async function stopWorldRuntimeBeforeOpen(api = editorApi) {
-  const reply = await api.scripts.getStatus();
-  const status = reply.data ?? reply;
-  if (!status.runId || !(status.threadAlive || status.snapshotCaptured || status.inputLocked)) return;
-  const response = await api.scripts.stop(status.runId, true);
-  const script = response.data ?? response;
-  // restored=false is normal when no script ever ran or a prior stop already
-  // consumed the snapshot. Only live work, retained snapshots, and real errors block opening.
-  if (['error', 'starting', 'running', 'stopping'].includes(script?.status)
-    || script?.threadAlive || script?.pendingThreads?.length || script?.snapshotCaptured
-    || ['error', 'restoring'].includes(script?.restoreStatus) || script?.restoreError) {
-    throw worldRuntimeCleanupError('脚本', script);
-  }
+  // The script runtime is gone: no script run can survive a world switch.
 }
 
 export const projectLauncherService = {
-  getDefaultProjectPath: () => editorApi.project.getDefaultProjectPath(),
-  browseFolder: (default_path) => editorApi.project.browseFolder(default_path),
-  validatePortableScene: (payload = {}) => editorApi.project.validatePortableScene(payload),
-  importPortableAsset: (payload = {}) => editorApi.project.importPortableAsset(payload),
-  cleanupPortableSceneAssets: (payload = {}) =>
-    editorApi.project.cleanupPortableSceneAssets(payload),
-  openProjectFile: () => editorApi.project.openProjectFile(),
-  createProject: (projectData) => editorApi.project.createProject(projectData),
-  createWorldProject: (worldData) => editorApi.project.createWorldProject(worldData),
-  createMultiplayerProject: (projectData) =>
-    editorApi.project.createMultiplayerProject(projectData),
-  openProject: (projectPath, options = {}) => {
+  open_project: (projectPath, options = {}) => {
     // Selection ownership starts at submission, NOT when the native queue runs.
     const selection = ++selectionVersion;
     const current = () => selection === selectionVersion;
-    runtimeCleanupRequired ||= worldModeState.mode === 'creative';
-    const saveOldWorld = window.__coronaNodeGraphFlushSave;
-    if (saveOldWorld) pendingWorldSaves.add(saveOldWorld);
+    runtimeCleanupRequired ||= worldModeState.status === 'ready';
     const token = worldModeService.beginOpen(projectPath, { newProject: options.newProject === true });
     const operation = projectOpenQueue.catch(() => {}).then(async () => {
       if (!current()) return superseded();
       try {
-        // Fail closed: never restore/save an old world after replacing its scene.
-        for (const save of pendingWorldSaves) {
-          await withWorldTimeout(save(), '保存旧世界');
-          pendingWorldSaves.delete(save);
-        }
         await nextTick();
-        if (typeof window.coronaBridge?.dockCommand === 'function') {
+        if (editorApi.window.hasWindowBindings()) {
           await appService.setEditorUiEnabled(false);
         }
         await drainWorldSession();
-        await withWorldTimeout(lanchat.finishWorldSession(), '关闭旧世界聊天室');
+        await withWorldTimeout(editorApi.network.stop_session(), '关闭旧世界网络会话');
         if (runtimeCleanupRequired) {
           await withWorldTimeout(stopWorldRuntimeBeforeOpen(), '停止旧世界运行');
           runtimeCleanupRequired = false;
@@ -103,9 +72,9 @@ export const projectLauncherService = {
         if (!current()) return superseded();
         const loadPolicy = options.loadPolicy || options.load_policy || 'prompt';
         // Native scene replacement is serialized even if this selection becomes stale.
-        const result = await editorApi.project.openProject(projectPath, { load_policy: loadPolicy });
+        const result = await editorApi.project.open_project(projectPath, { load_policy: loadPolicy });
         if (!current()) return superseded();
-        const opened = projectOpenResult(result);
+        const opened = result;
         const activeProjectPath = opened?.path || projectPath;
         if (!opened?.ok) {
           worldModeService.fail(new Error(opened?.message || '打开世界失败'));
@@ -113,10 +82,7 @@ export const projectLauncherService = {
         }
         const session = await worldModeService.resolve(activeProjectPath, { force: true });
         if (!current() || !session) return superseded();
-        window.localStorage?.setItem('corona.activeProjectPath', activeProjectPath);
-        window.dispatchEvent(new CustomEvent('corona-active-project-changed', {
-          detail: { projectPath: activeProjectPath },
-        }));
+        await publishProjectChanged(activeProjectPath);
         return result;
       } catch (error) {
         if (!current()) return superseded();
@@ -129,7 +95,4 @@ export const projectLauncherService = {
     projectOpenQueue = operation;
     return operation;
   },
-  getAppVersion: () => editorApi.project.getAppVersion(),
-  getProjectLoadStatus: () => editorApi.project.getProjectLoadStatus(),
-  getRecentProjects: () => editorApi.project.getRecentProjects(),
 };

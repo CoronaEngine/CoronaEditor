@@ -56,7 +56,7 @@
         <div class="property-row property-row-wide">
           <label>模型资源</label>
           <input :value="actor.modelPath" type="text" readonly placeholder="未设置模型资源" />
-          <button type="button" class="inline-button" @click="selectModelFile">浏览</button>
+          <button type="button" class="inline-button" @click="select_model_file">浏览</button>
         </div>
       </section>
 
@@ -86,20 +86,6 @@
               />
             </label>
           </div>
-        </div>
-      </section>
-
-      <section class="property-section" data-assistant-title="摄像机跟随" data-assistant-description="启用后模型会按照偏移值跟随编辑器或游戏摄像机。">
-        <div class="section-title section-title-row">
-          <span>摄像机跟随</span>
-          <label class="switch-label"><input v-model="actor.cameraLock.enabled" type="checkbox" @change="updateCameraLock" />启用</label>
-        </div>
-        <div v-if="actor.cameraLock.enabled" class="vector-group">
-          <span>位置偏移</span>
-          <label v-for="axis in axes" :key="axis" :class="`axis-${axis}`">
-            <b>{{ axis.toUpperCase() }}</b>
-            <input v-model.number="actor.cameraLock.position[axis]" type="number" step="0.1" @change="updateCameraLockOffset" />
-          </label>
         </div>
       </section>
 
@@ -275,11 +261,14 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
+const viewLifetime = createViewLifetime();
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
 import IkBoneSelect from '@/components/ui/IkBoneSelect.vue';
 import { useErrorHandler } from '@/composables/useErrorHandler.js';
 import { editorApi } from '@/api/editorApi.js';
+import { getObserverRuntime } from '@/api/observerRuntime.js';
 import { DEFAULT_SCENE_NAME } from '@/utils/constants.js';
 import { cabbageContextService } from '@/services/cabbageAssistantContextService.js';
 import { createIkEditorController, createIkEditorState, makeIkFoot, isAutomaticIkFoot, ikFootStatus, ikBoneOptions, ikBoneError } from '@/utils/ikEditorController.js';
@@ -328,7 +317,7 @@ const saving = ref(false);
 
 // The controller binds reads and serialized writes to one actor selection.
 const ikState = reactive(createIkEditorState());
-const ikController = createIkEditorController(editorApi.sceneTools, ikState);
+const ikController = createIkEditorController(editorApi.scene, ikState);
 
 function addFoot() {
   ikState.feet.push(makeIkFoot());
@@ -350,9 +339,17 @@ const aliasDraft = ref('');
 const aliasSaving = ref(false);
 const aliasError = ref('');
 const placeholderRebinding = ref(false);
-let selectionToken = null;
-let transformToken = null;
 let loadSequence = 0;
+let renderSpaceRevision = 0;
+let bodyTypeRevision = 0;
+// Selection identity and view retirement have different responsibilities.
+function actorOperation() {
+  const scene = selectedSceneName.value, name = selectedActorName.value;
+  const guid = actor.actorGuid, session = archiveSession.value, sequence = loadSequence;
+  return { scene, name, guid, session, current: () => viewLifetime.current() && sequence === loadSequence
+    && scene === selectedSceneName.value && session === archiveSession.value
+    && (guid ? guid === actor.actorGuid : name === selectedActorName.value) };
+}
 const updateTimers = new Map();
 const pendingTransformUpdates = new Map();
 let transformFrameId = null;
@@ -387,13 +384,8 @@ const actor = reactive({
     linearLock: [false, false, false],
     angularLock: [false, false, false],
   },
-  cameraLock: {
-    enabled: false,
-    position: { x: 0, y: 0, z: 2 },
-  },
 });
 
-const unwrap = (value) => value?.data ?? value ?? {};
 const aliasDirty = computed(() => aliasDraft.value.trim() !== actor.name);
 const normalizeBodyType = (value) => {
   const candidate = String(value ?? '').trim().toLowerCase();
@@ -438,21 +430,28 @@ function vectorChanged(previous, next) {
 }
 
 async function loadActor(sceneName, actorName, session, actorGuid) {
-  if (!sceneName || !actorName) return;
+  if (!sceneName || !actorName || !session || !viewLifetime.current()) return;
   const sequence = ++loadSequence;
+  saving.value = false;
+  aliasSaving.value = false;
+  placeholderRebinding.value = false;
   loading.value = true;
-  archiveSession.value = '';
+  archiveSession.value = session;
   selectedSceneName.value = sceneName;
   selectedActorName.value = actorName;
+  actor.actorGuid = '';
+  const current = () => viewLifetime.current() && sequence === loadSequence
+    && selectedSceneName.value === sceneName && selectedActorName.value === actorName
+    && archiveSession.value === session;
   ikController.clear();
   try {
-    const data = unwrap(await editorApi.scene.getActor(sceneName, actorGuid || actorName, session));
-    if (sequence !== loadSequence || selectedActorName.value !== actorName) return;
+    const data = await editorApi.scene.read_actor_properties(sceneName, actorGuid || actorName, { archive_session: session });
+    if (!current() || data?.archive_session !== session || data?.scene !== sceneName) return;
     if (!data || data.status === 'error') throw new Error(data?.message || '无法读取对象属性');
     archiveSession.value = data.archive_session || '';
     actor.name = String(data.name || actorName);
     actor.type = String(data.actor_type || data.type || 'model');
-    actor.handle = Number(data.handle || 0);
+    actor.handle = String(data.handle || '');
     actor.actorGuid = String(data.actor_guid || '');
     actor.loadStatus = String(data.load_status || 'loaded');
     actor.loadError = data.load_error || '';
@@ -472,17 +471,14 @@ async function loadActor(sceneName, actorName, session, actorGuid) {
     actor.mechanics.damping = Number(mechanics.damping ?? 0.99);
     actor.mechanics.linearLock = axes.map((_, index) => Boolean(mechanics.linear_lock?.[index]));
     actor.mechanics.angularLock = axes.map((_, index) => Boolean(mechanics.angular_lock?.[index]));
-    const cameraLock = data.camera_lock || {};
-    actor.cameraLock.enabled = Boolean(cameraLock.enabled ?? cameraLock.lock_to_camera);
-    assignVector(actor.cameraLock.position, cameraLock.position_offset, { x: 0, y: 0, z: 2 });
     aliasDraft.value = actor.name;
     aliasError.value = '';
     syncViewportTransformBaseline();
-    void ikController.select(sceneName, actorName);
+    void ikController.select(sceneName, actorGuid || actorName, { archive_session: session });
   } catch (error) {
-    if (sequence === loadSequence) logError('加载对象数据失败', error);
+    if (current()) logError('加载对象数据失败', error);
   } finally {
-    if (sequence === loadSequence) loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
@@ -492,6 +488,8 @@ function resetAlias() {
 }
 
 async function commitAlias() {
+  if (!viewLifetime.current()) return;
+  const operation = actorOperation();
   const nextName = aliasDraft.value.trim();
   const currentName = selectedActorName.value;
   const currentScene = selectedSceneName.value;
@@ -503,20 +501,23 @@ async function commitAlias() {
   aliasSaving.value = true;
   aliasError.value = '';
   try {
-    const result = unwrap(await editorApi.sceneTools.renameActor(currentScene, currentName, nextName));
-    if (selectedActorName.value !== currentName || selectedSceneName.value !== currentScene) return;
-    if (result?.status === 'error') throw new Error(result.message || '修改名称失败');
-    const savedName = String(result?.actor?.name || result?.new_name || nextName);
+    const result = await editorApi.scene.update_actor(currentScene, actor.actorGuid || currentName, {
+      archive_session: operation.session,
+      name: nextName,
+    });
+    if (!operation.current()) return;
+    const savedName = String(result?.actor?.name || nextName);
     selectedActorName.value = savedName;
     actor.name = savedName;
     aliasDraft.value = savedName;
-    void ikController.select(currentScene, savedName);
+    void ikController.select(currentScene, actor.actorGuid || savedName, { archive_session: archiveSession.value });
   } catch (error) {
+    if (!operation.current()) return;
     aliasError.value = error?.message || '修改名称失败';
     aliasDraft.value = actor.name;
     logError('修改对象名称失败', error);
   } finally {
-    aliasSaving.value = false;
+    if (operation.current()) aliasSaving.value = false;
   }
 }
 
@@ -527,18 +528,20 @@ function vectorFor(operation) {
 }
 
 function schedule(key, callback, delay = 120) {
+  if (!viewLifetime.current()) return;
   clearTimeout(updateTimers.get(key));
   updateTimers.set(key, window.setTimeout(() => {
     updateTimers.delete(key);
-    callback();
+    if (viewLifetime.current()) callback();
   }, delay));
 }
 
 function flushTransformUpdates() {
+  if (transformFrameId !== null) window.cancelAnimationFrame(transformFrameId);
   transformFrameId = null;
   const updates = Array.from(pendingTransformUpdates.values());
   pendingTransformUpdates.clear();
-  if (!selectedSceneName.value || !selectedActorName.value || updates.length === 0) return;
+  if (!viewLifetime.current() || !selectedSceneName.value || !selectedActorName.value || updates.length === 0) return;
 
   transformFlushPromise = Promise.all(
     updates.map((update) => {
@@ -547,23 +550,26 @@ function flushTransformUpdates() {
         : update.operation === 'SetRotation'
           ? 'rotation'
           : 'scale';
-      return editorApi.scene.setActorTransform(
+      return editorApi.scene.set_actor_transform(
         update.sceneName,
         update.actorName,
-        { [key]: update.vector, archive_session: update.session, persist: false },
+        { [key]: update.vector, archive_session: update.session },
       );
     }),
-  ).catch((error) => {
-    logError('更新对象变换失败', error);
+  );
+  // Observe background failures without converting a failed write into a successful save prerequisite.
+  void transformFlushPromise.catch((error) => {
+    if (updates.some(update => update.context.current())) logError('更新对象变换失败', error);
   });
 }
 
 function scheduleTransform(operation) {
-  if (!selectedActorName.value || !['SetPosition', 'SetRotation', 'SetScale'].includes(operation)) return;
+  if (!viewLifetime.current() || !selectedActorName.value || !['SetPosition', 'SetRotation', 'SetScale'].includes(operation)) return;
   pendingTransformUpdates.set(operation, {
     operation,
     vector: vectorFor(operation),
     sceneName: selectedSceneName.value, actorName: selectedActorName.value, session: archiveSession.value,
+    context: actorOperation(),
   });
   if (transformFrameId === null) {
     transformFrameId = window.requestAnimationFrame(flushTransformUpdates);
@@ -571,15 +577,25 @@ function scheduleTransform(operation) {
 }
 
 async function applyTransform(operation, axis = '') {
-  if (!selectedActorName.value) return;
+  if (!viewLifetime.current() || !selectedActorName.value) return;
+  const context = actorOperation();
+  const details = {
+    sceneName: context.scene, actorName: context.name, actorType: actor.type || 'model',
+    axis: String(axis || '').toLowerCase(),
+    value: axis ? Number(actor.transform[operation === 'SetPosition' ? 'position' : operation === 'SetRotation' ? 'rotation' : 'scale']?.[axis]) : null,
+    source: 'property_panel',
+  };
   // The native transform update emitted by this Dock is an echo, not a second viewport edit.
   syncViewportTransformBaseline();
   scheduleTransform(operation);
   clearTimeout(updateTimers.get(`save:${operation}`));
   updateTimers.delete(`save:${operation}`);
   schedule(`save:${operation}`, async () => {
+    if (!context.current()) return;
     try {
+      if (pendingTransformUpdates.size) flushTransformUpdates();
       await transformFlushPromise;
+      if (!context.current()) return;
       const eventType = operation === 'SetPosition'
         ? 'transform_position'
         : operation === 'SetRotation'
@@ -589,94 +605,86 @@ async function applyTransform(operation, axis = '') {
         type: eventType,
         category: 'scene',
         success: true,
-        details: {
-          sceneName: selectedSceneName.value,
-          actorName: selectedActorName.value,
-          actorType: actor.type || 'model',
-          axis: String(axis || '').toLowerCase(),
-          value: axis ? Number(actor.transform[operation === 'SetPosition' ? 'position' : operation === 'SetRotation' ? 'rotation' : 'scale']?.[axis]) : null,
-          source: 'property_panel',
-        },
+        details,
       }, { onSceneSave: true });
     } catch (error) {
-      logError('保存对象变换失败', error);
+      if (context.current()) logError('保存对象变换失败', error);
     }
   }, 180);
 }
 
 async function setRenderSpace(enabled) {
-  if (!selectedActorName.value || actor.followCamera === enabled) return;
+  if (!viewLifetime.current() || !selectedActorName.value || actor.followCamera === enabled) return;
+  const context = actorOperation(), revision = ++renderSpaceRevision;
   const previous = actor.followCamera;
   actor.followCamera = enabled;
   try {
-    await editorApi.sceneTools.setActorState(
+    await editorApi.scene.update_actor(
       selectedSceneName.value,
       selectedActorName.value,
-      { follow_camera: Boolean(enabled) },
+      { archive_session: archiveSession.value, follow_camera: Boolean(enabled) },
     );
-    if (enabled) actor.mechanics.bodyType = 'kinematic';
   } catch (error) {
+    if (!context.current() || revision !== renderSpaceRevision) return;
     actor.followCamera = previous;
     logError('更新对象渲染空间失败', error);
   }
 }
 
-async function selectModelFile() {
-  if (!selectedActorName.value) return;
+async function select_model_file() {
+  if (!viewLifetime.current() || !selectedActorName.value) return;
+  const operation = actorOperation();
   try {
-    const raw = await editorApi.sceneTools.selectModelFile(selectedSceneName.value, selectedActorName.value, 'model');
-    const payload = unwrap(raw);
-    const path = typeof payload === 'string' ? payload : payload?.path || payload?.data || '';
-    if (path) actor.modelPath = String(path);
+    const path = await editorApi.scene.select_model_file(
+      operation.scene, 'model', { archive_session: operation.session },
+    );
+    if (operation.current() && path) actor.modelPath = String(path);
   } catch (error) {
-    logError('选择模型资源失败', error);
+    if (operation.current()) logError('选择模型资源失败', error);
   }
 }
 
 async function rebindPlaceholderResource() {
-  if (!selectedActorName.value || !actor.actorGuid || placeholderRebinding.value) return;
+  if (!viewLifetime.current() || !selectedActorName.value || !actor.actorGuid || placeholderRebinding.value) return;
+  const operation = actorOperation();
   placeholderRebinding.value = true;
   try {
-    const selected = unwrap(
-      await editorApi.sceneTools.selectModelFile(
-        selectedSceneName.value,
-        selectedActorName.value,
-        'model'
-      )
+    const path = await editorApi.scene.select_model_file(
+      operation.scene, 'model', { archive_session: operation.session },
     );
-    const path = typeof selected === 'string'
-      ? selected
-      : selected?.path || selected?.data || '';
-    if (!path) return;
-    const result = unwrap(
-      await editorApi.sceneTools.rebindActorResource(
-        selectedSceneName.value,
-        actor.actorGuid,
-        path
-      )
+    if (!operation.current() || !path) return;
+    const result = await editorApi.scene.rebind_actor_resource(
+      operation.scene,
+      operation.guid,
+      path,
+      { archive_session: operation.session }
     );
+    if (!operation.current()) return;
     if (!result || result.status === 'error' || result.ok === false) {
       throw new Error(result?.message || '重新绑定资源失败');
     }
-    await loadActor(selectedSceneName.value, selectedActorName.value, archiveSession.value, actor.actorGuid);
-  } catch (error) {
-    logError('重新绑定占位资源失败', error);
-  } finally {
     placeholderRebinding.value = false;
+    await loadActor(operation.scene, operation.name, operation.session, operation.guid);
+  } catch (error) {
+    if (operation.current()) logError('重新绑定占位资源失败', error);
+  } finally {
+    if (operation.current()) placeholderRebinding.value = false;
   }
 }
 
 async function setBodyType(type) {
-  if (!selectedActorName.value) return;
+  if (!viewLifetime.current() || !selectedActorName.value) return;
+  const context = actorOperation(), revision = ++bodyTypeRevision;
   const previous = actor.mechanics.bodyType;
   const next = normalizeBodyType(type);
   actor.mechanics.bodyType = next;
   try {
-    await editorApi.sceneTools.setActorPhysics(
+    await editorApi.scene.update_actor(
       selectedSceneName.value,
       selectedActorName.value,
-      { body_type: next },
+      { archive_session: archiveSession.value, mechanics: { body_type: next } },
     );
+    if (!context.current() || revision !== bodyTypeRevision) return;
     void cabbageContextService.recordEvent({
       type: 'physics_changed',
       category: 'physics',
@@ -690,13 +698,15 @@ async function setBodyType(type) {
       },
     });
   } catch (error) {
+    if (!context.current() || revision !== bodyTypeRevision) return;
     actor.mechanics.bodyType = previous;
     logError('更新物体类型失败', error);
   }
 }
 
 async function updateMechanic(operation, value) {
-  if (!selectedActorName.value) return;
+  if (!viewLifetime.current() || !selectedActorName.value) return;
+  const context = actorOperation();
   const fieldByOperation = {
     SetMass: 'mass',
     SetRestitution: 'restitution',
@@ -708,11 +718,12 @@ async function updateMechanic(operation, value) {
     return;
   }
   try {
-    await editorApi.sceneTools.setActorPhysics(
+    await editorApi.scene.update_actor(
       selectedSceneName.value,
       selectedActorName.value,
-      { [field]: value },
+      { archive_session: archiveSession.value, mechanics: { [field]: value } },
     );
+    if (!context.current()) return;
     void cabbageContextService.recordEvent({
       type: 'physics_changed',
       category: 'physics',
@@ -726,23 +737,25 @@ async function updateMechanic(operation, value) {
       },
     });
   } catch (error) {
-    logError('更新对象物理属性失败', error);
+    if (context.current()) logError('更新对象物理属性失败', error);
   }
 }
 
 async function updateLocks(operation, values) {
-  if (!selectedActorName.value) return;
+  if (!viewLifetime.current() || !selectedActorName.value) return;
+  const context = actorOperation();
   const field = operation === 'SetLinearLock' ? 'linear_lock' : operation === 'SetAngularLock' ? 'angular_lock' : null;
   if (!field) {
     logError('更新对象轴锁失败', new Error(`Unsupported lock operation: ${operation}`));
     return;
   }
   try {
-    await editorApi.sceneTools.setActorPhysics(
+    await editorApi.scene.update_actor(
       selectedSceneName.value,
       selectedActorName.value,
-      { [field]: values.map((value) => Boolean(value)) },
+      { archive_session: archiveSession.value, mechanics: { [field]: values.map((value) => Boolean(value)) } },
     );
+    if (!context.current()) return;
     void cabbageContextService.recordEvent({
       type: 'physics_changed',
       category: 'physics',
@@ -754,64 +767,26 @@ async function updateLocks(operation, values) {
       },
     });
   } catch (error) {
-    logError('更新对象轴锁失败', error);
-  }
-}
-
-async function updateCameraLock() {
-  try {
-    await editorApi.sceneTools.setActorCameraLock(
-      selectedSceneName.value,
-      selectedActorName.value,
-      { enabled: actor.cameraLock.enabled },
-    );
-  } catch (error) {
-    logError('更新摄像机跟随失败', error);
-  }
-}
-
-async function updateCameraLockOffset() {
-  const value = actor.cameraLock.position;
-  const toFinite = (input, fallback) => {
-    const number = Number(input);
-    return Number.isFinite(number) ? number : fallback;
-  };
-  try {
-    await editorApi.sceneTools.setActorCameraLock(
-      selectedSceneName.value,
-      selectedActorName.value,
-      {
-        enabled: true,
-        position_offset: [
-          toFinite(value.x, 0),
-          toFinite(value.y, 0),
-          toFinite(value.z, 2),
-        ],
-      },
-    );
-  } catch (error) {
-    logError('更新摄像机偏移失败', error);
+    if (context.current()) logError('更新对象轴锁失败', error);
   }
 }
 
 async function saveActor() {
-  if (!selectedActorName.value || saving.value) return;
+  if (!viewLifetime.current() || !selectedActorName.value || saving.value) return;
+  const context = actorOperation();
   saving.value = true;
-  const [sceneName, actorName, session] = [selectedSceneName.value, selectedActorName.value, archiveSession.value];
+  const { scene: sceneName, session } = context;
   try {
-    if (transformFrameId !== null) {
-      window.cancelAnimationFrame(transformFrameId);
-      flushTransformUpdates();
-    }
+    if (pendingTransformUpdates.size) flushTransformUpdates();
     await transformFlushPromise;
-    const result = await editorApi.sceneTools.saveActor(sceneName, actorName, session);
-    const saved = result?.data ?? result;
-    if (saved?.ok === false) throw new Error(saved.message || '保存对象失败');
+    const saved = await editorApi.scene.save(sceneName, { archive_session: session, actors_only: true });
+    if (!context.current()) return;
+    if (saved?.status === 'read_only') throw new Error(saved.message || '保存对象失败');
     cabbageContextService.notifySceneSaved(saved?.filepath);
   } catch (error) {
-    logError('保存对象失败', error);
+    if (context.current()) logError('保存对象失败', error);
   } finally {
-    saving.value = false;
+    if (context.current()) saving.value = false;
   }
 }
 
@@ -825,6 +800,9 @@ function handleSelection(payload = {}) {
   if (modelNodeSelection.value && modelNodeSelection.value.actorName !== actorName) { modelNodeSelection.value = null; coronaEventBus.modelNodeSelection = null; }
   if (type === 'scene' || !actorName) {
     loadSequence += 1;
+    saving.value = false;
+    aliasSaving.value = false;
+    placeholderRebinding.value = false;
     loading.value = false;
     ikController.clear();
     archiveSession.value = '';
@@ -891,12 +869,15 @@ function handleGuidancePrepare(event) {
 onMounted(async () => {
   coronaEventBus.on('model-node-selection', handleModelNodeSelection);
   // Each window reads the current native selection on its first sample.
-  selectionToken = await editorApi.scene.observe('selection', handleSelection);
-  transformToken = await editorApi.scene.observe('transform', handleTransform);
+  await viewLifetime.subscribe(callback => getObserverRuntime().observe('selection', callback), handleSelection, token => getObserverRuntime().off(token));
+  if (!viewLifetime.current()) return;
+  await viewLifetime.subscribe(callback => getObserverRuntime().observe('transform', callback), handleTransform, token => getObserverRuntime().off(token));
+  if (!viewLifetime.current()) return;
   window.addEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 });
 
 onUnmounted(() => {
+  viewLifetime.dispose();
   coronaEventBus.off('model-node-selection', handleModelNodeSelection);
   loadSequence += 1;
   ikController.clear();
@@ -905,10 +886,6 @@ onUnmounted(() => {
   pendingTransformUpdates.clear();
   if (transformFrameId !== null) window.cancelAnimationFrame(transformFrameId);
   transformFrameId = null;
-  if (selectionToken) editorApi.off(selectionToken).catch(() => {});
-  if (transformToken) editorApi.off(transformToken).catch(() => {});
-  selectionToken = null;
-  transformToken = null;
   clearViewportTransformBaseline();
   window.removeEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 });
@@ -950,7 +927,6 @@ onUnmounted(() => {
 .save-button:disabled,.inline-button:disabled { opacity:.45; cursor:not-allowed; }
 .property-section { margin-bottom:8px; padding:10px; border:1px solid rgba(179, 153, 93,.24); border-radius:7px; background:#101711; }
 .section-title { margin-bottom:8px; color:#e8ede3; font-size:12px; font-weight:700; }
-.section-title-row { display:flex; align-items:center; justify-content:space-between; }
 .property-section-collapsible { padding:0; overflow:hidden; }
 .section-toggle { width:100%; min-height:38px; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border:0; background:#191711; color:#e8ede3; font-size:12px; font-weight:700; text-align:left; cursor:pointer; transition:background .15s ease,color .15s ease; }
 .section-toggle:hover { background:#242016; color:#e6d5a7; }
@@ -977,7 +953,6 @@ input:focus,select:focus { border-color:#b3995d; box-shadow:0 0 0 1px rgba(179, 
 .vector-group label { display:grid; grid-template-columns:12px minmax(0,1fr); align-items:center; gap:3px; }
 .vector-group b { font-size:9px; }
 .axis-x b { color:#f28b82; }.axis-y b { color:#8ab4f8; }.axis-z b { color:#81c995; }
-.switch-label { display:flex; align-items:center; gap:5px; color:#d2c6a7; font-size:10px; }
 .physics-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
 .physics-grid label { color:#8d9e85; font-size:10px; }
 .physics-grid input { margin-top:3px; }

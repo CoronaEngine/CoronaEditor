@@ -92,6 +92,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { editorApi } from '@/api/editorApi.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 import {
   flattenLoadedNodes,
   MODEL_NODE_DISPLAY_MAX_SKIP,
@@ -101,6 +102,7 @@ import {
 
 const props = defineProps({ active: Boolean, sceneName: String, actor: Object, selection: Object });
 const emit = defineEmits(['select']);
+const viewLifetime = createViewLifetime();
 
 const pageSize = 100;
 const rowHeight = 28;
@@ -122,8 +124,15 @@ const scrollTop = ref(0);
 const viewportHeight = ref(280);
 let request = 0;
 let resizeObserver;
+let mutationChain = Promise.resolve();
 
 const actorName = computed(() => props.actor?.name || '');
+const actorGuid = computed(() => props.actor?.actor_guid || '');
+const archiveSession = computed(() => props.actor?.archive_session || '');
+const actorIdentity = () => ({ archive_session: archiveSession.value, scene: props.sceneName, actor_guid: actorGuid.value });
+const isCurrentActor = (identity) => viewLifetime.current() && identity.archive_session === archiveSession.value
+  && identity.scene === props.sceneName && identity.actor_guid === actorGuid.value;
+const actorVersion = ref(Number(props.actor?.actor_version || 1));
 const nodeCount = computed(() => Number(props.actor?.model_node_count || 0));
 const rootKey = computed(() => String(displayRoot.value));
 const flatRows = computed(() => flattenLoadedNodes(pages.value, expanded.value, rootKey.value));
@@ -136,56 +145,135 @@ const selectedNode = computed(
 );
 
 const pageKey = (parentIndex) => String(parentIndex);
-const responseData = (result) => result?.data ?? result ?? {};
 const rowKey = (row) =>
   row.kind === 'more' ? `more-${row.parentKey}` : `node-${row.node.node_index}`;
 const isSelected = (node) =>
   Number(node.node_index) === Number(props.selection?.nodeIndex) &&
   props.selection?.actorName === actorName.value;
 
+const conflictCodes = new Set(['ACTOR_VERSION_CONFLICT', 'CONFLICT']);
+const writeNodeState = (identity, patch) =>
+  editorApi.scene.set_model_node_state({ ...identity, expected_actor_version: actorVersion.value }, patch);
+
+const persistNodePatch = (node, patch) => {
+  if (!viewLifetime.current()) return Promise.resolve(null);
+  const identity = {
+    ...actorIdentity(),
+    node_index: Number(node.node_index),
+  };
+  const reloadNodePage = async () => {
+    const parent = Number(node?.parent_index);
+    await loadPage(Number.isFinite(parent) ? parent : displayRoot.value);
+  };
+  const operation = mutationChain.then(async () => {
+    if (!viewLifetime.current()) return null;
+    if (!isCurrentActor(identity)) {
+      throw new Error('Model node edit belongs to an inactive Actor');
+    }
+    let data;
+    try {
+      data = await writeNodeState(identity, patch);
+    } catch (error) {
+      if (!conflictCodes.has(error?.code)) throw error;
+      // Another writer moved the Actor version on. Reload the page that owns the node so
+      // the retry starts from the current version, then try exactly once more; the reply
+      // still reports a conflict if the other writer is faster again.
+      await reloadNodePage();
+      if (!viewLifetime.current() || !isCurrentActor(identity)) return null;
+      data = await writeNodeState(identity, patch);
+    }
+    if (!isCurrentActor(identity)) return null;
+    actorVersion.value = Number(data.actor_version || actorVersion.value);
+    return data;
+  });
+  mutationChain = operation.catch(() => {});
+  return operation;
+};
+
+const sameTriple = (left, right) =>
+  Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+  left.every((value, index) => value === right[index]);
+
+// Only the fields a row renders; identity of the node object is what keeps Vue from
+// rebuilding every row when a periodic read repeats the same page.
+const sameNode = (left, right) =>
+  left.node_index === right.node_index && left.parent_index === right.parent_index &&
+  left.name === right.name && left.visible === right.visible &&
+  left.effective_visible === right.effective_visible && left.editable === right.editable &&
+  left.child_count === right.child_count &&
+  sameTriple(left.position, right.position) && sameTriple(left.rotation, right.rotation) &&
+  sameTriple(left.scale, right.scale);
+
+// The reply is authoritative for the range it covers: an offset-0 read replaces the list,
+// a later-page read extends it. Unchanged nodes keep their previous object so a read that
+// changed nothing does not re-render the list, and an overlapping page cannot duplicate a
+// node.
+const mergeNodes = (previous, incoming, offset) => {
+  const byIndex = new Map(previous.map((item) => [Number(item.node_index), item]));
+  const merged = incoming.map((item) => {
+    const old = byIndex.get(Number(item.node_index));
+    return old && sameNode(old, item) ? old : item;
+  });
+  return offset ? [...previous.slice(0, Math.min(offset, previous.length)), ...merged] : merged;
+};
+
 const loadPage = async (parentIndex, offset = 0) => {
-  if (!actorName.value) return null;
+  if (!viewLifetime.current() || !actorName.value) return null;
+  const identity = actorIdentity();
   const key = pageKey(parentIndex);
   if (pages.value[key]?.loading) return null;
   const token = ++request;
   pages.value = { ...pages.value, [key]: { ...(pages.value[key] || {}), loading: true } };
   loading.value = true;
   try {
-    const data = responseData(
-      await editorApi.sceneTools.getModelNodes(
-        props.sceneName,
-        actorName.value,
-        parentIndex,
-        offset,
-        pageSize
-      )
-    );
-    if (token !== request) return null;
+    const data = await editorApi.scene.read_model_nodes(props.sceneName, {
+      archive_session: archiveSession.value,
+      actor_guid: actorGuid.value,
+      parent_index: parentIndex,
+      offset,
+      limit: pageSize,
+    });
+    if (token !== request || !isCurrentActor(identity)) return null;
+    const replyVersion = Number(data.actor_version);
     const previous = pages.value[key]?.items || [];
-    const incoming = Array.isArray(data.nodes) ? data.nodes : [];
+    const raw = Array.isArray(data.nodes) ? data.nodes : [];
+    // A read that started before an edit answers with the pre-edit node, and the list is
+    // replaced wholesale. Re-apply confirmed edits that are newer than this reply so the
+    // click is not undone by a reply that was already in flight.
+    const incoming = raw.map((item) => {
+      const confirmed = confirmedNodes.value.get(Number(item.node_index));
+      return confirmed && Number.isFinite(replyVersion) && confirmed.version > replyVersion
+        ? { ...item, ...confirmed.node }
+        : item;
+    });
     const page = {
-      items: offset ? [...previous, ...incoming] : incoming,
+      items: mergeNodes(previous, incoming, offset),
       has_more: data.has_more === true,
       next_offset: Number(data.next_offset || 0),
       loading: false,
     };
+    actorVersion.value = Number(data.actor_version || actorVersion.value);
     pages.value = { ...pages.value, [key]: page };
     return page;
   } catch {
-    if (token === request) {
+    if (token === request && isCurrentActor(identity)) {
       pages.value = { ...pages.value, [key]: { ...(pages.value[key] || {}), loading: false } };
     }
     return null;
   } finally {
-    if (token === request) loading.value = false;
+    if (token === request && isCurrentActor(identity)) loading.value = false;
   }
 };
 
 // Walks past the importer's synthetic containers so the model's nodes are the top level.
 const loadDisplayRoot = async () => {
+  if (!viewLifetime.current()) return;
+  const identity = actorIdentity();
   let parent = -1;
   for (let depth = 0; depth <= MODEL_NODE_DISPLAY_MAX_SKIP; depth += 1) {
+    const token = request + 1;
     const page = await loadPage(parent, 0);
+    if (!isCurrentActor(identity) || token !== request) return;
     if (!page) break;
     const next = resolveModelNodeDisplayParent(page, depth);
     if (next < 0) break;
@@ -195,27 +283,33 @@ const loadDisplayRoot = async () => {
 };
 
 const reset = () => {
+  if (!viewLifetime.current()) return;
   request += 1;
   pages.value = {};
+  confirmedNodes.value = new Map();
   expanded.value = new Set();
   displayRoot.value = -1;
   scrollTop.value = 0;
 };
 
 const refresh = async () => {
+  if (!viewLifetime.current()) return;
   reset();
   if (!detailOpen.value || !props.active || !actorName.value) return;
   await loadDisplayRoot();
 };
 
 const toggleDetail = () => {
+  if (!viewLifetime.current()) return;
   detailOpen.value = !detailOpen.value;
   if (detailOpen.value) void refresh();
   else reset();
 };
 
+const confirmedNodes = ref(new Map());
 const applyNode = (node) => {
-  if (!node) return;
+  if (!viewLifetime.current() || !node) return;
+  confirmedNodes.value.set(Number(node.node_index), { node, version: actorVersion.value });
   const next = {};
   for (const [key, page] of Object.entries(pages.value)) {
     next[key] = {
@@ -229,6 +323,8 @@ const applyNode = (node) => {
 };
 
 const toggleExpanded = async (node) => {
+  if (!viewLifetime.current()) return;
+  const identity = actorIdentity();
   const index = Number(node.node_index);
   const next = new Set(expanded.value);
   if (next.has(index)) {
@@ -237,7 +333,7 @@ const toggleExpanded = async (node) => {
     next.add(index);
     if (!pages.value[pageKey(index)]) await loadPage(index);
   }
-  expanded.value = next;
+  if (isCurrentActor(identity)) expanded.value = next;
 };
 
 const loadMore = (parentKeyValue) => {
@@ -245,52 +341,54 @@ const loadMore = (parentKeyValue) => {
   return loadPage(Number(parentKeyValue), Number(page?.next_offset || 0));
 };
 
-const select = (node) =>
+const select = (node) => {
+  if (!viewLifetime.current()) return;
   emit('select', {
     actorName: actorName.value,
     nodeIndex: Number(node.node_index),
     node_index: Number(node.node_index),
   });
+};
 
 const toggleVisibility = async (node) => {
-  const data = responseData(
-    await editorApi.sceneTools.setModelNodeState(
-      props.sceneName,
-      actorName.value,
-      Number(node.node_index),
-      {
-        visible: !node.visible,
-      }
-    )
-  );
-  applyNode(data.node);
-  select(data.node || node);
+  if (!viewLifetime.current()) return;
+  const identity = actorIdentity();
+  try {
+    const data = await persistNodePatch(node, { visible: !node.visible });
+    if (!data || !isCurrentActor(identity)) return;
+    const updated = data.nodes?.[0] || node; applyNode(updated); select(updated);
+  } catch {
+    // The retry lost as well: re-read the page so the row shows the authoritative state
+    // instead of the value this view hoped for.
+    if (isCurrentActor(identity)) await loadPage(Number(node?.parent_index ?? displayRoot.value));
+  }
 };
 
 const save = async (key) => {
+  if (!viewLifetime.current()) return;
+  const identity = actorIdentity();
   const node = selectedNode.value;
   if (!node) return;
-  const data = responseData(
-    await editorApi.sceneTools.setModelNodeState(
-      props.sceneName,
-      actorName.value,
-      Number(node.node_index),
-      {
-        [key]: [...node[key]],
-      }
-    )
-  );
-  applyNode(data.node);
+  try {
+    const data = await persistNodePatch(node, { [key]: [...node[key]] });
+    if (!data || !isCurrentActor(identity)) return;
+    applyNode(data.nodes?.[0] || node);
+  } catch {
+    if (isCurrentActor(identity)) await loadPage(Number(node?.parent_index ?? displayRoot.value));
+  }
 };
 
 const onScroll = (event) => {
+  if (!viewLifetime.current()) return;
   scrollTop.value = event.target.scrollTop;
   viewportHeight.value = event.target.clientHeight;
 };
 
 watch(
-  () => [props.active, props.sceneName, actorName.value],
+  () => [props.active, props.sceneName, actorName.value, actorGuid.value, archiveSession.value, props.actor?.actor_version],
   () => {
+    if (!viewLifetime.current()) return;
+    actorVersion.value = Number(props.actor?.actor_version || 1);
     void refresh();
   },
   { immediate: true }
@@ -300,7 +398,7 @@ watch(
 watch(
   () => [props.selection?.actorName, props.selection?.nodeIndex],
   () => {
-    if (!props.active || detailOpen.value) return;
+    if (!viewLifetime.current() || !props.active || detailOpen.value) return;
     if (props.selection?.actorName !== actorName.value) return;
     detailOpen.value = true;
     void refresh();
@@ -309,8 +407,10 @@ watch(
 
 onMounted(async () => {
   await nextTick();
+  if (!viewLifetime.current()) return;
   if (scrollElement.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
+      if (!viewLifetime.current()) return;
       viewportHeight.value = scrollElement.value?.clientHeight || 280;
     });
     resizeObserver.observe(scrollElement.value);
@@ -318,8 +418,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  void viewLifetime.dispose();
   request += 1;
   resizeObserver?.disconnect();
+  resizeObserver = null;
 });
 </script>
 

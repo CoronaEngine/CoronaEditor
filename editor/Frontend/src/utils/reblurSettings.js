@@ -55,8 +55,9 @@ export function useReblurSettings(props, api) {
     if (!open.value) return;
     busy.value = true;
     try {
-      const result = await api.getReblurSettings(props.sceneId, props.cameraId);
-      const response = result?.data ?? result;
+      const result = await api.read_camera_render_settings(props.sceneId, props.cameraId,
+        { archive_session: props.archiveSession, family: 'reblur' });
+      const response = result;
       if (token !== generation) return;
       if (response?.status === 'error') throw new Error(response.message || '读取参数失败');
       draft.value = { ...reblurDefaults, ...response.settings };
@@ -83,8 +84,9 @@ export function useReblurSettings(props, api) {
     const settings = { ...draft.value };
     busy.value = true;
     try {
-      const result = await api.setReblurSettings(props.sceneId, props.cameraId, settings);
-      const response = result?.data ?? result;
+      const result = await api.set_camera_render_settings(props.sceneId, props.cameraId,
+        { archive_session: props.archiveSession, family: 'reblur', settings });
+      const response = result;
       if (token !== generation) return false;
       if (response?.status === 'error') throw new Error(response.message || '应用参数失败');
       draft.value = { ...settings, ...response.settings };

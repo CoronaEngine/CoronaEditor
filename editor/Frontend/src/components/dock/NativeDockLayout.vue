@@ -12,24 +12,23 @@ const store = useDockStore();
 const { t } = useI18n();
 const hosts = createNativePanelHosts({
   open: panel => appService.openNativePanel({
-    panelId: panel.id, routePath: panel.routePath, title: t(panel.displayNameKey),
+    panel_id: panel.id, route_path: panel.routePath, title: t(panel.displayNameKey),
     width: panel.defaultWidth, height: panel.defaultHeight,
-    dockingPos: panel.defaultDock, nativeDocked: !panel.floating,
   }),
-  close: (tabId, id) => appService.closePanelTab(tabId, id),
-  focus: tabId => appService.focusPanelTab(tabId),
+  close: (windowToken, id) => appService.closePanelTab(id),
+  focus: id => appService.focusPanelTab(id),
   onError: (error, id) => { console.error('[NativeDock]', error); if (id) store.closePanel(id); },
 });
 const stop = watch(() => PLUGIN_MANIFEST.filter(panel => store.panels[panel.id].open),
   panels => hosts.reconcile(panels), { immediate: true });
 function closed(payload) {
-  if (!payload?.panelId) return;
-  if (hosts.closed(payload.panelId, payload.tabId)) store.closePanel(payload.panelId);
+  if (!payload?.panel_id) return;
+  if (hosts.closed(payload.panel_id, payload.window_token)) store.closePanel(payload.panel_id);
 }
-coronaEventBus.on('panel-closed', closed);
+const stopClosed = appService.onWindowClosed(closed);
 const focusPanel = id => { void hosts.focusPanel(id).catch(error => console.error('[NativeDock] focus failed', error)); };
 coronaEventBus.on('native-panel-focus', focusPanel);
 onUnmounted(() => {
-  stop(); coronaEventBus.off('panel-closed', closed); coronaEventBus.off('native-panel-focus', focusPanel); hosts.dispose();
+  stop(); stopClosed(); coronaEventBus.off('native-panel-focus', focusPanel); hosts.dispose();
 });
 </script>

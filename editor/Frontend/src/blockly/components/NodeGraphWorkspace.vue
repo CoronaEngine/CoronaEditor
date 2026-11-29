@@ -1,9 +1,8 @@
 <template>
-  <Teleport to="body" :disabled="!isFullscreen">
   <div
     ref="workspaceRootRef"
     class="node-graph-workspace"
-    :class="{ fullscreen: isFullscreen, compact: isCompactLayout, narrow: isNarrowLayout }"
+    :class="{ compact: isCompactLayout, narrow: isNarrowLayout }"
     :style="layoutStyle"
   >
     <div class="ng-toolbar">
@@ -11,22 +10,11 @@
         <span class="ng-badge">节点</span>
       </div>
       <div class="ng-modes">
-        <select aria-label="运行目标" :value="actorName" :disabled="runBusy || codeRunning"
-                @change="selectRunTarget">
+        <select aria-label="编辑目标" :value="actorName" @change="selectTarget">
           <option value="">项目</option>
           <option v-for="actor in sceneActorContext.actors" :key="actor.name" :value="actor.name">{{ actor.name }}</option>
         </select>
-        <button
-          type="button"
-          class="ng-run"
-          data-guidance="node-run"
-          :class="{ running: codeRunning }"
-          :disabled="runBusy"
-          @click.stop="handleRunButtonClick"
-        >
-          {{ codeRunning ? '停止' : '运行' }}
-        </button>
-        <span v-if="runStatus" class="ng-run-status" :title="runDetail || runStatus" @click="toggleRunDetail">{{ runStatus }}</span>
+        <span v-if="saveLabel" class="ng-save-status" role="status" :title="saveLabel">{{ saveLabel }}</span>
         <button class="ng-mode" data-guidance="node-select-mode" :class="{ active: mode === 'select' }" @click="setMode('select')">
           选择
         </button>
@@ -158,7 +146,6 @@
             `type-${node.nodeType}`,
             {
               selected: selectedKind === 'node' && selectedId === node.id,
-              running: currentRunNodeId === node.id,
               delete: mode === 'delete',
             },
           ]"
@@ -291,13 +278,6 @@
         </section>
       </aside>
     </div>
-    <div v-if="runDetailVisible && runDetail" class="ng-run-detail">
-      <div class="ng-run-detail-head">
-        <strong>运行诊断</strong>
-        <button type="button" @click="copyRunDetail">复制</button>
-      </div>
-      <pre>{{ runDetail }}</pre>
-    </div>
   </div>
   <Teleport to="body">
     <div
@@ -308,25 +288,30 @@
       {{ externalDrag.label }}
     </div>
   </Teleport>
-  </Teleport>
 </template>
 
 <script setup>
 import { saveBlocklyTarget, loadBlocklyTarget } from '@/blockly/targetArchive.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import MiniBlocklyWorkspace from '@/blockly/components/MiniBlocklyWorkspace.vue';
-import { readScriptProject, startScriptFile } from '@/services/scriptFileService.js';
+import { readScriptProject } from '@/services/scriptFileService.js';
 import BlocklyToolboxPalette from '@/blockly/components/BlocklyToolboxPalette.vue';
 import { useErrorHandler } from '@/composables/useErrorHandler.js';
 import { editorApi } from '@/api/editorApi.js';
+import { getObserverRuntime } from '@/api/observerRuntime.js';
 import { appService } from '@/services/appService.js';
+import { getNodeGraphSaves } from '@/services/nodeGraphSaves.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
-import { nodeGraphToCode, validateNodeGraph } from '@/blockly/generators/index.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
+import { cloneWebDto } from '@/utils/cloneWebDto.js';
+import { validateNodeGraph } from '@/blockly/graph/validate.js';
 import { generatedNodeGraphRevision, registerGeneratedNodeGraphConsumer } from '@/blockly/node-editor/aiNodeGraphService.js';
 import { actorContextNameKey, actorContextRevision, actorRecordsFromSceneTree, normalizeActorContextName } from '@/blockly/utils/actorContext.js';
 import { nextSaveAction } from '@/blockly/utils/saveRetryPolicy.js';
 import { graphRevision as reviewGraphRevision, reviewScopeId, startNodeGraphReview } from '@/services/nodeGraphReviewService.js';
 import { useCabbageAssistantStore } from '@/stores/cabbageAssistantStore.js';
+import { subscribeProjectChanged } from '@/services/projectMessages.js';
+import { worldModeState } from '@/services/worldModeService.js';
 import {
   cabbageContextService,
   publishCabbageAssistantContext,
@@ -335,11 +320,6 @@ import {
   readCabbageAssistantContext,
   subscribeCabbageAssistantContext,
 } from '@/services/cabbageAssistantContextService.js';
-import {
-  publishProjectNodeGraphRuntimeState,
-  registerProjectNodeGraphRuntimeHandler,
-  registerProjectNodeGraphSaveHandler,
-} from '@/services/nodeGraphRuntimeService.js';
 
 const props = defineProps({
   actorName: { type: String, default: '' },
@@ -357,8 +337,6 @@ const NODE_WIDTH = 170,
   CANVAS_WORLD_HEIGHT = 3200,
   CANVAS_OVERSCROLL = 180,
   SAVE_DELAY = 300;
-const isFullscreen = ref(false);
-const fullscreenTransitionBusy = ref(false);
 const mode = ref('select'),
   selectedKind = ref(''),
   selectedId = ref(''),
@@ -379,25 +357,6 @@ const viewport = reactive({ scale: 1, offsetX: 0, offsetY: 0 });
 const isCanvasPanning = ref(false);
 const connectionPointer = reactive({ active: false, x: 0, y: 0 });
 const graph = reactive({ version: 1, nodes: [], edges: [], globalVariablesWorkspace: {} });
-const codeRunning = ref(false);
-const runBusy = ref(false);
-const runStatus = ref('');
-const runDetail = ref('');
-const runDetailVisible = ref(false);
-const currentRunNodeId = ref('');
-const runWarnings = ref([]);
-const NODE_GRAPH_INPUT_LOCK = 'node_graph';
-function setEditorInputLock(reason, locked) {
-  const locks = window.__coronaEditorInputLocks instanceof Set
-    ? window.__coronaEditorInputLocks
-    : new Set();
-  window.__coronaEditorInputLocks = locks;
-  if (locked) locks.add(reason);
-  else locks.delete(reason);
-}
-function setNodeGraphInputLocked(locked) {
-  setEditorInputLock(NODE_GRAPH_INPUT_LOCK, Boolean(locked));
-}
 const macroDropActive = ref(false);
 const externalDrag = reactive({
   active: false,
@@ -432,57 +391,6 @@ const layoutStyle = computed(() => ({
   '--inspector-width': `${layout.inspectorWidth}px`,
   '--variables-height': `${effectiveVariablesHeight.value}px`,
 }));
-async function toggleFullscreen() {
-  if (fullscreenTransitionBusy.value) return;
-  const next = !isFullscreen.value;
-  fullscreenTransitionBusy.value = true;
-
-  // The Object panel runs in an independent CEF surface. A CSS overlay cannot grow beyond
-  // that surface, so detach the whole panel first and let the node editor fill the
-  // resulting native window. Explicit desired-state commands avoid reversing a
-  // still-pending detach transition.
-  const screenWidth = Number(window.screen?.availWidth || window.screen?.width || 1368);
-  const screenHeight = Number(window.screen?.availHeight || window.screen?.height || 768);
-  // SDL expects physical pixels while the browser exposes screen dimensions in CSS pixels.
-  // Scale the requested detached window geometry so fullscreen stays fullscreen on high-DPI
-  // displays instead of shrinking to roughly 1 / devicePixelRatio of the desktop.
-  const deviceScale = Math.max(1, Number(window.devicePixelRatio || 1));
-  const marginX = 16;
-  const marginTop = 16;
-  const marginBottom = 56;
-  const availableWidth = Math.max(1100, Math.round((screenWidth - marginX * 2) * deviceScale));
-  const availableHeight = Math.max(700, Math.round((screenHeight - marginTop - marginBottom) * deviceScale));
-  try {
-    if (next) {
-      await appService.detachPanel({
-        x: Math.round(marginX * deviceScale),
-        y: Math.round(marginTop * deviceScale),
-        width: availableWidth,
-        height: availableHeight,
-        maximized: true,
-      });
-    } else {
-      await appService.redockPanel();
-    }
-    isFullscreen.value = next;
-  } catch (error) {
-    logError(next ? '全屏编辑节点图失败' : '退出全屏编辑失败', error);
-  } finally {
-    window.setTimeout(() => {
-      fullscreenTransitionBusy.value = false;
-      nextTick(() => {
-        updateCanvasSize();
-        resizeEmbeddedWorkspaces();
-      });
-    }, 180);
-  }
-}
-function handleFullscreenKey(event) {
-  if (event.key === 'Escape' && isFullscreen.value) {
-    event.preventDefault();
-    toggleFullscreen();
-  }
-}
 const zoomText = computed(() => `${Math.round(viewport.scale * 100)}%`);
 const dragGhostStyle = computed(() => ({
   left: `${externalDrag.clientX + 14}px`,
@@ -504,22 +412,13 @@ let isLoading = false,
   suppressCanvasClick = false,
   macroPointerDrag = null,
   layoutResizeState = null,
-  runPollTimer = null,
-  startedRunForTarget = false,
-  fileRunId = '',
-  pendingFileRequest = '',
   panelClosing = false,
-  panelCloseStopPromise = null,
   unregisterAiNodeGraphConsumer = null,
   stopNodeGraphReview = null,
-  actorChangedCallbackToken = null,
-  sceneTreeChangedCallbackToken = null,
   actorOptionsRefreshTimer = null,
   actorOptionsRefreshSequence = 0,
   graphLoadSequence = 0,
   unsubscribeCabbageContext = null,
-  unregisterProjectNodeGraphSaveHandler = null,
-  unregisterProjectNodeGraphRuntimeHandler = null,
   tutorialObservationTimer = null,
   lastTutorialObservationSignature = '',
   loadedProjectPath = '',
@@ -529,8 +428,7 @@ let isLoading = false,
   graphDirty = false,
   saveInFlight = null,
   saveQueued = false;
-const targetEnabledByKey = new Map();
-const nodeRunLifecycle = { active: false, terminalReported: false };
+const viewLifetime = createViewLifetime(() => componentMounted);
 const sceneActorContext = reactive({
   sceneName: '',
   available: false,
@@ -575,52 +473,8 @@ function optimizationHintsEnabled() {
   const hasAdaptiveScore = Number(context?.profile?.updatedAt || 0) > 0;
   return tutorialCompleted && hasAdaptiveScore;
 }
-function beginNodeRunAttempt() {
-  nodeRunLifecycle.active = false;
-  nodeRunLifecycle.terminalReported = false;
-}
-function reportNodeRunClicked() {
-  void cabbageContextService.recordEvent({
-    type: 'run_clicked',
-    category: 'tutorial',
-    success: true,
-    details: { source: 'user' },
-  }, { onSceneSave: !isProjectTarget.value });
-}
-function reportNodeRunStarted() {
-  if (nodeRunLifecycle.active) return;
-  nodeRunLifecycle.active = true;
-  void cabbageContextService.recordEvent({
-    type: 'run_started',
-    category: 'runtime',
-    success: true,
-    details: { source: 'node_graph' },
-  }, { onSceneSave: !isProjectTarget.value });
-}
-function reportNodeRunTerminal(success, error = '') {
-  if (nodeRunLifecycle.terminalReported) return;
-  nodeRunLifecycle.terminalReported = true;
-  nodeRunLifecycle.active = false;
-  const type = success ? 'run_succeeded' : 'run_failed';
-  void cabbageContextService.recordEvent({
-    type,
-    category: 'runtime',
-    success,
-    details: { source: 'node_graph', error: String(error || '').slice(0, 500) },
-  }, { onSceneSave: !isProjectTarget.value });
-  if (!success && isProjectTarget.value) {
-    requestNodeGraphReview(0);
-    window.dispatchEvent(new CustomEvent('cabbage-run-failed', {
-      detail: { source: 'node_graph', error: String(error || ''), contextRecorded: true },
-    }));
-  }
-}
-function resetNodeRunLifecycle() {
-  nodeRunLifecycle.active = false;
-  nodeRunLifecycle.terminalReported = false;
-}
 function readActiveProjectPath() {
-  return String(window.localStorage?.getItem('corona.activeProjectPath') || '').trim();
+  return String(worldModeState.activeProjectPath || '').trim();
 }
 function normalizeProjectPath(value) {
   return String(value || '')
@@ -1082,13 +936,6 @@ function stopLayoutResize() {
   window.removeEventListener('pointermove', handleLayoutResize);
   persistLayout();
   resizeEmbeddedWorkspaces();
-}
-function toggleRunDetail() {
-  if (runDetail.value) runDetailVisible.value = !runDetailVisible.value;
-}
-async function copyRunDetail() {
-  if (!runDetail.value) return;
-  try { await navigator.clipboard?.writeText(runDetail.value); } catch (_) {}
 }
 function resetZoom() {
   viewport.scale = 1;
@@ -1758,14 +1605,12 @@ function refreshEmbeddedWorkspaceStates() {
 function graphSnapshot() {
   refreshEmbeddedWorkspaceStates();
   try {
-    return JSON.parse(
-      JSON.stringify({
-        version: 1,
-        nodes: graph.nodes,
-        edges: graph.edges,
-        globalVariablesWorkspace: graph.globalVariablesWorkspace || {},
-      })
-    );
+    return cloneWebDto({
+      version: 1,
+      nodes: graph.nodes,
+      edges: graph.edges,
+      globalVariablesWorkspace: graph.globalVariablesWorkspace || {},
+    });
   } catch {
     return { version: 1, nodes: [], edges: [], globalVariablesWorkspace: {} };
   }
@@ -2326,19 +2171,29 @@ function currentTarget(projectPathOverride = '') {
     projectPath: projectPathOverride || loadedProjectPath || activeProjectPath.value || readActiveProjectPath(),
   };
 }
-async function selectRunTarget(event) {
+async function selectTarget(event) {
   const actorName = event.target.value;
   event.target.value = props.actorName;
+  const archive = loadedArchiveSession, loadSequence = graphLoadSequence;
+  const current = () => viewLifetime.current() && !panelClosing && archive && archive === loadedArchiveSession && loadSequence === graphLoadSequence;
   if (!initialLoadComplete || !(await saveNow())) return;
+  if (!current()) return;
   try {
-    const scene = bridgeResult(await editorApi.scene.getSnapshot(props.sceneName || ''));
-    const route = scene.scene || scene.id;
+    let sceneName = props.sceneName;
+    if (!sceneName) {
+      const active = await editorApi.scene.read_active();
+      if (!current() || active.archive_session !== archive) return;
+      sceneName = active.scene;
+    }
+    const scene = await editorApi.scene.read_scene({ archive_session: archive, scene: sceneName, actors: 'index' });
+    if (!current() || scene.archive_session !== archive) return;
+    const route = scene.scene;
     if (actorName && (!route || !scene.actors?.some(actor => actor.name === actorName))) {
-      throw new Error('运行目标已不在当前场景');
+      throw new Error('编辑目标已不在当前场景');
     }
     emit('select-target', { actorName, sceneName: route || '' });
   } catch (error) {
-    runStatus.value = error.message;
+    if (current()) logError('切换节点图目标失败', error);
   }
 }
 async function saveNow(targetOverride = null, { force = false } = {}) {
@@ -2368,15 +2223,13 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
   }
   const snapshot = graphSnapshot();
   const snapshotFingerprint = JSON.stringify(snapshot);
-  let runnable = true;
-  let code = '';
-  const validationErrors = [];
+  // Structural feedback belongs to the save the user is watching: an unfinished graph
+  // must never block the save, but the label must say why it is not a usable graph.
+  let structuralError = '';
   try {
     validateNodeGraph(snapshot);
-    code = nodeGraphToCode(snapshot);
   } catch (error) {
-    runnable = false;
-    validationErrors.push(String(error?.message || error));
+    structuralError = String(error?.message || error);
   }
   try {
     window.localStorage?.setItem(storageKeyForTarget(target), JSON.stringify({
@@ -2388,26 +2241,19 @@ async function saveNow(targetOverride = null, { force = false } = {}) {
 
   saveInFlight = (async () => {
     try {
-      const response = bridgeResult(await saveBlocklyTarget({
+      const response = await saveBlocklyTarget({
         target_type: target.targetType === 'model' ? 'actor' : target.targetType || 'actor',
         scene_name: isProject ? '' : target.sceneName || '',
         actor_name: isProject ? '' : target.actorName || '',
         script_kind: 'node_graph',
         project_path: target.projectPath, archive_session: target.archiveSession,
         workspace: snapshot,
-        code,
-        enabled: targetEnabledByKey.get(storageKeyForTarget(target)) ?? true,
-        runnable,
-        validation_errors: validationErrors,
-      }));
-      if (response?.status === 'error') {
-        throw new Error(response.message || '保存节点图失败');
-      }
+      });
       if (target.archiveSession !== loadedArchiveSession) return false;
       graphDirty = JSON.stringify(graphSnapshot()) !== snapshotFingerprint;
-      saveLabel.value = runnable
-        ? `已实时保存到当前世界 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
-        : `已实时保存（不可运行：${validationErrors[0]}）`;
+      saveLabel.value = structuralError
+        ? `已实时保存，但结构校验未通过：${structuralError}`
+        : `已实时保存到当前世界 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
       return response;
     } catch (error) {
       if (target.archiveSession !== loadedArchiveSession) return false;
@@ -2462,21 +2308,17 @@ async function loadGraphForCurrentTarget() {
     const target = currentTarget(scope.project_path);
     target.archiveSession = scope.archive_session;
     const isProject = target.targetType === 'project';
-    const response = bridgeResult(await loadBlocklyTarget({
+    const response = await loadBlocklyTarget({
       ...scope, target_type: target.targetType, script_kind: 'node_graph',
       scene_name: isProject ? '' : target.sceneName || '', actor_name: isProject ? '' : target.actorName || '',
-    }));
+    });
     if (!componentMounted || loadSequence !== graphLoadSequence) return;
-    if (response?.status === 'error') throw new Error(response.message || '节点图加载失败');
     loadedArchiveSession = scope.archive_session;
     loadedProjectPath = activeProjectPath.value = scope.project_path;
-    window.localStorage?.setItem('corona.activeProjectPath', scope.project_path);
     if (response?.status === 'loaded') {
-      targetEnabledByKey.set(storageKeyForTarget(target), response.target?.enabled !== false);
       shouldMigrateLocal = applyGraph(normalizeGraph(response.workspace || {}));
       saveLabel.value = '\u9879\u76ee\u8282\u70b9\u56fe\u5df2\u52a0\u8f7d';
     } else {
-      targetEnabledByKey.set(storageKeyForTarget(target), true);
       let draft = JSON.parse(window.localStorage?.getItem(storageKeyForTarget(target)) || 'null');
       // Older editors stored the workspace directly. New drafts belong to one opening.
       if (draft?.archive_session) draft = draft.archive_session === scope.archive_session ? draft.workspace : null;
@@ -2508,22 +2350,6 @@ async function loadGraphForCurrentTarget() {
     graphDirty = true;
     await saveNow();
   }
-}
-
-function bridgeResult(response) {
-  return response?.data?.data ?? response?.data ?? response ?? {};
-}
-
-function normalizeNodeGraphScriptStatus(response = {}) {
-  const status = bridgeResult(response) || {};
-  return {
-    ...status,
-    status: String(status.status || status.state || '').trim().toLowerCase(),
-    currentNodeId: String(status.marker?.id || ''),
-    currentNodeName: String(status.marker?.name || ''),
-    waitingEdgeId: String(status.waiting?.id || ''),
-    waitingEdgeName: String(status.waiting?.name || ''),
-  };
 }
 
 async function loadEmbeddedWorkspaceStates({ strict = false, verifyActive = false } = {}) {
@@ -2605,8 +2431,7 @@ async function handleGeneratedNodeGraph(result) {
     // The service validates the raw envelope first. Normalize only after that so
     // missing IDs, invalid positions, and dangling edges cannot be silently repaired.
     const candidate = normalizeGraph(result.workspace);
-    const analysis = validateNodeGraph(candidate);
-    nodeGraphToCode(candidate); // Deserializes every visible block and validates conditions/generators.
+    validateNodeGraph(candidate);
     const focus = findGeneratedGraphFocus(previous, candidate, previousSelection);
 
     isLoading = true;
@@ -2630,7 +2455,7 @@ async function handleGeneratedNodeGraph(result) {
     return {
       success: true,
       errors: [],
-      warnings: Array.isArray(analysis?.warnings) ? analysis.warnings : [],
+      warnings: [],
       summary: {
         nodeCount: candidate.nodes.length,
         edgeCount: candidate.edges.length,
@@ -2698,259 +2523,12 @@ function syncGeneratedNodeGraphConsumer() {
   }
 }
 
-
-
-function clearRunPoll() {
-  if (runPollTimer) window.clearInterval(runPollTimer);
-  runPollTimer = null;
-}
-const STATUS_STARTING = "\u542f\u52a8\u4e2d...";
-const STATUS_WAITING = "\u7b49\u5f85\u8fde\u7ebf\u6761\u4ef6\uff1a";
-const STATUS_RUNNING = "\u8fd0\u884c\u4e2d\uff1a";
-const STATUS_RUNNING_BASE = "\u8fd0\u884c\u4e2d";
-const STATUS_COMPLETED = "\u5df2\u5b8c\u6210";
-const STATUS_STOPPED = "\u5df2\u505c\u6b62";
-const STATUS_FAILED = "\u6267\u884c\u5931\u8d25\uff1a";
-const STATUS_UNKNOWN_ERROR = "\u672a\u77e5\u9519\u8bef";
-const STATUS_QUERY_FAILED = "\u72b6\u6001\u67e5\u8be2\u5931\u8d25";
-const LOG_QUERY_FAILED = "\u67e5\u8be2\u8282\u70b9\u56fe\u8fd0\u884c\u72b6\u6001\u5931\u8d25";
-function formatRunState(status) {
-  const state = status?.status || 'idle';
-  if (state === 'starting') return STATUS_STARTING;
-  if (state === 'running') {
-    if (status?.waitingEdgeName) return `${STATUS_WAITING}${status.waitingEdgeName}`;
-    if (status?.currentNodeName) return `${STATUS_RUNNING}${status.currentNodeName}`;
-    return STATUS_RUNNING_BASE;
-  }
-  if (state === 'completed') return STATUS_COMPLETED;
-  if (state === 'stopped') return STATUS_STOPPED;
-  if (state === 'error') return `${STATUS_FAILED}${status?.error || STATUS_UNKNOWN_ERROR}`;
-  return '';
-}
-function formatRunDetail(status) {
-  if (!status || typeof status !== 'object') return '';
-  const lines = [];
-  if (status.error) lines.push(`错误：${status.error}`);
-  if (isProjectTarget.value) {
-    const sceneName = status.resolvedSceneName
-      || status.nativeScene
-      || sceneActorContext.sceneName
-      || props.sceneName
-      || '当前场景';
-    const actorNames = sceneActorContext.actors
-      .map((actor) => String(actor?.name || '').trim())
-      .filter(Boolean);
-    lines.push('运行作用域：当前场景（项目节点图）');
-    lines.push(`运行场景：${sceneName}`);
-    lines.push('对象来源：场景管理中已导入的物体，由各积木的对象参数指定');
-    if (actorNames.length) lines.push(`可用物体：${actorNames.join(', ')}`);
-    else if (!sceneActorContext.available) lines.push('可用物体：暂时无法读取场景对象列表');
-  } else {
-    if (status.requestedScene || status.requestedActor) lines.push(`请求目标：${status.requestedScene || '(空场景)'} / ${status.requestedActor || '(空物体)'}`);
-    if (status.resolvedSceneName || status.resolvedActorName) lines.push(`绑定目标：${status.resolvedSceneName || '(空场景)'} / ${status.resolvedActorName || '(空物体)'}`);
-    if (status.bindingMode) lines.push(`绑定模式：${status.bindingMode === 'native_editor' ? 'Native Editor' : 'Python Scene'}`);
-    if (status.nativeScene) lines.push(`原生场景：${status.nativeScene}`);
-    if (Array.isArray(status.actorCandidates) && status.actorCandidates.length) lines.push(`物体候选：${status.actorCandidates.join(', ')}`);
-  }
-  return lines.join('\n');
-}
-function startRunPoll() {
-  clearRunPoll();
-  runPollTimer = window.setInterval(async () => {
-    if (!codeRunning.value) return;
-    try {
-      const status = normalizeNodeGraphScriptStatus(await editorApi.scripts.getStatus());
-      if (fileRunId && status.runId !== fileRunId) {
-        fileRunId = '';
-        clearRunPoll();
-        codeRunning.value = false;
-        startedRunForTarget = false;
-        setNodeGraphInputLocked(false);
-        return;
-      }
-      currentRunNodeId.value = status?.currentNodeId || '';
-      setNodeGraphInputLocked(Boolean(status?.inputLocked));
-      runStatus.value = formatRunState(status);
-      runDetail.value = formatRunDetail(status);
-      if (!['starting', 'running'].includes(status?.status)) {
-        if (status?.status === 'completed') reportNodeRunTerminal(true);
-        else if (status?.status === 'error') reportNodeRunTerminal(false, status?.error || runStatus.value);
-        else resetNodeRunLifecycle();
-        clearRunPoll();
-        codeRunning.value = Boolean(fileRunId && status.snapshotCaptured);
-        runBusy.value = false;
-        startedRunForTarget = false;
-        setNodeGraphInputLocked(false);
-      }
-    } catch (error) {
-      reportNodeRunTerminal(false, error?.message || error);
-      clearRunPoll();
-      codeRunning.value = false;
-      startedRunForTarget = false;
-      currentRunNodeId.value = '';
-      setNodeGraphInputLocked(false);
-      runStatus.value = STATUS_QUERY_FAILED;
-      logError(LOG_QUERY_FAILED, error);
-    }
-  }, 300);
-}
-async function stopNodeGraphRun(statusText = '已停止', restoreState = false) {
-  clearRunPoll();
-  try {
-    if (fileRunId || pendingFileRequest) {
-      const response = bridgeResult(await editorApi.scripts.stop(fileRunId, true, pendingFileRequest));
-      if (response.status === 'error' || response.restoreError) throw new Error(response.message || response.restoreError);
-      fileRunId = '';
-      pendingFileRequest = '';
-      if (restoreState) {
-        if (response?.restored) {
-          runStatus.value = '已停止并恢复运行前状态';
-          runDetail.value = '';
-        } else if (response?.restoreError) {
-          runStatus.value = `已停止，但场景恢复失败：${response.restoreError}`;
-          runDetail.value = response.restoreError;
-        } else {
-          runStatus.value = statusText;
-        }
-      } else {
-        runStatus.value = statusText;
-      }
-    }
-  } catch (error) {
-    runStatus.value = `停止节点图失败：${error?.message || error}`;
-    logError('停止节点图失败', error);
-  } finally {
-    startedRunForTarget = false;
-    codeRunning.value = Boolean(fileRunId || pendingFileRequest);
-    runBusy.value = false;
-    currentRunNodeId.value = '';
-    setNodeGraphInputLocked(false);
-    resetNodeRunLifecycle();
-  }
-}
-async function stopForPanelClose() {
+function markPanelClosing() {
   panelClosing = true;
-  if (!panelCloseStopPromise) {
-    // Closing can be reported by the title bar, pagehide, beforeunload and both
-    // parent/child unmount hooks. Keep one promise for the rest of this component
-    // lifetime so the backend stop and input unlock are never issued repeatedly.
-    panelCloseStopPromise = stopNodeGraphRun('\u8282\u70b9\u7a97\u53e3\u5df2\u5173\u95ed\uff0c\u8fd0\u884c\u5df2\u505c\u6b62', false);
-  }
-  return panelCloseStopPromise;
 }
 
-defineExpose({ stopForPanelClose });
+defineExpose({ markPanelClosing });
 
-function handleRunButtonClick() {
-  if (!codeRunning.value) reportNodeRunClicked();
-  return handleToggleRun();
-}
-
-async function handleToggleRun() {
-  if (panelClosing || runBusy.value) return;
-  runBusy.value = true;
-  try {
-    if (codeRunning.value) {
-      await stopNodeGraphRun('已停止', true);
-      return;
-    }
-    beginNodeRunAttempt();
-    if (!targetReady.value) {
-      runStatus.value = '请先选择运行目标';
-      reportNodeRunTerminal(false, runStatus.value);
-      return;
-    }
-    // A terminal error is a diagnostic, not a latch. Keep it visible until the
-    // next click, then rebuild from the current workspaces and start a fresh run.
-    clearRunPoll();
-    codeRunning.value = false;
-    startedRunForTarget = false;
-    currentRunNodeId.value = '';
-    runWarnings.value = [];
-    runDetail.value = '';
-    runDetailVisible.value = false;
-    setNodeGraphInputLocked(false);
-    refreshEmbeddedWorkspaceStates();
-    const runTarget = currentTarget();
-    try {
-      const snapshot = graphSnapshot();
-      const analysis = validateNodeGraph(snapshot);
-      runWarnings.value = analysis.warnings || [];
-    } catch (error) {
-      runStatus.value = `生成失败：${error?.message || error}`;
-      reportNodeRunTerminal(false, error?.message || error);
-      logError('生成节点图代码失败', error);
-      return;
-    }
-    const saved = await saveNow(runTarget, { force: true });
-    if (panelClosing || !componentMounted || loadedArchiveSession !== runTarget.archiveSession || storageKeyForTarget(currentTarget()) !== storageKeyForTarget(runTarget)) return;
-    if (!saved?.target?.runnable || !saved.target.revision) {
-      throw new Error(saved?.target?.validation_errors?.[0] || '未能保存可运行的脚本');
-    }
-    runStatus.value = '启动中...';
-    const requestId = crypto.randomUUID();
-    pendingFileRequest = requestId;
-    const response = bridgeResult(
-      await startScriptFile({
-        requestId,
-        archive_session: runTarget.archiveSession, project_path: saved.project_path, path: saved.target.code_path, revision: saved.target.revision,
-        target_type: saved.target.target_type, scene_name: saved.target.scene_name, actor_name: saved.target.actor_name,
-      })
-    );
-    pendingFileRequest = '';
-    if (panelClosing || !componentMounted || loadedArchiveSession !== runTarget.archiveSession || storageKeyForTarget(currentTarget()) !== storageKeyForTarget(runTarget)) {
-      if (response.runId) await editorApi.scripts.stop(response.runId);
-      setNodeGraphInputLocked(false);
-      return;
-    }
-    if ((response?.status === 'error' && !response.runId) || response?.success === false) {
-      throw new Error(response?.message || '后端拒绝执行节点图');
-    }
-    if (!response.runId) throw new Error('脚本运行实例未创建');
-    if (['stopped', 'finished', 'completed'].includes(response.status) && !response.snapshotCaptured) {
-      runStatus.value = '本次运行已结束';
-      return;
-    }
-    fileRunId = response.runId;
-    startedRunForTarget = true;
-    codeRunning.value = true;
-    reportNodeRunStarted();
-    setNodeGraphInputLocked(true);
-    runStatus.value = runWarnings.value.length ? `\u8fd0\u884c\u4e2d\uff08${runWarnings.value[0]}\uff09` : '\u8fd0\u884c\u4e2d';
-    startRunPoll();
-  } catch (error) {
-    startedRunForTarget = false;
-    // After a lost acknowledgement the Stop button can still cancel by requestId.
-    if (!error.scriptRunUnconfirmed) pendingFileRequest = '';
-    codeRunning.value = Boolean(pendingFileRequest);
-    clearRunPoll();
-    currentRunNodeId.value = '';
-    setNodeGraphInputLocked(false);
-    runStatus.value = pendingFileRequest ? '启动回执未确认，可点击停止并恢复' : `执行失败：${error?.message || error}`;
-    reportNodeRunTerminal(false, error?.message || error);
-    logError('执行节点图失败', error);
-  } finally {
-    runBusy.value = false;
-  }
-}
-
-function currentProjectNodeGraphRuntimeState() {
-  return {
-    ready: Boolean(componentMounted && unregisterProjectNodeGraphRuntimeHandler),
-    running: codeRunning.value,
-    busy: runBusy.value,
-    status: runStatus.value,
-    detail: runDetail.value,
-  };
-}
-function syncProjectNodeGraphRuntimeState() {
-  if (!isProjectTarget.value || !unregisterProjectNodeGraphRuntimeHandler) return;
-  publishProjectNodeGraphRuntimeState(currentProjectNodeGraphRuntimeState());
-}
-watch(
-  [codeRunning, runBusy, runStatus, runDetail],
-  syncProjectNodeGraphRuntimeState
-);
 watch(
   () => [activeNodeTutorialTaskKey.value, canonicalJson(tutorialNodeBindings.value)],
   () => {
@@ -2984,21 +2562,26 @@ function reconcileSceneActorReferenceIssues() {
 }
 async function refreshSceneActorOptions({ rescan = false } = {}) {
   const refreshSequence = ++actorOptionsRefreshSequence;
-  const requestedSceneName = String(props.sceneName || '').trim();
+  const archive = loadedArchiveSession;
+  const graphSequence = graphLoadSequence;
+  const current = () => viewLifetime.current() && !panelClosing && archive
+    && archive === loadedArchiveSession && graphSequence === graphLoadSequence;
+  let requestedSceneName = String(props.sceneName || '').trim();
   try {
-    const response = await editorApi.scene.listActorTree(requestedSceneName);
+    if (!current()) return false;
+    if (!requestedSceneName) {
+      const active = await editorApi.scene.read_active();
+      if (!current() || active.archive_session !== archive) return false;
+      requestedSceneName = String(active.scene || '').trim();
+    }
+    const response = await editorApi.scene.read_scene({ archive_session: archive, scene: requestedSceneName, actors: 'context' });
+    if (!current() || response?.archive_session !== archive || response?.scene !== requestedSceneName) return false;
     if (response?.success === false || response?.status === 'error') {
       throw new Error(response?.message || 'Actor tree query failed');
     }
-    const payload = response?.data ?? response?.result ?? response;
-    const hasActorContainer = Array.isArray(payload) || (
-      payload
-      && typeof payload === 'object'
-      && ['actors', 'data', 'result', 'children', 'items'].some((field) => field in payload)
-    );
-    if (!hasActorContainer) throw new Error('Actor tree response has no actor list');
+    if (!Array.isArray(response.actors)) throw new Error('Actor tree response has no actor list');
     const actorsByName = new Map();
-    actorRecordsFromSceneTree(payload).forEach((actor) => {
+    actorRecordsFromSceneTree(response.actors).forEach((actor) => {
       actorsByName.set(actorContextNameKey(actor.name), actor);
     });
     if (props.actorName) {
@@ -3008,7 +2591,7 @@ async function refreshSceneActorOptions({ rescan = false } = {}) {
     }
     const actors = Array.from(actorsByName.values())
       .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
-    if (!componentMounted || refreshSequence !== actorOptionsRefreshSequence) return false;
+    if (!componentMounted || refreshSequence !== actorOptionsRefreshSequence || !current()) return false;
 
     const revision = actorContextRevision(requestedSceneName, actors);
     const changed = sceneActorContext.available !== true
@@ -3032,7 +2615,7 @@ async function refreshSceneActorOptions({ rescan = false } = {}) {
     }
     return changed;
   } catch (error) {
-    if (componentMounted && refreshSequence === actorOptionsRefreshSequence) {
+    if (componentMounted && refreshSequence === actorOptionsRefreshSequence && current()) {
       sceneActorContext.sceneName = requestedSceneName;
       sceneActorContext.available = false;
       sceneActorContext.revision = '';
@@ -3098,7 +2681,7 @@ function updateCanvasSize() {
   clampViewport();
 }
 async function onActiveProjectChanged(event) {
-  const nextProjectPath = String(event?.detail?.projectPath || readActiveProjectPath()).trim();
+  const nextProjectPath = String(event?.projectPath || event?.path || readActiveProjectPath()).trim();
   if (!nextProjectPath) return;
   if (normalizeProjectPath(nextProjectPath) === normalizeProjectPath(activeProjectPath.value)) {
     return;
@@ -3114,19 +2697,12 @@ async function onActiveProjectChanged(event) {
   cabbageAssistant.clearPreWarning();
   activeProjectPath.value = nextProjectPath;
   loadedProjectPath = '';
-  targetEnabledByKey.clear();
   applyGraph(normalizeGraph({}));
-  runStatus.value = '';
-  currentRunNodeId.value = '';
-  runWarnings.value = [];
   if (!componentMounted) return;
   await loadGraphForCurrentTarget();
   await refreshSceneActorOptions();
 }
-function onProjectStorageChanged(event) {
-  if (event?.key !== 'corona.activeProjectPath') return;
-  onActiveProjectChanged({ detail: { projectPath: event.newValue || '' } });
-}
+let stopProjectChanged = null;
 
 
 watch(
@@ -3159,15 +2735,11 @@ watch(
       sceneName: old?.[0] || '',
       actorName: old?.[1] || '',
     };
-    if (startedRunForTarget || codeRunning.value) await stopNodeGraphRun('\u5df2\u505c\u6b62');
     if (!componentMounted) return;
     clearExternalDrag();
     cancelMacroPointerDrag();
     if ((oldTarget.targetType === 'project' || oldTarget.actorName) && !isLoading) await saveNow(oldTarget);
     if (!componentMounted) return;
-    runStatus.value = '';
-    currentRunNodeId.value = '';
-    runWarnings.value = [];
     syncGeneratedNodeGraphConsumer();
     await refreshSceneActorOptions();
     if (componentMounted) await loadGraphForCurrentTarget();
@@ -3178,31 +2750,13 @@ function flushSessionGraph(session) {
   return saveNow();
 }
 
-function registerNodeGraphFlusher() {
-  const flushers = window.__coronaNodeGraphFlushers instanceof Set
-    ? window.__coronaNodeGraphFlushers
-    : new Set();
-  window.__coronaNodeGraphFlushers = flushers;
-  flushers.add(flushSessionGraph);
-  window.__coronaNodeGraphFlushSave = async session => {
-    const results = await Promise.all(
-      Array.from(window.__coronaNodeGraphFlushers || []).map((flush) => Promise.resolve().then(() => flush(session)))
-    );
-    if (results.some((result) => result === false)) {
-      throw new Error('\u8282\u70b9\u56fe\u4fdd\u5b58\u5931\u8d25\uff0c\u5df2\u53d6\u6d88\u5168\u5c40\u8fd0\u884c');
-    }
-    return true;
-  };
-}
-function unregisterNodeGraphFlusher() {
-  window.__coronaNodeGraphFlushers?.delete?.(flushSessionGraph);
-  if (!window.__coronaNodeGraphFlushers?.size) {
-    delete window.__coronaNodeGraphFlushSave;
-    delete window.__coronaNodeGraphFlushers;
-  }
-}
+let graphSaveRegistration = null;
 onMounted(async () => {
   componentMounted = true;
+  graphSaveRegistration = getNodeGraphSaves().register({
+    getSession: () => initialLoadComplete ? loadedArchiveSession : '',
+    flush: flushSessionGraph,
+  });
   activeProjectPath.value = readActiveProjectPath() || activeProjectPath.value;
 
   // The node graph runs in its own CEF page and therefore owns a separate Pinia
@@ -3211,20 +2765,17 @@ onMounted(async () => {
   const currentCabbageScopeId = () => reviewScopeId(
     normalizeProjectPath(activeProjectPath.value || readActiveProjectPath()),
   );
-  const cachedCabbageContext = readCabbageAssistantContext(currentCabbageScopeId());
-  if (cachedCabbageContext) cabbageAssistant.hydrateContext(cachedCabbageContext);
   unsubscribeCabbageContext = subscribeCabbageAssistantContext(
-    (snapshot) => {
+    (snapshot, origin) => {
       if (componentMounted) {
-        cabbageAssistant.hydrateContext(snapshot);
+        cabbageAssistant.hydrateContext(snapshot, origin);
         scheduleTutorialNodeStateObservation();
       }
     },
     { projectScopeId: currentCabbageScopeId, emitCurrent: true },
   );
 
-  window.addEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.addEventListener('storage', onProjectStorageChanged);
+  stopProjectChanged = subscribeProjectChanged(onActiveProjectChanged);
   window.addEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
 
   // Establish the visible layout before waiting for bridge subscriptions and data loads,
@@ -3238,24 +2789,16 @@ onMounted(async () => {
   // Event subscription is useful for later object updates, but it must not block the
   // first graph paint. Some native bridge shutdown/startup transitions can make an
   // event registration noticeably slower than loading the saved graph itself.
-  Promise.allSettled([
-    editorApi.scene.observe('selection', onNodeGraphActorChanged),
-    editorApi.scene.observe('tree', onNodeGraphSceneTreeChanged),
-  ]).then((subscriptionResults) => {
-    const [actorSubscription, sceneTreeSubscription] = subscriptionResults;
-    if (actorSubscription.status === 'fulfilled') {
-      if (componentMounted) actorChangedCallbackToken = actorSubscription.value;
-      else editorApi.off(actorSubscription.value).catch(() => {});
-    } else {
-      logError('Failed to subscribe to actor changes', actorSubscription.reason);
-    }
-    if (sceneTreeSubscription.status === 'fulfilled') {
-      if (componentMounted) sceneTreeChangedCallbackToken = sceneTreeSubscription.value;
-      else editorApi.off(sceneTreeSubscription.value).catch(() => {});
-    } else {
-      logError('Failed to subscribe to scene tree changes', sceneTreeSubscription.reason);
-    }
-  });
+  viewLifetime.subscribe(
+    callback => getObserverRuntime().observe('selection', callback),
+    onNodeGraphActorChanged,
+    token => getObserverRuntime().off(token),
+  ).catch(error => logError('Failed to subscribe to actor changes', error));
+  viewLifetime.subscribe(
+    callback => getObserverRuntime().observe('tree', callback),
+    onNodeGraphSceneTreeChanged,
+    token => getObserverRuntime().off(token),
+  ).catch(error => logError('Failed to subscribe to scene tree changes', error));
 
   // Actor choices are needed by object-reference dropdowns, so finish the first scan
   // before hydrating Blockly. Unlike the event subscriptions above, this request is on
@@ -3292,24 +2835,12 @@ onMounted(async () => {
     });
     requestNodeGraphReview(500);
   }
-  window.addEventListener('keydown', handleFullscreenKey);
-  registerNodeGraphFlusher();
-  if (isProjectTarget.value) {
-    unregisterProjectNodeGraphSaveHandler = registerProjectNodeGraphSaveHandler(flushSessionGraph);
-    unregisterProjectNodeGraphRuntimeHandler = registerProjectNodeGraphRuntimeHandler({
-      toggle: session => {
-        if (!session || session !== loadedArchiveSession) throw new Error('项目会话已切换');
-        return handleToggleRun();
-      },
-      getState: currentProjectNodeGraphRuntimeState,
-    });
-    syncProjectNodeGraphRuntimeState();
-  }
 });
 onBeforeUnmount(() => {
+  viewLifetime.dispose();
   componentMounted = false;
-  window.removeEventListener('corona-active-project-changed', onActiveProjectChanged);
-  window.removeEventListener('storage', onProjectStorageChanged);
+  stopProjectChanged?.();
+  stopProjectChanged = null;
   window.removeEventListener('cabbage-guidance-prepare', handleGuidancePrepare);
   unsubscribeCabbageContext?.();
   unsubscribeCabbageContext = null;
@@ -3317,32 +2848,10 @@ onBeforeUnmount(() => {
   graphLoadSequence += 1;
   if (actorOptionsRefreshTimer) window.clearTimeout(actorOptionsRefreshTimer);
   actorOptionsRefreshTimer = null;
-  if (actorChangedCallbackToken) {
-    editorApi.off(actorChangedCallbackToken).catch((error) => {
-      logError('Failed to unsubscribe from actor changes', error);
-    });
-    actorChangedCallbackToken = null;
-  }
-  if (sceneTreeChangedCallbackToken) {
-    editorApi.off(sceneTreeChangedCallbackToken).catch((error) => {
-      logError('Failed to unsubscribe from scene tree changes', error);
-    });
-    sceneTreeChangedCallbackToken = null;
-  }
   stopNodeGraphReview?.();
   stopNodeGraphReview = null;
-  unregisterProjectNodeGraphRuntimeHandler?.();
-  unregisterProjectNodeGraphRuntimeHandler = null;
-  unregisterProjectNodeGraphSaveHandler?.();
-  unregisterProjectNodeGraphSaveHandler = null;
   unregisterAiNodeGraphConsumer?.();
   unregisterAiNodeGraphConsumer = null;
-  window.removeEventListener('keydown', handleFullscreenKey);
-  if (isFullscreen.value) {
-    appService.redockPanel().catch(() => {});
-    isFullscreen.value = false;
-  }
-  unregisterNodeGraphFlusher();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   if (preWarningTimer) window.clearTimeout(preWarningTimer);
@@ -3350,16 +2859,15 @@ onBeforeUnmount(() => {
   if (tutorialObservationTimer) window.clearTimeout(tutorialObservationTimer);
   tutorialObservationTimer = null;
   lastTutorialObservationSignature = '';
-  if (initialLoadComplete && graphDirty) saveNow(null, { force: true });
+  graphSaveRegistration?.retire().catch(error => logError('卸载节点图保存失败，保留待保存状态', error));
+  graphSaveRegistration = null;
   resizeObserver?.disconnect?.();
   if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
   resizeFrame = 0;
-  clearRunPoll();
   clearExternalDrag();
   cancelMacroPointerDrag();
   endCanvasPan();
-  stopForPanelClose().catch(() => {});
-  setNodeGraphInputLocked(false);
+  markPanelClosing();
   window.removeEventListener('mousemove', onDragMove);
   window.removeEventListener('mouseup', stopNodeDrag);
 });
@@ -3381,23 +2889,7 @@ onBeforeUnmount(() => {
   border: 1px solid #1b241d;
   border-radius: 12px;
 }
-.node-graph-workspace.fullscreen {
-  position: fixed;
-  inset: 12px;
-  z-index: 2147483000;
-  width: auto;
-  height: auto;
-  min-height: 0;
-  border-radius: 10px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72);
-}
-.node-graph-workspace.fullscreen::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background: rgba(8, 8, 6, 0.86);
-}
+
 .ng-toolbar {
   position: relative;
   min-height: 42px;
@@ -3432,36 +2924,6 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin-left: auto;
 }
-.ng-run {
-  height: 28px;
-  min-width: 58px;
-  padding: 0 13px;
-  border: 1px solid #b3995d;
-  border-radius: 8px;
-  background: #4d4024;
-  color: #e6d5a7;
-  font-weight: 800;
-  cursor: pointer;
-}
-.ng-run:hover:not(:disabled) {
-  background: #4d4024;
-}
-.ng-run.running {
-  border-color: #fb7185;
-  background: #9f1239;
-}
-.ng-run:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-.ng-run-status {
-  max-width: 240px;
-  overflow: hidden;
-  color: #e8ede3;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .ng-mode {
   height: 28px;
   padding: 0 12px;
@@ -3480,6 +2942,14 @@ onBeforeUnmount(() => {
 .ng-mode.delete.active {
   background: #b91c1c;
   border-color: #f87171;
+}
+.ng-save-status {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8d9e85;
+  font-size: 12px;
 }
 .ng-empty {
   height: 100%;
@@ -3818,13 +3288,6 @@ onBeforeUnmount(() => {
   background: #b3995d;
 }
 
-.ng-node.running {
-  border-color: #facc15;
-  box-shadow:
-    0 0 0 3px rgba(250, 204, 21, 0.2),
-    0 0 22px rgba(250, 204, 21, 0.32),
-    0 14px 24px rgba(0, 0, 0, 0.36);
-}
 .ng-node-type-badge {
   flex: 0 0 auto;
   padding: 3px 7px;
@@ -4052,45 +3515,5 @@ onBeforeUnmount(() => {
 }
 .ng-splitter.horizontal {
   cursor: row-resize;
-}
-.ng-run-status {
-  cursor: pointer;
-}
-.ng-run-detail {
-  position: absolute;
-  top: 48px;
-  right: 12px;
-  z-index: 80;
-  width: min(620px, calc(100% - 24px));
-  max-height: 45%;
-  padding: 10px;
-  border: 1px solid #746137;
-  border-radius: 10px;
-  background: rgba(8, 8, 6, 0.98);
-  box-shadow: 0 16px 35px rgba(0, 0, 0, 0.45);
-  color: #e8ede3;
-}
-.ng-run-detail-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 7px;
-}
-.ng-run-detail-head button {
-  border: 1px solid #746137;
-  border-radius: 6px;
-  padding: 3px 9px;
-  background: #242016;
-  color: #fff3c8;
-  cursor: pointer;
-}
-.ng-run-detail pre {
-  max-height: 280px;
-  overflow: auto;
-  margin: 0;
-  color: #fecaca;
-  font: 12px/1.55 Consolas, monospace;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 </style>

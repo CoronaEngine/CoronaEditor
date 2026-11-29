@@ -7,150 +7,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// Mirrors the shape of the C++ Editor API manifest closely enough for the JS validator:
-// every entry needs `allowed_callers` to include the CEF caller bit (1).
-const CALLER_CEF = 1;
-
-const MANIFEST_METHODS = [
-  {
-    api: 'ProjectLauncher.open_project_file', js_wrapper: 'project.openProjectFile',
-    params: [], return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'ProjectLauncher.browse_folder', js_wrapper: 'project.browseFolder',
-    params: [{ name: 'path', type: 'string', optional: true }],
-    return: 'string', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'ProjectLauncher.open_project', js_wrapper: 'project.openProject',
-    params: [{ name: 'path', type: 'string' }, { name: 'options', type: 'object', optional: true }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.select_model_file', js_wrapper: 'sceneTools.selectModelFile',
-    params: [{ name: 'scene_name', type: 'string' }, { name: 'actor_name', type: 'string' },
-      { name: 'file_type', type: 'string', optional: true }],
-    return: 'string', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'MainView.import_resource_file', js_wrapper: 'main.importResourceFile',
-    params: [{ name: 'scene_name', type: 'string' }, { name: 'file_type', type: 'string' }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.select_screenshot_path', js_wrapper: 'sceneTools.selectScreenshotPath',
-    params: [{ name: 'scene_name', type: 'string', optional: true },
-      { name: 'camera_name', type: 'string', optional: true }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.get_restir_settings', js_wrapper: 'sceneTools.getRestirSettings',
-    params: [{ name: 'scene_name', type: 'string' }, { name: 'camera_id', type: 'string' }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.set_restir_settings', js_wrapper: 'sceneTools.setRestirSettings',
-    params: [{ name: 'scene_name', type: 'string' }, { name: 'camera_id', type: 'string' }, { name: 'settings', type: 'object' }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.get_model_nodes',
-    js_wrapper: 'sceneTools.getModelNodes',
-    params: [{ name: 'scene_name', type: 'string' }, { name: 'actor_name', type: 'string' },
-      { name: 'parent_index', type: 'integer', optional: true }, { name: 'offset', type: 'integer', optional: true },
-      { name: 'limit', type: 'integer', optional: true }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.set_model_node_state',
-    js_wrapper: 'sceneTools.setModelNodeState',
-    params: [{ name: 'scene_name', type: 'string' }, { name: 'actor_name', type: 'string' },
-      { name: 'node_index', type: 'integer' }, { name: 'state', type: 'object' }],
-    return: 'object', allowed_callers: CALLER_CEF,
-  },
-  { api: 'EditorApi.list_methods', params: [], return: 'object', allowed_callers: CALLER_CEF },
-  { api: 'EditorApi.list_events', params: [], return: 'object', allowed_callers: CALLER_CEF },
-  {
-    api: 'EditorApi.register_callback',
-    params: [
-      { name: 'event', type: 'string' },
-      { name: 'spec', type: 'object', optional: true },
-    ],
-    return: 'object',
-    allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'EditorApi.unregister_callback',
-    params: [{ name: 'token', type: 'integer' }],
-    return: 'object',
-    allowed_callers: CALLER_CEF,
-  },
-  {
-    api: 'SceneTools.list_scene_tree',
-    js_wrapper: 'sceneTools.listSceneTree',
-    params: [{ name: 'sceneName', type: 'string' }],
-    return: 'object',
-    allowed_callers: CALLER_CEF,
-  },
-];
-
-const MANIFEST_EVENTS = [
-  {
-    event: 'events.onActorChanged',
-    js_wrapper: 'events.onActorChanged',
-    payload: 'object',
-    allowed_callers: CALLER_CEF,
-  },
-  {
-    event: 'Test.extension', js_wrapper: 'events.onExtension',
-    payload: 'object', allowed_callers: CALLER_CEF,
-  },
-];
-
 function createFakeCefHost() {
-  const failFor = new Set();
   const hangFor = new Set();
   const requests = [];
   const pending = new Map();
+  const callbacks = new Map();
 
   return {
     requests,
-    failFor,
     hangFor,
     pending,
-    cefQuery({ request, onSuccess, onFailure }) {
-      let payload = null;
-      try {
-        payload = JSON.parse(request);
-      } catch (error) {
-        onFailure(-1, `unparseable request: ${error.message}`);
-        return;
-      }
-
-      requests.push(payload);
-
-      // Emulates a native handler that accepts the request and never answers it.
-      if (hangFor.has(payload.api)) {
-        pending.set(payload.api, { onSuccess, onFailure });
-        return;
-      }
-      if (failFor.has(payload.api)) {
-        onFailure(-2, `${payload.api} refused by native`);
-        return;
-      }
-      if (payload.api === 'EditorApi.list_methods') {
-        onSuccess(JSON.stringify({ status: 'success', data: { methods: MANIFEST_METHODS } }));
-        return;
-      }
-      if (payload.api === 'EditorApi.list_events') {
-        onSuccess(JSON.stringify({ status: 'success', data: { events: MANIFEST_EVENTS } }));
-        return;
-      }
-      if (payload.api === 'EditorApi.register_callback') {
-        onSuccess(JSON.stringify({ status: 'success', data: { callback_token: 42 } }));
-        return;
-      }
-      onSuccess(JSON.stringify({ status: 'success', data: {} }));
+    callbacks,
+    corona: {
+      project: {
+        open_project(...args) {
+          const api = 'corona.project.open_project';
+          requests.push({ api, args });
+          if (hangFor.has(api)) return new Promise((resolve, reject) => pending.set(api, { resolve, reject }));
+          return Promise.resolve({ ok: true, status: 'opened', path: args[0] });
+        },
+        open_project_file(...args) {
+          const api = 'corona.project.open_project_file';
+          requests.push({ api, args });
+          return new Promise((resolve, reject) => pending.set(api, { resolve, reject }));
+        },
+      },
+      scene: {
+        read_camera_render_settings(...args) {
+          requests.push({ api: 'corona.scene.read_camera_render_settings', args });
+          return Promise.resolve({ archive_session: args[2].archive_session, scene: args[0], camera_id: args[1], settings: {} });
+        },
+        set_camera_render_settings(...args) {
+          requests.push({ api: 'corona.scene.set_camera_render_settings', args });
+          return Promise.resolve({ archive_session: args[2].archive_session, scene: args[0], camera_id: args[1] });
+        },
+      },
+    },
+    emit(token, payload, event) {
+      callbacks.get(token)?.callback(payload, event);
     },
   };
 }
@@ -160,234 +54,153 @@ async function loadEditorApi() {
   const host = createFakeCefHost();
   globalThis.window = host;
   const module = await import(`../../src/api/editorApi.js?fresh=${Date.now()}${Math.random()}`);
-  return { editorApi: module.editorApi, host, limits: module.editorApiTransportLimits };
+  return { editorApi: module.editorApi, host };
 }
 
 test('retired log subscription is absent before and after loading native events', async () => {
   const { editorApi } = await loadEditorApi();
-  assert.equal(editorApi.events.onLogBatch, undefined);
-  const token = await editorApi.events.onActorChanged(() => {});
-  assert.equal(editorApi.events.onLogBatch, undefined);
-  await editorApi.off(token);
-  const extensionToken = await editorApi.events.onExtension(() => {});
-  await editorApi.off(extensionToken);
+  assert.equal(editorApi.events?.onLogBatch, undefined);
+  assert.equal(editorApi.events?.onLogBatch, undefined);
+  assert.equal(editorApi.events?.onExtension, undefined, 'native discovery cannot add implicit capabilities');
 });
 
-test('model node wrappers preserve actor and numeric node identity in native requests', async () => {
+test('orphan mesh movement subscription is absent before and after loading native events', async () => {
+  const { editorApi } = await loadEditorApi();
+  assert.equal(editorApi.events?.onMeshMoveResult, undefined);
+  assert.equal(editorApi.events?.onMeshMoveResult, undefined);
+});
+
+test('model node operations are not exposed through the manifest transport', async () => {
   const { editorApi, host } = await loadEditorApi();
-  await editorApi.sceneTools.getModelNodes('scene.ini', 'Temple', -1, 0, 50);
-  const patch = { visible: false, position: [1, 2, 3] };
-  await editorApi.sceneTools.setModelNodeState('scene.ini', 'Temple', 12, patch);
-  assert.deepEqual(host.requests.find((item) => item.api === 'SceneTools.get_model_nodes').args,
-    ['scene.ini', 'Temple', -1, 0, 50]);
-  assert.deepEqual(host.requests.find((item) => item.api === 'SceneTools.set_model_node_state').args,
-    ['scene.ini', 'Temple', 12, patch]);
+  assert.equal(editorApi.sceneTools?.getModelNodes, undefined);
+  assert.equal(editorApi.sceneTools?.set_model_node_state, undefined);
+  assert.equal(host.requests.some((item) => item.api === 'SceneTools.get_model_nodes' || item.api === 'SceneTools.set_model_node_state'), false);
 });
 
-// Runs `body` with a short transport wait so timeout behaviour is exercised without
-// making the suite wait for the production 30s limit.
-async function withShortTimeout(limits, body) {
-  const original = limits.responseTimeoutMs;
-  limits.responseTimeoutMs = 20;
-  try {
-    return await body();
-  } finally {
-    limits.responseTimeoutMs = original;
-  }
-}
-
-test('a callback whose unregister failed must not stay reachable', async () => {
+test('camera render settings use one scoped V8 patch and expose no legacy Web setters', async () => {
   const { editorApi, host } = await loadEditorApi();
-  const seen = [];
+  const patch = {
+    archive_session: 'archive-7',
+    vision: { render_mode: 'restir', accumulation: true },
+  };
 
-  const token = await editorApi.events.onActorChanged((payload) => seen.push(payload));
-  assert.equal(token, 42, 'the registration must return the native callback token');
+  await editorApi.scene.set_camera_render_settings('SceneA', 'camera-1', patch);
 
-  // Sanity: while registered, the event reaches the handler.
-  globalThis.window.__coronaEditorApiDispatch({
-    token,
-    event: 'events.onActorChanged',
-    payload: { n: 1 },
+  assert.deepEqual(host.requests.find(item => item.api === 'corona.scene.set_camera_render_settings'), {
+    api: 'corona.scene.set_camera_render_settings', args: ['SceneA', 'camera-1', patch],
   });
-  assert.deepEqual(seen, [{ n: 1 }]);
-
-  // Native refuses the unregister. The local registration must still be dropped, otherwise
-  // the handler (and everything it closes over) leaks for the lifetime of the page.
-  host.failFor.add('EditorApi.unregister_callback');
-  await assert.rejects(() => editorApi.off(token));
-
-  globalThis.window.__coronaEditorApiDispatch({
-    token,
-    event: 'events.onActorChanged',
-    payload: { n: 2 },
-  });
-  assert.deepEqual(seen, [{ n: 1 }], 'a handler whose unregister failed must not stay reachable');
+  assert.equal(editorApi.sceneTools?.setRenderBackend, undefined);
+  assert.equal(editorApi.sceneTools?.setOutputMode, undefined);
+  assert.equal(editorApi.sceneTools?.setVisionRenderMode, undefined);
+  assert.equal(editorApi.sceneTools?.setVisionAccumulation, undefined);
+  assert.equal(editorApi.sceneTools?.setVisionDenoise, undefined);
+  assert.equal(editorApi.sceneTools?.setVisionDenoiser, undefined);
+  assert.equal(editorApi.sceneTools?.setVisionStablePlanes, undefined);
+  assert.equal(host.requests.some(item => item.api.startsWith('SceneTools.set_')), false);
 });
 
-test('a request with no native reply must fail with a diagnosable timeout', async () => {
-  const { editorApi, host, limits } = await loadEditorApi();
+test('editor API calls pass structured values through the typed V8 binding', async () => {
+  const { editorApi, host } = await loadEditorApi();
+  const options = { load_policy: 'degraded' };
+  await editorApi.project.open_project('C:/Projects/Kitchen/Kitchen.corona', options);
 
-  await withShortTimeout(limits, async () => {
-    host.hangFor.add('EditorApi.list_methods');
-
-    await assert.rejects(
-      () => editorApi.listMethods(),
-      (error) => {
-        assert.equal(error.code, 'EDITOR_API_TIMEOUT');
-        assert.match(error.message, /EditorApi\.list_methods/);
-        // The native side may still be working; the message must not claim it was cancelled.
-        assert.match(error.message, /may still be in progress/i);
-        return true;
-      }
-    );
-  });
-});
-
-test('a reply that arrives within the limit must still resolve', async () => {
-  const { editorApi, limits } = await loadEditorApi();
-
-  await withShortTimeout(limits, async () => {
-    const response = await editorApi.listMethods();
-    assert.ok(response, 'a prompt native reply must resolve normally');
-  });
-});
-
-test('a late native reply after a timeout must be ignored', async () => {
-  const { editorApi, host, limits } = await loadEditorApi();
-
-  await withShortTimeout(limits, async () => {
-    host.hangFor.add('EditorApi.list_methods');
-    await assert.rejects(() => editorApi.listMethods());
-
-    // The native handler finally answers. This must neither throw nor try to settle twice.
-    const late = host.pending.get('EditorApi.list_methods');
-    assert.ok(late, 'the fake host must have captured the hung request');
-    assert.doesNotThrow(() =>
-      late.onSuccess(JSON.stringify({ status: 'success', data: { methods: MANIFEST_METHODS } }))
-    );
-  });
+  const call = host.requests.find((request) => request.api === 'corona.project.open_project');
+  assert.deepEqual(call.args, ['C:/Projects/Kitchen/Kitchen.corona', options]);
+  assert.equal(host.cefQuery, undefined);
 });
 
 const PICKER_CASES = [
   {
-    api: 'ProjectLauncher.open_project_file',
-    invoke: (editorApi) => editorApi.project.openProjectFile(),
+    api: 'corona.project.open_project_file',
+    invoke: (editorApi) => editorApi.project.open_project_file(),
     selected: { name: 'Kitchen', path: 'C:/Projects/Kitchen/Kitchen.corona' },
     canceled: {},
-  },
-  {
-    api: 'ProjectLauncher.browse_folder',
-    invoke: (editorApi) => editorApi.project.browseFolder('C:/Projects'),
-    selected: 'C:/Projects/Kitchen',
-    canceled: '',
-  },
-  {
-    api: 'SceneTools.select_model_file',
-    invoke: (editorApi) => editorApi.sceneTools.selectModelFile('scene.ini', 'Chair'),
-    selected: 'Assets/Chair.glb',
-    canceled: '',
-  },
-  {
-    api: 'MainView.import_resource_file',
-    invoke: (editorApi) => editorApi.main.importResourceFile('scene.ini', 'model'),
-    selected: { status: 'success', scene: 'scene.ini', path: 'Assets/Chair.glb',
-      file_path: 'Assets/Chair.glb', actor_type: 'model' },
-    canceled: { status: 'canceled', message: '用户取消了文件选择' },
-  },
-  {
-    api: 'SceneTools.select_screenshot_path',
-    invoke: (editorApi) => editorApi.sceneTools.selectScreenshotPath('scene.ini', 'camera-a'),
-    selected: { status: 'success', path: 'C:/Pictures/Kitchen.png', camera_name: 'camera-a' },
-    canceled: { status: 'canceled', path: '' },
   },
 ];
 
 for (const picker of PICKER_CASES) {
   for (const result of ['selected', 'canceled']) {
-    test(`${picker.api} accepts a ${result} result after the ordinary RPC deadline`, async () => {
-      const { editorApi, host, limits } = await loadEditorApi();
+    test(`${picker.api} accepts a ${result} result after waiting for user selection`, async () => {
+      const { editorApi, host } = await loadEditorApi();
 
-      await withShortTimeout(limits, async () => {
-        host.hangFor.add(picker.api);
-        // Observe rejection immediately so the old timeout produces an assertion failure,
-        // not an unhandled rejection before the simulated user finishes the dialog.
-        const outcome = picker.invoke(editorApi).then(
-          (value) => ({ value }), (error) => ({ error }),
-        );
-        await new Promise((resolve) => setTimeout(resolve, 60));
+      host.hangFor.add(picker.api);
+      // Observe rejection immediately so the old timeout produces an assertion failure,
+      // not an unhandled rejection before the simulated user finishes the dialog.
+      const outcome = picker.invoke(editorApi).then(
+        (value) => ({ value }), (error) => ({ error }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 60));
 
-        const response = { status: 'success', data: picker[result] };
-        host.pending.get(picker.api).onSuccess(JSON.stringify(response));
-        const actual = await outcome;
-        assert.ifError(actual.error);
-        assert.deepEqual(actual.value, response);
-      });
+      const response = picker[result];
+      host.pending.get(picker.api).resolve(response);
+      const actual = await outcome;
+      assert.ifError(actual.error);
+      assert.deepEqual(actual.value, response);
+      assert.deepEqual(host.requests, [{ api: picker.api, args: [] }]);
     });
   }
 }
 
-test('a picker still rejects a native error after waiting past the ordinary RPC deadline', async () => {
-  const { editorApi, host, limits } = await loadEditorApi();
-
-  await withShortTimeout(limits, async () => {
-    host.hangFor.add('ProjectLauncher.open_project_file');
-    const outcome = editorApi.project.openProjectFile().then(
-      (value) => ({ value }), (error) => ({ error }),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
-    host.pending.get('ProjectLauncher.open_project_file').onFailure(-2, 'dialog unavailable');
-    const actual = await outcome;
-    assert.match(actual.error.message, /Editor API Error \(-2\): dialog unavailable/);
-  });
-});
-
-test('loading a selected project still times out and ignores its late native reply', async () => {
-  const { editorApi, host, limits } = await loadEditorApi();
-
-  await withShortTimeout(limits, async () => {
-    host.hangFor.add('ProjectLauncher.open_project');
-    await assert.rejects(
-      () => editorApi.project.openProject('C:/Projects/Kitchen/Kitchen.corona'),
-      (error) => error.code === 'EDITOR_API_TIMEOUT',
-    );
-    assert.doesNotThrow(() => host.pending.get('ProjectLauncher.open_project').onSuccess(
-      JSON.stringify({ status: 'success', data: {} }),
-    ));
-  });
-});
-
-// Characterization tests for wrapper -> manifest resolution. These pin behaviour so the
-// lookup can be refactored (reverse map instead of a linear scan per call) without risk.
-test('a wrapper path resolves through the manifest to its native api name', async () => {
+test('a picker still rejects a native error after waiting for user selection', async () => {
   const { editorApi, host } = await loadEditorApi();
 
-  await editorApi.sceneTools.listSceneTree('SceneA');
+  host.hangFor.add('corona.project.open_project_file');
+  const outcome = editorApi.project.open_project_file().then(
+    (value) => ({ value }), (error) => ({ error }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
 
-  const sent = host.requests.find((entry) => entry.api === 'SceneTools.list_scene_tree');
+  host.pending.get('corona.project.open_project_file').reject(
+    Object.assign(new Error('dialog unavailable'), { code: '-2' }),
+  );
+  const actual = await outcome;
+  assert.match(actual.error.message, /dialog unavailable/);
+});
+
+test('a native project open remains pending until its native owner replies', async () => {
+  const { editorApi, host } = await loadEditorApi();
+  host.hangFor.add('corona.project.open_project');
+  const outcome = editorApi.project.open_project('C:/Projects/World', { load_policy: 'degraded' })
+    .then(value => ({ value }), error => ({ error }));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const reply = { ok: false, status: 'decision_required', diagnostics: [{ code: 'RESOURCE_NOT_FOUND' }] };
+  host.pending.get('corona.project.open_project').resolve(reply);
+  const actual = await outcome;
+  assert.ifError(actual.error);
+  assert.equal(actual.value, reply);
+  assert.deepEqual(host.requests, [{ api: 'corona.project.open_project',
+    args: ['C:/Projects/World', { load_policy: 'degraded' }] }]);
+});
+
+test('camera render settings use one scoped V8 patch and expose no legacy Web setters', async () => {
+  const { editorApi, host } = await loadEditorApi();
+
+  await editorApi.scene.read_camera_render_settings('SceneA', 'camera-a', { archive_session: 'archive-a', family: 'restir' });
+
+  const sent = host.requests.find((entry) => entry.api === 'corona.scene.read_camera_render_settings');
   assert.ok(
     sent,
-    `wrapper must resolve to the manifest api, saw: ${host.requests.map((r) => r.api).join(', ')}`
+    `typed binding must reach native, saw: ${host.requests.map((r) => r.api).join(', ')}`
   );
-  assert.deepEqual(sent.args, ['SceneA']);
+  assert.deepEqual(sent.args, ['SceneA', 'camera-a', { archive_session: 'archive-a', family: 'restir' }]);
 });
 
-test('ReSTIR wrappers preserve the camera binding and nested settings through the manifest', async () => {
+test('ReSTIR settings preserve the camera binding and nested settings through V8', async () => {
   const { editorApi, host } = await loadEditorApi();
   const settings = { direct: { temporal: { open: false, radius: 8 } }, indirect: { open: true } };
-  await editorApi.sceneTools.getRestirSettings('SceneA', 'camera-b');
-  await editorApi.sceneTools.setRestirSettings('SceneA', 'camera-b', settings);
-  const calls = host.requests.filter(entry => entry.api.includes('restir_settings'));
+  await editorApi.scene.read_camera_render_settings('SceneA', 'camera-b', { archive_session: 'archive-a', family: 'restir' });
+  await editorApi.scene.set_camera_render_settings('SceneA', 'camera-b', { family: 'restir', settings, archive_session: 'archive-a' });
+  const calls = host.requests.filter(entry => entry.api.includes('camera_render_settings'));
   assert.deepEqual(calls.map(({ api, args }) => ({ api, args })), [
-    { api: 'SceneTools.get_restir_settings', args: ['SceneA', 'camera-b'] },
-    { api: 'SceneTools.set_restir_settings', args: ['SceneA', 'camera-b', settings] },
+    { api: 'corona.scene.read_camera_render_settings', args: ['SceneA', 'camera-b', { archive_session: 'archive-a', family: 'restir' }] },
+    { api: 'corona.scene.set_camera_render_settings', args: ['SceneA', 'camera-b', { family: 'restir', settings, archive_session: 'archive-a' }] },
   ]);
 });
 
 test('an unknown wrapper path is rejected instead of being sent to native', async () => {
   const { editorApi, host } = await loadEditorApi();
 
-  await assert.rejects(() => editorApi.notARealNamespace.notARealMethod());
+  assert.equal(editorApi.notARealNamespace, undefined);
 
   assert.equal(
     host.requests.some((entry) => entry.api === 'notARealNamespace.notARealMethod'),
@@ -396,19 +209,18 @@ test('an unknown wrapper path is rejected instead of being sent to native', asyn
   );
 });
 
-test('static namespaces resolve manifest methods but reject unknown members before native dispatch', async () => {
+test('explicit namespaces resolve declared methods and do not expose unknown members', async () => {
   const { editorApi, host } = await loadEditorApi();
-  const getModelNodes = editorApi.sceneTools.getModelNodes;
-  assert.equal(editorApi.sceneTools.getModelNodes, getModelNodes);
-  assert.equal(editorApi.sceneTools.then, undefined);
-  await getModelNodes('scene.ini', 'Temple');
-  assert.deepEqual(host.requests.find(entry => entry.api === 'SceneTools.get_model_nodes').args,
-    ['scene.ini', 'Temple']);
+  assert.equal(editorApi.sceneTools?.getModelNodes, undefined);
+  assert.equal(typeof editorApi.scene.read_camera_render_settings, 'function');
+  assert.equal(typeof editorApi.sceneTools?.getRestirSettings, 'undefined');
+  assert.equal(typeof editorApi.sceneTools?.setRestirSettings, 'undefined');
+  assert.equal(editorApi.sceneTools?.then, undefined);
 
   const before = host.requests.filter(entry => !entry.api.startsWith('EditorApi.')).length;
-  await assert.rejects(() => editorApi.sceneTools.notARealMethod(), /not defined by C\+\+ manifest/);
-  assert.equal(Object.hasOwn(editorApi.sceneTools, 'getFrameTiming'), false);
-  await assert.rejects(() => editorApi.sceneTools.getFrameTiming('scene.ini', 'camera-1'), /not defined by C\+\+ manifest/);
+  assert.equal(editorApi.sceneTools?.notARealMethod, undefined);
+  assert.equal(Object.hasOwn(editorApi.sceneTools || {}, 'getFrameTiming'), false);
+  assert.equal(editorApi.sceneTools?.getFrameTiming, undefined);
   assert.equal(host.requests.filter(entry => !entry.api.startsWith('EditorApi.')).length, before);
 });
 

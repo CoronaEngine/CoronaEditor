@@ -95,6 +95,7 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { editorApi } from '@/api/editorApi.js';
 import { projectLauncherService, isProjectOpenSuperseded } from '@/services/projectLauncherService.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 
 const router = useRouter();
 
@@ -103,6 +104,30 @@ const recentProjects = ref([]);
 const selectedProject = ref(null);
 const archiveReady = ref(false);
 let archiveStatusTimer = null;
+const lifetime = createViewLifetime();
+let statusSequence = 0;
+
+const refreshArchiveReady = async () => {
+  if (!lifetime.current()) return;
+  const sequence = ++statusSequence;
+  const current = () => lifetime.current() && sequence === statusSequence;
+  try {
+    const status = await editorApi.project.get_project_load_status();
+    if (current()) archiveReady.value = status?.archive_service_ready === true;
+    // The flag is one-way in practice: once Python registered its dispatcher it cannot go back
+    // while this page exists, so keep polling only while it is still false.
+    if (current() && archiveReady.value) stopArchivePolling();
+  } catch {
+    if (current()) archiveReady.value = false;
+  }
+};
+
+const stopArchivePolling = () => {
+  if (archiveStatusTimer !== null) {
+    window.clearInterval(archiveStatusTimer);
+    archiveStatusTimer = null;
+  }
+};
 
 const goBack = () => {
   router.push('/StartScreen');
@@ -111,26 +136,24 @@ const goBack = () => {
 onMounted(async () => {
   try {
     const version = await editorApi.project.getAppVersion();
-    if (version) appVersion.value = version.data;
+    if (!lifetime.current()) return;
+    if (version) appVersion.value = version;
 
-    const saved = await editorApi.project.getRecentProjects();
-    if (saved) recentProjects.value = saved.data;
-
-    const refreshArchiveReady = async () => {
-      const response = await editorApi.project.getProjectLoadStatus();
-      const status = unwrapResponse(response);
-      archiveReady.value = status?.archive_service_ready === true;
-    };
+    const saved = await editorApi.project.get_recent_projects();
+    if (!lifetime.current()) return;
+    if (saved) recentProjects.value = saved;
     await refreshArchiveReady();
-    archiveStatusTimer = window.setInterval(refreshArchiveReady, 250);
+    if (!lifetime.current()) return;
+    // 500ms while the service is still starting; `refreshArchiveReady` clears it once ready.
+    archiveStatusTimer = window.setInterval(refreshArchiveReady, 500);
   } catch (error) {
-    console.error('RecentGames 初始化失败:', error);
+    if (lifetime.current()) console.error('RecentGames 初始化失败:', error);
   }
 });
 
-const unwrapResponse = (response) => response?.data ?? response;
 
 onUnmounted(() => {
+  void lifetime.dispose();
   if (archiveStatusTimer !== null) {
     window.clearInterval(archiveStatusTimer);
   }
@@ -154,18 +177,24 @@ const openSelectedProject = () => {
 
 const handleOpenProject = async (path, project = null) => {
   try {
-    let result = await projectLauncherService.openProject(path);
-    if (isProjectOpenSuperseded(result)) return;
-    let opened = unwrapResponse(result);
+    let result = await projectLauncherService.open_project(path);
+    if (!lifetime.current() || isProjectOpenSuperseded(result)) return;
+    let opened = result;
     if (opened?.status === 'decision_required') {
       const details = archiveDiagnostics(opened);
       const proceed = window.confirm(
         `场景中有部分资源无法加载：\n\n${details}\n\n是否继续打开可用几何？缺失资源保留占位，不支持的形状将跳过。`,
       );
       if (!proceed) return;
-      result = await projectLauncherService.openProject(path, { loadPolicy: 'degraded' });
-      if (isProjectOpenSuperseded(result)) return;
-      opened = unwrapResponse(result);
+      result = await projectLauncherService.open_project(path, { loadPolicy: 'degraded' });
+      if (!lifetime.current() || isProjectOpenSuperseded(result)) return;
+      opened = result;
+    }
+    if (opened?.status === 'scene_commit_failed') {
+      // 存档解析成功、但引擎没创建出实体（tick 边界未结算）：这不是"存档坏了"，
+      // 提示要指向引擎侧原因，并且不进入场景（半装载的场景比打不开更糟）。
+      window.alert(`场景装载失败：引擎未能创建实体，场景未打开。\n${archiveDiagnostics(opened)}`);
+      return;
     }
     if (opened?.status === 'invalid_archive') {
       window.alert(`无法打开存档：\n${archiveDiagnostics(opened)}`);
@@ -183,6 +212,7 @@ const handleOpenProject = async (path, project = null) => {
       router.push('/');
     }
   } catch (error) {
+    if (!lifetime.current()) return;
     console.error('打开项目失败:', error);
     await router.replace('/StartScreen');
     notifyWorldError(error);
@@ -191,12 +221,14 @@ const handleOpenProject = async (path, project = null) => {
 
 const handleImport = async () => {
   try {
-    const result = await editorApi.project.openProjectFile();
-    if (result?.data?.path) {
-      const path = result.data.path;
+    const result = await editorApi.project.open_project_file();
+    if (!lifetime.current()) return;
+    if (result?.path) {
+      const path = result.path;
       await handleOpenProject(path);
     }
   } catch (error) {
+    if (!lifetime.current()) return;
     console.error('打开现有项目失败:', error);
     notifyWorldError(error);
   }

@@ -112,28 +112,6 @@
               />
             </svg>
           </button>
-          <!-- Vision / Native 渲染后端切换（仅 Vision 可用时显示） -->
-          <button
-            v-if="visionAvailable"
-            class="p-1.5 hover:bg-[#3a4a3c] rounded flex items-center gap-0.5"
-            :class="activeRenderBackend === 'vision' ? 'text-[#b3995d]' : 'text-[#e8ede3]'"
-            :title="
-              activeRenderBackend === 'vision'
-                ? '当前: Vision (路径追踪)，点击切换到 Native'
-                : '当前: Native (光栅化)，点击切换到 Vision'
-            "
-            @click.stop="ToggleRenderBackend"
-          >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M3 12a9 9 0 1018 0 9 9 0 00-18 0zm9-9v18m-9-9h18"
-              />
-            </svg>
-          </button>
-          <!-- GBuffer 输出模式切换 -->
         </div>
 
         <!-- 场景树 -->
@@ -421,16 +399,18 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
+const viewLifetime = createViewLifetime();
 import { useRoute } from 'vue-router';
 import ModelNodeHierarchy from '@/components/ui/ModelNodeHierarchy.vue';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { editorApi } from '@/api/editorApi.js';
+import { getObserverRuntime } from '@/api/observerRuntime.js';
 import { appService } from '@/services/appService.js';
 import { DEFAULT_SCENE_NAME } from '@/utils/constants.js';
 import { resolveOpenedProjectScene } from '@/services/projectLauncherService.js';
 import { emptySceneTreeSettlement, resolveSceneTreeSnapshot } from '@/utils/sceneTreeSnapshot.js';
 import { useErrorHandler } from '@/composables/useErrorHandler.js';
-import { setActorContext } from '@/blockly/composables/useActorContext.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
 import { cabbageContextService } from '@/services/cabbageAssistantContextService.js';
 
@@ -439,10 +419,12 @@ const { error: logError, warn: logWarn } = useErrorHandler('SceneBar');
 
 const currentSceneName = ref('');
 const archiveSession = ref('');
-let actorChangedCallbackToken = null;
-let sceneTreeChangedCallbackToken = null;
-let projectOpenedCallbackToken = null;
-let nodeSelectionCallbackToken = null;
+const sceneOperation = () => {
+  const scene = currentSceneName.value, archive = archiveSession.value;
+  return { scene, archive, current: () => viewLifetime.current()
+    && scene === currentSceneName.value && archive === archiveSession.value };
+};
+const visibilityRevisions = new WeakMap();
 let sceneTreeRequestSeq = 0;
 let sceneTreeSettleTimer = null;
 let sceneTreeSettleTimerScene = '';
@@ -527,8 +509,8 @@ const selectModelNode = (identity) => {
   const actorName = identity?.actorName || previous?.actorName;
   if (!actorName) return;
   const actor = sceneImages.value.find((item) => item.name === actorName);
-  editorApi.sceneTools
-    .selectActor(currentSceneName.value, actor?.type || 'model', actorName, {
+  editorApi.scene
+    .select_actor(currentSceneName.value, actor?.type || 'model', actorName, {
       node_index: identity?.nodeIndex ?? null,
     })
     .catch((error) => logError('Failed to publish model node selection', error));
@@ -548,6 +530,7 @@ const camerasExpanded = ref(true);
 const actorsExpanded = ref(true);
 
 const sceneImages = ref([]);
+const pendingAudioRows = new WeakSet();
 const playingStates = reactive({}); // { name: true/false } — 音频播放状态
 const route = useRoute();
 const px = ref('1.0'),
@@ -555,9 +538,7 @@ const px = ref('1.0'),
   pz = ref('1.0');
 const recording = ref(false);
 
-const ACTOR_SINGLE_CLICK_DELAY_MS = 280;
 const CAMERA_LIST_HOVER_REFRESH_MS = 500;
-let actorSingleClickTimer = null;
 let actorFocusSeq = 0;
 let cameraListRefreshInFlight = false;
 let lastCameraListHoverRefreshAt = 0;
@@ -573,30 +554,12 @@ const normalizeHandle = (value) => {
   return Number.isFinite(handle) && handle > 0 ? handle : 0;
 };
 
-const clearActorSingleClickTimer = () => {
-  if (actorSingleClickTimer) {
-    clearTimeout(actorSingleClickTimer);
-    actorSingleClickTimer = null;
-  }
-};
-
-const ControlObject = async (scene) => {
-  // 音视频是独立资源，没有可操作的 Actor；但 audio Actor 是真实 Actor。
-  if (isMediaItem(scene) && !isAudioActor(scene)) return;
-  try {
-    await editorApi.sceneTools.openActor(currentSceneName.value, scene.name);
-  } catch (e) {
-    logError('Failed to open actor', e);
-  }
-};
-
 const SelectActor = (scene) => {
   publishModelNodeSelection(null);
   selectedItem.value = scene.name;
   // 扁平音视频资源仅作选中；audio Actor 走正常 Actor 选中（打开物体栏变换编辑器）。
   if (isMediaItem(scene) && !isAudioActor(scene)) return;
   // 通知积木编辑器当前选中的物体
-  setActorContext(currentSceneName.value, scene.name);
   void cabbageContextService.recordEvent({
     type: 'actor_selected',
     category: 'scene',
@@ -609,8 +572,8 @@ const SelectActor = (scene) => {
       source: 'scene_tree',
     },
   });
-  editorApi.sceneTools
-    .selectActor(currentSceneName.value, scene.type || 'actor', scene.name)
+  editorApi.scene
+    .select_actor(currentSceneName.value, scene.type || 'actor', scene.name)
     .catch((error) => {
       logError('Failed to publish actor selection', error);
     });
@@ -620,38 +583,43 @@ const SelectCamera = (cam) => {
   publishModelNodeSelection(null);
   selectedItem.value = 'cam:' + cam.name;
   selectedCameraName.value = cam.name;
-  RefreshRenderBackendState();
 };
 
 const OpenCameraView = async (cam) => {
+  const context = sceneOperation();
+  if (!context.current() || (cam.archive_session && cam.archive_session !== context.archive)) return;
   try {
-    const cameraId = cam.camera_id || cam.id || cam.name;
-    const opened = await editorApi.sceneTools.openCameraView(currentSceneName.value, cameraId);
-    const payload = opened?.data ?? opened;
     await appService.createCameraView({
-      ...(payload.camera || cam),
-      scene_id: currentSceneName.value,
+      ...cam,
+      scene_id: context.scene,
     });
+    if (!context.current()) return;
     await OnInitObjTree();
   } catch (e) {
-    logError('Failed to open camera view', e);
+    if (context.current()) logError('Failed to open camera view', e);
   }
 };
 
 const isCameraDeletable = (cam) => cam?.deletable !== false;
 
 const DeleteCamera = async (cam) => {
-  if (sceneCameras.value.length <= 1 || !isCameraDeletable(cam)) return;
+  const context = sceneOperation();
+  if (!context.current() || sceneCameras.value.length <= 1 || !isCameraDeletable(cam)
+      || (cam.archive_session && cam.archive_session !== context.archive)) return;
+  const scope = { archive_session: context.archive };
   try {
     const cameraId = cam.camera_id || cam.id || cam.name;
-    await appService.closeCameraView(currentSceneName.value, cameraId);
+    await appService.closeCameraView(context.scene, cameraId);
+    if (!context.current()) return;
     await new Promise((resolve) => setTimeout(resolve, 0));
-    await editorApi.sceneTools.deleteCamera(currentSceneName.value, cameraId);
+    if (!context.current()) return;
+    await editorApi.scene.delete_camera(context.scene, cameraId, scope);
+    if (!context.current()) return;
     if (selectedCameraName.value === cam.name) selectedCameraName.value = null;
     if (selectedItem.value === `cam:${cam.name}`) selectedItem.value = null;
     await OnInitObjTree();
   } catch (e) {
-    logError('Failed to delete camera', e);
+    if (context.current()) logError('Failed to delete camera', e);
   }
 };
 
@@ -663,68 +631,34 @@ const getTargetCamera = () => {
 };
 
 const focusActorFromList = async (scene) => {
+  const context = sceneOperation();
+  if (!context.current()) return;
   const focusSeq = ++actorFocusSeq;
-  SelectActor(scene);
-
+  const sceneId = currentSceneName.value;
+  const scope = { archive_session: archiveSession.value };
   try {
-    const cameraName = getTargetCameraName();
-    if (!cameraName) {
-      logWarn('Actor focus skipped: missing target camera', scene?.name);
+    const camera = getTargetCamera();
+    if (!camera?.camera_id) {
+      logWarn('Actor focus skipped: missing target camera identity', scene?.name);
       return;
     }
-
-    const result = await editorApi.sceneTools.focusActor(
-      currentSceneName.value,
-      scene.name,
-      cameraName
+    const result = await editorApi.scene.focus_actor(
+      sceneId, scene.actor_guid || scene.name, camera.camera_id, scope,
     );
-    if (focusSeq !== actorFocusSeq) return;
-    const payload = result?.data ?? result;
-    if (result?.success === false || payload?.status === 'error') {
-      throw new Error(payload?.message || result?.error || 'Actor focus failed');
-    }
-
-    const camera = payload?.camera;
-    if (!camera || !Array.isArray(camera.position) || !Array.isArray(camera.forward)) {
-      logWarn('Actor focus returned no camera pose', payload);
-      return;
-    }
-
-    coronaEventBus.emit('camera-pose-request', {
-      position: camera.position,
-      forward: camera.forward,
-      up: camera.world_up,
-      fov: camera.fov,
-      cameraHandle: camera.handle,
-      cameraName: camera.name || cameraName,
-    });
+    if (!context.current() || focusSeq !== actorFocusSeq) return;
+    if (result.archive_session !== scope.archive_session || result.scene !== sceneId) return;
+    // Native already applied the pose. Web only synchronizes the matching viewport UI.
+    await appService.crossTabBroadcast('camera-pose-applied', result);
   } catch (e) {
-    if (focusSeq === actorFocusSeq) {
-      logError('Actor focus failed', e);
-    }
+    if (context.current() && focusSeq === actorFocusSeq) logError('Actor focus failed', e);
   }
 };
 
-const onActorRowClick = (scene, event) => {
-  clearActorSingleClickTimer();
+const onActorRowClick = (scene) => {
   SelectActor(scene);
-
-  if (
-    isActorRowActionEvent(event) ||
-    Number(event?.detail) > 1 ||
-    (isMediaItem(scene) && !isAudioActor(scene))
-  ) {
-    return;
-  }
-
-  actorSingleClickTimer = setTimeout(() => {
-    actorSingleClickTimer = null;
-    ControlObject(scene);
-  }, ACTOR_SINGLE_CLICK_DELAY_MS);
 };
 
 const onActorRowDoubleClick = (scene, event) => {
-  clearActorSingleClickTimer();
   SelectActor(scene);
 
   if (isActorRowActionEvent(event)) {
@@ -745,60 +679,61 @@ const onActorRowDoubleClick = (scene, event) => {
 
 /// 切换音频播放/停止
 const handlePlayToggle = async (scene) => {
-  // audio Actor（来自场景树、有 handle）走空间音频；扁平媒体资源走全局播放。
+  if (!viewLifetime.current() || pendingAudioRows.has(scene)) return;
   const isAudioActor = scene.type === 'audio' && scene.handle != null && !scene.resourceId;
   const rid = scene.resourceId;
   if (!isAudioActor && !rid) {
     logWarn('[audio] No resource_id for', scene.name);
     return;
   }
+  const sceneId = currentSceneName.value, archive = archiveSession.value;
+  const current = () => viewLifetime.current() && sceneId === currentSceneName.value
+    && archive === archiveSession.value;
   const key = scene.name;
   const playing = playingStates[key] ?? scene._playing ?? false;
-  if (playing) {
-    // 停止
-    try {
-      if (isAudioActor) {
-        await editorApi.sceneTools.actorStopAudio(scene.name);
-      } else {
-        await editorApi.sceneTools.stopAudio(rid);
-      }
-    } catch (e) {
-      logError('[audio] stop failed', e);
-    }
-    playingStates[key] = false;
-    if (scene._playing !== undefined) scene._playing = false;
-  } else {
-    // 播放（单次，不循环）
-    try {
-      if (isAudioActor) {
-        await editorApi.sceneTools.actorPlayAudio(scene.name, false);
-      } else {
-        await editorApi.sceneTools.playAudio(rid, false);
-      }
-    } catch (e) {
-      logError('[audio] play failed', e);
-    }
-    playingStates[key] = true;
-    if (scene._playing !== undefined) scene._playing = true;
+  pendingAudioRows.add(scene);
+  try {
+    if (isAudioActor) {
+      const actor = scene.actor_guid || scene.name;
+      const scope = { archive_session: archive };
+      if (playing) await editorApi.scene.stop_audio({ scene: sceneId, actor, ...scope });
+      else await editorApi.scene.play_audio({ scene: sceneId, actor, ...scope }, { loop: false });
+    } else if (playing) await editorApi.scene.stop_audio({ resource: rid });
+    else await editorApi.scene.play_audio({ resource: rid }, { loop: false });
+    if (!current()) return;
+    playingStates[key] = !playing;
+    if (scene._playing !== undefined) scene._playing = !playing;
+  } catch (e) {
+    if (current()) logError(playing ? '[audio] stop failed' : '[audio] play failed', e);
+  } finally {
+    pendingAudioRows.delete(scene);
   }
 };
 
 const ToggleVisible = async (scene) => {
+  const context = sceneOperation();
+  if (!context.current()) return;
+  const revision = (visibilityRevisions.get(scene) || 0) + 1;
+  visibilityRevisions.set(scene, revision);
   const newVisible = scene.visible === false ? true : false;
   scene.visible = newVisible;
   // 音视频资源没有对应 Actor，仅在前端切换可见标记
   if (isMediaItem(scene)) return;
   try {
-    await editorApi.sceneTools.setActorState(currentSceneName.value, scene.name, {
+    await editorApi.scene.update_actor(context.scene, scene.actor_guid || scene.name, {
+      archive_session: context.archive,
       visible: newVisible,
     });
   } catch (e) {
+    if (!context.current() || visibilityRevisions.get(scene) !== revision) return;
     scene.visible = !newVisible;
     logError('Failed to toggle visibility', e);
   }
 };
 
 const SaveScene = async () => {
+  const context = sceneOperation();
+  if (!context.current()) return;
   try {
     const unresolvedCount = sceneImages.value.filter(
       (item) => item.load_status && item.load_status !== 'loaded'
@@ -810,33 +745,36 @@ const SaveScene = async () => {
       )
     )
       return;
-    const result = await editorApi.main.sceneSave(currentSceneName.value, archiveSession.value);
-    const saved = result?.data ?? result;
-    if (!saved?.ok) throw new Error(saved?.message || "保存场景失败");
+    const saved = await editorApi.scene.save(context.scene, { archive_session: context.archive });
+    if (!context.current()) return;
+    if (saved?.status !== 'saved') throw new Error(saved?.message || "保存场景失败");
     cabbageContextService.notifySceneSaved(saved.filepath);
     if (saved?.unresolved_actor_count > 0) {
       logWarn(`Scene saved with ${saved.unresolved_actor_count} unresolved actors`);
     }
   } catch (e) {
-    logError('Failed to save scene', e);
+    if (context.current()) logError('Failed to save scene', e);
   }
 };
 
 const RebindActorResource = async (scene) => {
+  const context = sceneOperation();
+  if (!context.current()) return;
+  const actorGuid = scene.actor_guid;
   try {
-    const selected = await editorApi.sceneTools.selectModelFile(
-      currentSceneName.value,
-      scene.name,
-      'model'
+    const selected = await editorApi.scene.select_model_file(
+      context.scene, 'model', { archive_session: context.archive },
     );
-    const path = selected?.data ?? selected;
-    if (!path) return;
-    const result = await editorApi.sceneTools.rebindActorResource(
-      currentSceneName.value,
-      scene.actor_guid,
-      path
+    const path = selected;
+    if (!context.current() || !path) return;
+    const result = await editorApi.scene.rebind_actor_resource(
+      context.scene,
+      actorGuid,
+      path,
+      { archive_session: context.archive }
     );
-    const rebound = result?.data ?? result;
+    if (!context.current()) return;
+    const rebound = result;
     if (!rebound?.ok) {
       const message = rebound?.diagnostics?.[0]?.message || '资源重新绑定失败';
       window.alert(message);
@@ -844,7 +782,7 @@ const RebindActorResource = async (scene) => {
     }
     await OnInitObjTree();
   } catch (e) {
-    logError('Failed to rebind actor resource', e);
+    if (context.current()) logError('Failed to rebind actor resource', e);
   }
 };
 
@@ -867,78 +805,16 @@ const getTargetCameraName = () => {
 };
 
 const TakeScreenshot = async () => {
+  const context = sceneOperation();
+  if (!context.current()) return;
   try {
-    const cameraName = getTargetCameraName();
-    const selectResult = await editorApi.sceneTools.selectScreenshotPath(
-      currentSceneName.value,
-      cameraName
-    );
-    const selectPayload = selectResult?.data ?? selectResult;
-
-    if (!selectPayload || selectPayload.status === 'canceled' || !selectPayload.path) {
-      return;
-    }
-
-    const result = await editorApi.sceneTools.saveScreenshot(
-      currentSceneName.value,
-      selectPayload.path,
-      cameraName
-    );
-    const payload = result?.data ?? result;
-    if (result?.success === false || payload?.status === 'error') {
-      logError('Screenshot failed', payload?.message || result?.error || 'unknown error');
-    }
+    const camera = getTargetCamera();
+    if (!camera?.camera_id) return;
+    await editorApi.viewport.capture_screenshot(context.scene, camera.camera_id, {
+      archive_session: context.archive,
+    });
   } catch (e) {
-    logError('Failed to take screenshot', e);
-  }
-};
-
-// Vision / Native 渲染后端切换状态
-const visionAvailable = ref(false);
-const activeRenderBackend = ref('native');
-
-const RefreshRenderBackendState = async () => {
-  try {
-    const availResult = await editorApi.sceneTools.isVisionAvailable();
-    const availPayload = availResult?.data ?? availResult;
-    visionAvailable.value = !!availPayload?.available;
-    if (!visionAvailable.value) {
-      return;
-    }
-    const target = getTargetCamera();
-    const modeResult = await editorApi.sceneTools.getRenderBackend(
-      currentSceneName.value,
-      target?.camera_id || target?.name || null
-    );
-    const modePayload = modeResult?.data ?? modeResult;
-    if (modePayload?.mode) {
-      activeRenderBackend.value = modePayload.mode;
-    }
-  } catch (e) {
-    logError('Failed to query render backend state', e);
-  }
-};
-
-const ToggleRenderBackend = async () => {
-  const next = activeRenderBackend.value === 'vision' ? 'native' : 'vision';
-  try {
-    const target = getTargetCamera();
-    const result = await editorApi.sceneTools.setRenderBackend(
-      next,
-      currentSceneName.value,
-      target?.camera_id || target?.name || null
-    );
-    const payload = result?.data ?? result;
-    if (result?.success === false || payload?.status === 'error') {
-      logError(
-        'Switch render backend failed',
-        payload?.message || result?.error || 'unknown error'
-      );
-    } else {
-      activeRenderBackend.value = next;
-    }
-  } catch (e) {
-    logError('Failed to switch render backend', e);
+    if (context.current()) logError('Failed to take screenshot', e);
   }
 };
 
@@ -951,6 +827,8 @@ const CloseModelDropdown = () => {
 };
 
 const ImportCamera = async () => {
+  const context = sceneOperation();
+  if (!context.current()) return;
   ShowModelDropdown.value = false;
   try {
     const existingNames = new Set(sceneCameras.value.map((camera) => camera.name));
@@ -959,200 +837,77 @@ const ImportCamera = async () => {
     while (existingNames.has(cameraName)) {
       cameraName = `Camera_${suffix++}`;
     }
-    const result = await editorApi.sceneTools.createCameraView(currentSceneName.value, cameraName);
-    const payload = result?.data ?? result;
+    const payload = await editorApi.scene.create_camera(context.scene, {
+      archive_session: context.archive, name: cameraName,
+    });
+    if (!context.current()) return;
     if (!payload?.camera) throw new Error(payload?.message || 'Camera creation failed');
     await appService.createCameraView({
       ...payload.camera,
-      scene_id: currentSceneName.value,
+      scene_id: context.scene,
     });
+    if (!context.current()) return;
     selectedCameraName.value = payload.camera.name;
     await OnInitObjTree();
   } catch (e) {
-    logError('Failed to create camera view', e);
+    if (context.current()) logError('Failed to create camera view', e);
   }
 };
 
-const unwrapBridgePayload = (result) => result?.data ?? result;
-
-const selectedPathFromImportPayload = (payload) =>
-  payload?.path || payload?.file_path || payload?.selected_path || payload?.source_path || '';
-
-const createActorFromSelectedFile = async (payload, actorType, logLabel) => {
-  const status = payload?.status;
-  if (status === 'canceled') {
-    return null;
+let importSequence = 0;
+const importSceneResource = async (fileType, actorType, errorTitle) => {
+  ShowModelDropdown.value = false;
+  const scene = currentSceneName.value;
+  const archive = archiveSession.value;
+  const sequence = ++importSequence;
+  const current = () => viewLifetime.current() && sequence === importSequence &&
+    scene === currentSceneName.value && archive === archiveSession.value;
+  const matches = value => value?.archive_session === archive && value?.scene === scene;
+  if (!scene || !archive) {
+    reportImportError(errorTitle, '当前没有活动场景，请先打开或新建场景');
+    return;
   }
-  const selectedPath = selectedPathFromImportPayload(payload);
-  if (!selectedPath) {
-    // 静默 return null 会让调用方以为成功，但场景栏里什么都没有。
-    // 抛出去交给统一的错误上报，用户至少知道失败了。
-    throw new Error(`${logLabel}: 未能获取所选文件路径`);
-  }
-
-  publishImportProgress(true, '创建对象', 55);
-  const createResult = await editorApi.sceneTools.createActor(
-    currentSceneName.value,
-    selectedPath,
-    actorType
-  );
-  const createPayload = unwrapBridgePayload(createResult);
-  if (createResult?.success === false || createPayload?.status === 'error') {
-    throw new Error(
-      createPayload?.message || createResult?.error || `${logLabel} native create failed`
-    );
-  }
-
-  await OnInitObjTree();
-  const actor = createPayload?.actor;
-  if (actor?.name) {
-    selectedItem.value = actor.name;
-  }
-  publishImportProgress(true, '导入完成', 100);
-  if (actorType === 'model') {
-    void cabbageContextService.recordEvent({
-      type: 'model_imported',
-      category: 'scene',
-      success: true,
-      details: {
-        sceneName: currentSceneName.value,
-        actorName: String(actor?.name || ''),
-        actorId: String(actor?.handle || actor?.id || actor?.actor_id || ''),
-        actorType: 'model',
-        resourcePath: String(selectedPath || ''),
-      },
+  publishImportProgress(true, '请稍候...');
+  try {
+    const payload = await editorApi.scene.import_resource_file(scene, fileType, { archive_session: archive });
+    if (!current() || payload?.status === 'canceled' || !matches(payload)) return;
+    if (payload?.status !== 'success') throw new Error(payload?.message || '资源导入失败');
+    const media = payload.media;
+    if (fileType === 'multimedia' && media?.type !== 'audio') {
+      if (media?.name) await addMediaToList(media);
+      return;
+    }
+    const path = media?.path || payload.path;
+    if (!path) throw new Error('未能获取所选文件路径');
+    publishImportProgress(true, '创建对象', 55);
+    const actor = await editorApi.scene.create_actor(scene, path, {
+      archive_session: archive,
+      actor_type: actorType,
+      ...(actorType === 'audio' ? { audio_resource_id: String(media?.resource_id || ''), actor_name: media?.name } : {}),
     });
-  }
-  return actor || null;
-};
-
-const HandleFileImport = async () => {
-  ShowModelDropdown.value = false;
-  if (!currentSceneName.value) {
-    reportImportError('模型导入失败', '当前没有活动场景，请先打开或新建场景');
-    return;
-  }
-  publishImportProgress(true, '请稍候...');
-  try {
-    const result = await editorApi.main.importResourceFile(currentSceneName.value, 'model');
-    const payload = unwrapBridgePayload(result);
-    const status = payload?.status;
-    if (result?.success === false || status === 'error') {
-      reportImportError('模型导入失败', payload?.message || result?.error || 'unknown error');
-      return;
+    if (!current() || !matches(actor)) return;
+    await OnInitObjTree();
+    if (!current()) return;
+    if (actor.name) selectedItem.value = actor.name;
+    publishImportProgress(true, '导入完成', 100);
+    if (actorType === 'model') {
+      void cabbageContextService.recordEvent({
+        type: 'model_imported', category: 'scene', success: true,
+        details: { sceneName: scene, actorName: String(actor.name || ''),
+          actorId: String(actor.handle || ''), actorType, resourcePath: String(path) },
+      });
     }
-    if (status === 'canceled') {
-      // 用户主动取消,无需弹错
-      return;
-    }
-    await createActorFromSelectedFile(payload, 'model', 'File import');
-  } catch (e) {
-    reportImportError('模型导入失败', e);
+  } catch (error) {
+    if (current()) reportImportError(errorTitle, error);
   } finally {
-    publishImportProgress(false);
+    if (viewLifetime.current() && sequence === importSequence) publishImportProgress(false);
   }
 };
 
-const HandleUiImageImport = async () => {
-  // 导入一张图片，自动创建一个带该图为纹理的 quad（光场 UI 平面），默认作为 UI。
-  ShowModelDropdown.value = false;
-  if (!currentSceneName.value) {
-    reportImportError('图片导入失败', '当前没有活动场景，请先打开或新建场景');
-    return;
-  }
-  publishImportProgress(true, '请稍候...');
-  try {
-    const result = await editorApi.main.importResourceFile(currentSceneName.value, 'ui_image');
-    const payload = unwrapBridgePayload(result);
-    const status = payload?.status;
-    if (result?.success === false || status === 'error') {
-      reportImportError('图片导入失败', payload?.message || result?.error || 'unknown error');
-      return;
-    }
-    if (status === 'canceled') {
-      return;
-    }
-    await createActorFromSelectedFile(payload, 'ui_image', 'UI image import');
-  } catch (e) {
-    reportImportError('图片导入失败', e);
-  } finally {
-    publishImportProgress(false);
-  }
-};
-
-const HandleActorImport = async () => {
-  ShowModelDropdown.value = false;
-  if (!currentSceneName.value) {
-    reportImportError('Actor 导入失败', '当前没有活动场景，请先打开或新建场景');
-    return;
-  }
-  publishImportProgress(true, '请稍候...');
-  try {
-    const result = await editorApi.main.importResourceFile(currentSceneName.value, 'actor');
-    const payload = unwrapBridgePayload(result);
-    const status = payload?.status;
-    if (result?.success === false || status === 'error') {
-      reportImportError('Actor 导入失败', payload?.message || result?.error || 'unknown error');
-      return;
-    }
-    if (status === 'canceled') {
-      return;
-    }
-    await createActorFromSelectedFile(payload, 'actor', 'Actor import');
-  } catch (e) {
-    reportImportError('Actor 导入失败', e);
-  } finally {
-    publishImportProgress(false);
-  }
-};
-
-const HandleMultimediaImport = async () => {
-  ShowModelDropdown.value = false;
-  publishImportProgress(true, '请稍候...');
-  try {
-    const result = await editorApi.main.importResourceFile(currentSceneName.value, 'multimedia');
-    // 兼容包装型 { success, data } 与直返型两种形态
-    const payload = result?.data ?? result;
-    const status = payload?.status;
-    if (result?.success === false || status === 'error') {
-      reportImportError('音视频导入失败', payload?.message || result?.error || 'unknown error');
-      return;
-    }
-    if (status === 'canceled') {
-      return;
-    }
-    // 音视频是独立资源；音频额外创建一个可定位的 audio Actor（复用物体栏控制 3D 位置）。
-    const media = payload?.media;
-    if (media && media.name) {
-      if (media.type === 'audio' && media.resource_id) {
-        // 创建 audio Actor：复用 create_actor，把 resource_id 作为 actor_data 传入。
-        const createResult = await editorApi.sceneTools.createActor(
-          currentSceneName.value,
-          media.path,
-          'audio',
-          { audio_resource_id: String(media.resource_id), actor_name: media.name }
-        );
-        const createPayload = unwrapBridgePayload(createResult);
-        if (createResult?.success === false || createPayload?.status === 'error') {
-          reportImportError('音频对象创建失败', createPayload?.message || createResult?.error);
-        } else {
-          await OnInitObjTree();
-          const actor = createPayload?.actor;
-          if (actor?.name) {
-            selectedItem.value = actor.name;
-          }
-        }
-      } else {
-        await addMediaToList(media);
-      }
-      publishImportProgress(true, '导入完成', 100);
-    }
-  } catch (e) {
-    reportImportError('音视频导入失败', e);
-  } finally {
-    publishImportProgress(false);
-  }
-};
+const HandleFileImport = () => importSceneResource('model', 'model', '模型导入失败');
+const HandleUiImageImport = () => importSceneResource('ui_image', 'ui_image', '图片导入失败');
+const HandleActorImport = () => importSceneResource('actor', 'actor', 'Actor 导入失败');
+const HandleMultimediaImport = () => importSceneResource('multimedia', 'audio', '音视频导入失败');
 
 const addMediaToList = async (media) => {
   if (!media || !media.name) return;
@@ -1174,12 +929,23 @@ const addMediaToList = async (media) => {
 };
 
 const DeleteActor = async (scene) => {
-  sceneImages.value = sceneImages.value.filter((item) => item.name !== scene.name);
-
+  const context = sceneOperation();
+  if (!context.current()) return;
   try {
-    await editorApi.sceneTools.removeActor(currentSceneName.value, scene.name);
+    const result = await editorApi.scene.delete_actor(
+      context.scene,
+      scene.actor_guid || scene.name,
+      { archive_session: context.archive },
+    );
+    if (!context.current()) return;
+    if (result?.actor_guid === scene.actor_guid || result?.old_name === scene.name) {
+      if (selectedItem.value === scene.name) selectedItem.value = null;
+      if (modelNodeSelection.value?.actorGuid === scene.actor_guid || modelNodeSelection.value?.actorName === scene.name)
+        publishModelNodeSelection(null);
+    }
     await OnInitObjTree();
   } catch (error) {
+    if (!context.current()) return;
     logError('Delete actor failed', error);
     await OnInitObjTree();
   }
@@ -1187,78 +953,98 @@ const DeleteActor = async (scene) => {
 
 
 const OnInitObjTree = async () => {
+  if (!viewLifetime.current()) return;
   const sceneName = currentSceneName.value;
+  const archive = archiveSession.value;
   const requestSeq = ++sceneTreeRequestSeq;
-  if (!sceneName) return;
+  if (!sceneName || !archive) return;
+  const current = () => viewLifetime.current() && requestSeq === sceneTreeRequestSeq
+    && sceneName === currentSceneName.value && archive === archiveSession.value;
   try {
-    const result = await editorApi.sceneTools.listSceneTree(sceneName);
-    // Scene switches and native tree notifications can overlap.  Only the most
-    // recent request for the still-active route may replace the displayed tree.
-    if (requestSeq !== sceneTreeRequestSeq || sceneName !== currentSceneName.value) return;
-
-    // Both transports return the native payload in `data`, but keeping the
-    // direct-payload fallback means a valid snapshot is never discarded when a
-    // CEF bridge has already unwrapped it.
-    const data = result?.data ?? result;
-    if (result?.success !== false && data && typeof data === 'object') {
-      archiveSession.value = data.archive_session || '';
-      const nextActors = Array.isArray(data.actors)
-        ? data.actors.map((item) => ({
-            name: item.name,
-            actor_guid: item.actor_guid || '',
-            model_node_count: Number(item.model_node_count || 0),
-            path: item.path,
-            type: item.type || 'obj',
-            visible: item.visible !== false,
-            handle: normalizeHandle(item.handle),
-            audioResourceId: item.audio_resource_id || '',
-            load_status: item.load_status || 'loaded',
-            load_error: item.load_error || null,
-          }))
-        : [];
-      // Commit the full snapshot atomically.  A failed or stale refresh keeps
-      // the last known tree visible instead of presenting an empty panel.
-      const decision = resolveSceneTreeSnapshot({
-        sceneName,
-        actors: nextActors,
-        settlement: sceneTreeSettlement.value,
-      });
-      sceneTreeSettlement.value = decision.settlement;
-      // Cameras do not depend on actor materialization.
-      if (Array.isArray(data.cameras)) applyCameraList(data.cameras);
-      // An empty snapshot taken while a freshly opened scene is still building its
-      // actors is provisional; committing it left the dock empty for good.
-      if (decision.commit) sceneImages.value = decision.rows;
-      scheduleSceneTreeSettleRetry(decision.retryInMs, sceneName);
-    }
+    const data = await editorApi.scene.read_scene({ archive_session: archive, scene: sceneName, actors: 'tree', cameras: true });
+    if (!current() || data.archive_session !== archive || data.scene !== sceneName) return;
+    const nextActors = Array.isArray(data.actors)
+      ? data.actors.map((item) => ({
+          name: item.name,
+          actor_guid: item.actor_guid || '',
+          actor_version: Number(item.actor_version || 1),
+          archive_session: archive,
+          model_node_count: Number(item.model_node_count || 0),
+          path: item.path,
+          type: item.type || 'obj',
+          visible: item.visible !== false,
+          handle: normalizeHandle(item.opaque_handle),
+          audioResourceId: item.audio_resource_id || '',
+          load_status: item.load_status || 'loaded',
+          load_error: item.load_error || null,
+        }))
+      : [];
+    // Commit the full snapshot atomically.  A failed or stale refresh keeps
+    // the last known tree visible instead of presenting an empty panel.
+    const decision = resolveSceneTreeSnapshot({
+      sceneName,
+      actors: nextActors,
+      settlement: sceneTreeSettlement.value,
+    });
+    sceneTreeSettlement.value = decision.settlement;
+    // Cameras do not depend on actor materialization.
+    if (Array.isArray(data.cameras)) applyCameraList(data.cameras);
+    // An empty snapshot taken while a freshly opened scene is still building its
+    // actors is provisional; committing it left the dock empty for good.
+    if (decision.commit) sceneImages.value = decision.rows;
+    scheduleSceneTreeSettleRetry(decision.retryInMs, sceneName);
   } catch (e) {
-    if (requestSeq === sceneTreeRequestSeq) logError('Failed to load scene tree', e);
+    if (current()) logError('Failed to load scene tree', e);
   }
+};
+
+// A file-browser double-click on an Actor template is a *focus* intent, not a document open:
+// the file is a prefab, and the useful target is the instance placed in this scene. The row
+// identity, the camera target and the selection/camera-pose broadcast all live here, so the
+// file browser hands the intent over instead of duplicating them.
+const onFocusActorFile = (payload) => {
+  if (!payload?.path || !payload.archive_session) return;
+  if (payload.archive_session !== archiveSession.value) return;
+  const normalize = value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  const wanted = normalize(payload.path);
+  const rows = Array.isArray(sceneImages.value) ? sceneImages.value : [];
+  const row = rows.find(item => normalize(item?.path) === wanted);
+  if (!row) {
+    // The prefab exists on disk but nothing in this scene references it yet.
+    logWarn('Actor file is not placed in this scene', payload.path);
+    return;
+  }
+  SelectActor(row);
+  focusActorFromList(row);
 };
 
 onMounted(async () => {
   coronaEventBus.on('model-node-picked', handleModelNodePick);
-  const result = await editorApi.main.onInit();
+  coronaEventBus.on('focus-actor-file', onFocusActorFile);
+  const active = await editorApi.scene.read_active();
+  if (!viewLifetime.current()) return;
   const queryString = window.location.hash?.split('?')[1] || window.location.search?.slice(1);
   const urlSceneName = queryString ? new URLSearchParams(queryString).get('sceneName') : null;
 
-  // OnInit 只返回当前场景。
-  const initData = result?.data ?? result;
-  const activeScene = initData?.scene;
-  currentSceneName.value = urlSceneName || activeScene?.path || DEFAULT_SCENE_NAME;
+  archiveSession.value = active.archive_session;
+  currentSceneName.value = urlSceneName || active.scene || DEFAULT_SCENE_NAME;
 
   await OnInitObjTree();
-  await RefreshRenderBackendState();
+  if (!viewLifetime.current()) return;
+  if (!viewLifetime.current()) return;
   // 后端对象变化：项目打开/物体变化时重新加载场景树
-  actorChangedCallbackToken = await editorApi.scene.observe('selection', onActorChangeEvent);
-  sceneTreeChangedCallbackToken =
-    await editorApi.scene.observe('tree', onSceneTreeChangedEvent);
-  projectOpenedCallbackToken = await editorApi.scene.observe('project', onProjectOpenedEvent);
-  nodeSelectionCallbackToken = await editorApi.scene.observe('selection', handleModelNodePick);
+  await viewLifetime.subscribe(callback => getObserverRuntime().observe('selection', callback), onActorChangeEvent, token => getObserverRuntime().off(token));
+  if (!viewLifetime.current()) return;
+  await viewLifetime.subscribe(callback => getObserverRuntime().observe('tree', callback), onSceneTreeChangedEvent, token => getObserverRuntime().off(token));
+  if (!viewLifetime.current()) return;
+  await viewLifetime.subscribe(callback => getObserverRuntime().observe('project', callback), onProjectOpenedEvent, token => getObserverRuntime().off(token));
+  if (!viewLifetime.current()) return;
+  await viewLifetime.subscribe(callback => getObserverRuntime().observe('selection', callback), handleModelNodePick, token => getObserverRuntime().off(token));
 });
 
 // 项目打开时刷新当前场景树；actor 选择只更新详情面板，不重建树，避免点击闪烁。
 const onActorChangeEvent = (payload, maybeSceneId /*, actorId, oldPath */) => {
+  if (payload?.archive_session && payload.archive_session !== archiveSession.value) return;
   const type = payload?.actor_type ?? payload?.type ?? payload;
   const sceneId = payload?.scene ?? maybeSceneId;
   if (type !== 'scene' || !sceneId) return;
@@ -1268,6 +1054,7 @@ const onActorChangeEvent = (payload, maybeSceneId /*, actorId, oldPath */) => {
 };
 
 const onSceneTreeChangedEvent = (payload) => {
+  if (payload?.archive_session && payload.archive_session !== archiveSession.value) return;
   const sceneName = payload?.scene ?? payload;
   if (!sceneName || sceneName === currentSceneName.value) {
     OnInitObjTree();
@@ -1276,28 +1063,27 @@ const onSceneTreeChangedEvent = (payload) => {
 
 const onProjectOpenedEvent = (payload = {}) => {
   const sceneRoute = resolveOpenedProjectScene(payload);
-  if (!sceneRoute) return;
+  if (!sceneRoute || !payload.archive_session) return;
   publishModelNodeSelection(null);
+  archiveSession.value = payload.archive_session;
   currentSceneName.value = sceneRoute;
   void OnInitObjTree();
-  void RefreshRenderBackendState();
 };
 
 const normalizeCameraPayload = (cam) => ({
+  archive_session: cam.archive_session,
   id: cam.id || cam.camera_id || cam.name,
   camera_id: cam.camera_id || cam.id || cam.name,
   name: cam.name || 'Camera',
   width: cam.width || 0,
   height: cam.height || 0,
   fov: cam.fov ?? null,
-  handle: normalizeHandle(cam.handle ?? cam.camera_handle),
-  render_backend: cam.render_backend || 'native',
-  output_mode: cam.output_mode || 'final_color',
+  handle: normalizeHandle(cam.opaque_handle ?? cam.handle ?? cam.camera_handle),
   deletable: cam.deletable !== false,
   move_speed: cam.move_speed || 1,
   view_open: !!cam.view_open,
-  view_x: cam.view_x || 120,
-  view_y: cam.view_y || 120,
+  view_x: cam.view_x ?? 120,
+  view_y: cam.view_y ?? 120,
   view_width: cam.view_width || 960,
   view_height: cam.view_height || 540,
 });
@@ -1310,18 +1096,20 @@ const applyCameraList = (cameras) => {
 };
 
 const RefreshCameraListOnly = async () => {
-  if (!currentSceneName.value || cameraListRefreshInFlight) {
+  const scene = currentSceneName.value, archive = archiveSession.value;
+  const current = () => viewLifetime.current() && scene === currentSceneName.value && archive === archiveSession.value;
+  if (!current() || !scene || !archive || cameraListRefreshInFlight) {
     return;
   }
   cameraListRefreshInFlight = true;
   try {
-    const result = await editorApi.sceneTools.listSceneTree(currentSceneName.value);
-    const data = result?.data ?? result;
+    const data = await editorApi.scene.read_scene({ archive_session: archive, scene: scene, cameras: true });
+    if (!current() || data.archive_session !== archive || data.scene !== scene) return;
     if (Array.isArray(data?.cameras)) {
       applyCameraList(data.cameras);
     }
   } catch (e) {
-    logError('Failed to refresh camera list', e);
+    if (current()) logError('Failed to refresh camera list', e);
   } finally {
     cameraListRefreshInFlight = false;
   }
@@ -1337,34 +1125,11 @@ const RefreshCameraListOnHover = () => {
 };
 
 onUnmounted(() => {
+  viewLifetime.dispose();
   clearSceneTreeSettleRetry();
   coronaEventBus.off('model-node-picked', handleModelNodePick);
-  if (nodeSelectionCallbackToken)
-    editorApi
-      .off(nodeSelectionCallbackToken)
-      .catch((error) => logError('Failed to unregister node selection callback', error));
-  nodeSelectionCallbackToken = null;
-  clearActorSingleClickTimer();
+  coronaEventBus.off('focus-actor-file', onFocusActorFile);
   actorFocusSeq++;
-
-  if (actorChangedCallbackToken) {
-    editorApi.off(actorChangedCallbackToken).catch((error) => {
-      logError('Failed to unregister actor changed callback', error);
-    });
-    actorChangedCallbackToken = null;
-  }
-  if (sceneTreeChangedCallbackToken) {
-    editorApi.off(sceneTreeChangedCallbackToken).catch((error) => {
-      logError('Failed to unregister scene tree changed callback', error);
-    });
-    sceneTreeChangedCallbackToken = null;
-  }
-  if (projectOpenedCallbackToken) {
-    editorApi.off(projectOpenedCallbackToken).catch((error) => {
-      logError('Failed to unregister project opened callback', error);
-    });
-    projectOpenedCallbackToken = null;
-  }
 });
 </script>
 
