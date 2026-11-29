@@ -325,7 +325,7 @@ test('flush waits for a save already running and then writes the newer edits', a
   assert.equal(policy.state().dirty, false);
 });
 
-test('a read-only world is never written and is reported once', async () => {
+test('a read-only world is never written and does not show a skipped-save notice', async () => {
   const clock = fakeClock();
   const skipped = [];
   const writes = [];
@@ -347,7 +347,7 @@ test('a read-only world is never written and is reported once', async () => {
   await settle();
 
   assert.deepEqual(writes, [], 'a read-only world is never written');
-  assert.deepEqual(skipped, ['read_only'], 'reported once per reason, not on every attempt');
+  assert.deepEqual(skipped, [], 'editing a read-only world must not open a dialog');
 });
 
 test('saveNow writes even when nothing is dirty', async () => {

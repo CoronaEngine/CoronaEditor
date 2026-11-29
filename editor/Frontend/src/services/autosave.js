@@ -155,16 +155,14 @@ export async function saveActiveScene(scene) {
  */
 export function withAutosave(api, { notify = defaultNotify, notifySkipped = defaultSkippedNotice, ...options } = {}) {
   const scene = api.scene ?? {};
-  // An attempt that writes nothing is worth saying out loud once: the user edited a world whose
-  // changes cannot be saved, and repeating it on every edit would be noise.
+  // Report unexpected skipped writes once. Read-only scenes are an expected import mode.
   const reported = new Set();
   const policy = createAutosavePolicy({
     ...options,
     save: async ({ forced = false } = {}) => {
       const outcome = await saveActiveScene(scene);
-      // The quit path writes unconditionally; a world it cannot write is not news at that point
-      // (the user already saw it when the first edit was refused).
-      if (!forced && !outcome.saved && outcome.reason !== 'no_scene' && !reported.has(outcome.reason)) {
+      if (!forced && !outcome.saved && outcome.reason !== 'no_scene' &&
+          outcome.reason !== 'read_only' && !reported.has(outcome.reason)) {
         reported.add(outcome.reason);
         notifySkipped(outcome);
       }
@@ -218,9 +216,7 @@ function defaultNotify(outcome) {
 // before the process stops (the Web call and the window button reach the same request), so a
 // renderer-side flush on the way out would only repeat that write.
 function defaultSkippedNotice(outcome) {
-  const message = outcome.reason === 'read_only'
-    ? '当前世界为只读，修改不会被保存'
-    : `自动保存未完成（${outcome.reason}）`;
+  const message = `自动保存未完成（${outcome.reason}）`;
   try {
     notifyWorldError(new Error(message), message);
   } catch {
