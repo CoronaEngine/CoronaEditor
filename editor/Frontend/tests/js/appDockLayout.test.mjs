@@ -10,6 +10,7 @@ import { compile } from '@vue/compiler-ssr';
 import { renderToString } from '@vue/server-renderer';
 import * as manifests from '../../src/config/pluginManifest.js';
 import { createNativePanelHosts } from '../../src/services/nativePanelHosts.js';
+import { createViewLifetime } from '../../src/utils/viewLifetime.js';
 
 const require = createRequire(import.meta.url);
 const source = path => fs.readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
@@ -37,11 +38,11 @@ function component(path, modules, window) {
   return result;
 }
 
-async function renderApp({ path = '/', standalone = false } = {}) {
+async function renderApp({ path = '/', standalone = false, mode = 'creative' } = {}) {
   const worldModeState = Vue.shallowReactive({
-    status: 'ready', mode: 'creative', projectPath: 'D:/worlds/kitchen', revision: 1,
+    status: 'ready', mode, projectPath: 'D:/worlds/kitchen', revision: 1,
   });
-  const editorUiAllowed = () => worldModeState.status === 'ready' && worldModeState.mode === 'creative';
+  const editorUiAllowed = () => worldModeState.status === 'ready';
   const storeSource = source('stores/dockStore.js').replace(/^import .*;\r?\n/gm, '')
     .replace('export const useDockStore', 'const useDockStore');
   const useDockStore = new Function('defineStore', 'PLUGIN_MANIFEST', 'editorUiAllowed',
@@ -51,11 +52,12 @@ async function renderApp({ path = '/', standalone = false } = {}) {
   for (const id of ['SceneControls', 'SceneTools', 'EditorSettings', 'NodeGraphPanel']) store.openPanel(id);
   const opened = [];
 
-  const window = { coronaBridge: { dockCommand() {} } };
+  const window = { corona: { window: { close() {} } } };
   const noop = () => {};
   const asyncNoop = async () => {};
   const appService = {
-    openNativePanel: async options => ({ tab_id: opened.push(options) }),
+    onWindowClosed: () => noop,
+    openNativePanel: async options => ({ window_token: opened.push(options) }),
     setEditorUiEnabled: asyncNoop,
     readEditorUiPolicy: async () => ({ enabled: true }),
   };
@@ -68,19 +70,25 @@ async function renderApp({ path = '/', standalone = false } = {}) {
     '@/stores/dockStore.js': { useDockStore: () => useDockStore(pinia) },
     '@/config/pluginManifest.js': manifests,
     '@/services/appService.js': { appService },
-    '@/services/editorWindowSession.js': { EDITOR_UI_POLICY_KEY: 'policy' },
+    '@/api/webMessages.js': { getWebMessages: () => ({ on: () => noop }) },
+    '@/api/webDocument.js': { getWebDocumentIdentity: () => ({ role: standalone ? 'peer' : 'main' }) },
+    '@/services/windowSessionState.js': { WINDOW_SESSION_POLICY_EVENT: 'windowSession.policyChanged' },
     '@/services/worldModeService.js': {
       LAUNCHER_ROUTES: new Set(['/StartScreen', '/NewGame', '/JoinGame', '/RecentGames']),
       normalizeProjectPath: value => value,
       editorUiAllowed, worldModeState, worldModeService: { opening: false },
     },
     '@/components/ui/CabbageGuidanceOverlay.vue': { default: empty },
-    '@/api/editorApi.js': { editorApi: {} },
-    '@/stores/lanchat.js': { default: { finishWorldSession: asyncNoop } },
+    '@/api/editorApi.js': { editorApi: {
+      window: { hasWindowBindings: () => false },
+    } },
+    '@/api/observerRuntime.js': { getObserverRuntime: () => ({ observe: async () => 0, off: async () => {} }) },
     '@/services/projectLauncherService.js': { cancelPendingProjectOpen: noop },
+    '@/services/projectMessages.js': { subscribeProjectChanged: () => noop },
     '@/services/worldSessionLifecycle.js': { notifyWorldError: assert.fail },
     '@/utils/eventBus.js': { coronaEventBus: { on: noop, off: noop } },
     '@/services/nativePanelHosts.js': { createNativePanelHosts },
+    '@/utils/viewLifetime.js': { createViewLifetime },
   };
   modules['@/components/dock/NativeDockLayout.vue'] = {
     default: component('components/dock/NativeDockLayout.vue', modules, window),
@@ -105,10 +113,13 @@ test('each requested creative panel gets a native window, including center and f
   const h = await renderApp();
   t.after(h.dispose);
   assert.doesNotMatch(h.html, /data-dock-zone=|global-center-overlay|standalone-resize-handle/);
-  assert.deepEqual(h.opened.map(({ panelId, dockingPos, nativeDocked }) => [panelId, dockingPos, nativeDocked]), [
-    ['SceneControls', 'left', true], ['SceneTools', 'right', true],
-    ['NodeGraphPanel', 'center', false], ['EditorSettings', 'center', true],
-  ]);
+  assert.deepEqual(h.opened.map(({ panel_id }) => panel_id),
+    ['SceneControls', 'SceneTools', 'NodeGraphPanel', 'EditorSettings']);
+  // ImGui owns panel placement now: no request may carry a dock slot or a detach flag.
+  for (const options of h.opened) {
+    assert.equal('dockingPos' in options, false, `${options.panel_id} must not request a dock slot`);
+    assert.equal('nativeDocked' in options, false, `${options.panel_id} must not request a detach state`);
+  }
 });
 
 test('a standalone panel renders its route without hosting more windows', async t => {
@@ -117,6 +128,13 @@ test('a standalone panel renders its route without hosting more windows', async 
   assert.match(h.html, /class="standalone-route-shell"/);
   assert.doesNotMatch(h.html, /data-dock-zone=|standalone-resize-handle/);
   assert.deepEqual(h.opened, []);
+});
+
+test('legacy story projects mount the normal native editor and retain requested panels', async t => {
+  const h = await renderApp({ mode: 'story' });
+  t.after(h.dispose);
+  assert.equal(h.opened.length, 4);
+  assert.equal(h.store.panels.SceneTools.open, true);
 });
 
 test('refreshing metadata for the current project preserves open and user-closed panels', async t => {

@@ -38,8 +38,9 @@ export function usePtSettings(props, api) {
       const deadline = Date.now() + 30000;
       let response;
       while (true) {
-        const result = await api.getPtSettings(props.sceneId, props.cameraId);
-        response = result?.data ?? result;
+        const result = await api.read_camera_render_settings(props.sceneId, props.cameraId,
+          { archive_session: props.archiveSession, family: 'pt' });
+        response = result;
         if (token !== generation) return;
         if (response?.status === 'error') throw new Error(response.message || '读取参数失败');
         if (response?.ready !== false) break;
@@ -78,8 +79,9 @@ export function usePtSettings(props, api) {
     const settings = { ...draft.value };
     busy.value = true;
     try {
-      const result = await api.setPtSettings(props.sceneId, props.cameraId, settings);
-      const response = result?.data ?? result;
+      const result = await api.set_camera_render_settings(props.sceneId, props.cameraId,
+        { archive_session: props.archiveSession, family: 'pt', settings });
+      const response = result;
       if (token !== generation) return false;
       if (response?.status === 'error') throw new Error(response.message || '应用参数失败');
       draft.value = { ...settings, ...response.settings };

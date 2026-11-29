@@ -106,8 +106,9 @@ export function useRestirSettings(props, api) {
       const deadline = Date.now() + 120000;
       let response;
       while (true) {
-        const result = await api.getRestirSettings(props.sceneId, props.cameraId);
-        response = result?.data ?? result;
+        const result = await api.read_camera_render_settings(props.sceneId, props.cameraId,
+          { archive_session: props.archiveSession, family: 'restir' });
+        response = result;
         if (token !== generation) return;
         if (response?.status === 'error') throw new Error(response.message || '读取参数失败');
         if (response?.ready !== false) break;
@@ -136,8 +137,9 @@ export function useRestirSettings(props, api) {
     const token = generation, settings = copySettings(draft.value);
     busy.value = true;
     try {
-      const result = await api.setRestirSettings(props.sceneId, props.cameraId, settings);
-      const response = result?.data ?? result;
+      const result = await api.set_camera_render_settings(props.sceneId, props.cameraId,
+        { archive_session: props.archiveSession, family: 'restir', settings });
+      const response = result;
       if (token !== generation) return false;
       if (response?.status === 'error') throw new Error(response.message || '应用参数失败');
       draft.value = copySettings(response.settings, settings);

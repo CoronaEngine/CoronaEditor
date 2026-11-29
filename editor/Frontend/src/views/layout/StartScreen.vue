@@ -10,9 +10,6 @@
 
     <!-- 导航按钮（GSAP 控制居中/左移） -->
     <div ref="navContainer" class="nav-container">
-      <button type="button" class="nav-btn" @click="router.push('/Story')">
-        {{ t('start.testMode') }}
-      </button>
       <button
         v-for="item in navItems"
         :key="item.id"
@@ -24,21 +21,10 @@
       </button>
     </div>
 
-    <!-- 右侧面板 -->
-    <div v-if="showPanel" ref="panelRef" class="page-panel">
+    <!-- 右侧面板：常驻 DOM（关闭时在屏幕外且不可点），这样第一次打开不必再付图层创建的成本 -->
+    <div ref="panelRef" class="page-panel" :class="{ 'is-open': showPanel }">
       <div class="page-panel-body">
-        <div v-if="activePage === 'panel-exit'" key="panel-exit" class="exit-panel-content">
-          <div class="exit-panel-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-          </div>
-          <h2 class="exit-panel-title">断开连接</h2>
-          <p class="exit-panel-desc">切断与 Corona 系统的连接后，所有未保存的宇宙演化进程将在后台处于休眠状态。</p>
-          <div class="exit-panel-actions">
-            <button class="exit-action cancel" @click="handleBack">取消</button>
-            <button class="exit-action confirm" @click="confirmExit">确认离开</button>
-          </div>
-        </div>
-        <Transition v-else name="page-fade" mode="out-in"><component :is="pageComponent" :key="activePage" />
+        <Transition name="page-fade" mode="out-in"><component :is="pageComponent" :key="activePage" />
         </Transition>
       </div>
     </div>
@@ -49,16 +35,18 @@
 import { ref, shallowRef, nextTick, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import { appService } from '@/services/appService.js';
 import * as THREE from 'three';
 import gsap from 'gsap';
 
 import NewGame from './NewGame.vue';
 import RecentGames from './RecentGames.vue';
 import JoinGame from './JoinGame.vue';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 
 const { t } = useI18n();
 const router = useRouter();
+const viewLifetime = createViewLifetime();
+const animations = gsap.context(() => {});
 const canvasContainer = ref(null);
 const navContainer = ref(null);
 const panelRef = ref(null);
@@ -79,7 +67,6 @@ const navItems = [
   { id: 'panel-new',      label: 'start.newGame',      page: true },
   { id: 'panel-continue', label: 'start.continueGame', page: true },
   { id: 'panel-multi',    label: 'start.joinGame',     page: true },
-  { id: 'panel-exit',     label: 'start.leaveGame',    page: false },
 ];
 
 let scene, camera, renderer, particleSystem, clock;
@@ -88,53 +75,45 @@ let animationFrameId = null;
 let resizeTimer = null;
 
 const animateParticles = (id) => {
-  const d = 0.6;
-  switch (id) {
-    case 'panel-new':
-      gsap.to(particleSystem.scale, { x: 1, y: 1, z: 1, duration: d, force3D: true });
-      gsap.to(camera.position, { z: 80, duration: d, ease: 'power2.out', force3D: true });
-      break;
-    case 'panel-continue':
-      gsap.to(particleSystem.scale, { x: 1, y: 1, z: 1, duration: d, force3D: true });
-      gsap.to(camera.position, { z: 42, duration: d, ease: 'power2.inOut', force3D: true });
-      break;
-    case 'panel-multi':
-      gsap.to(particleSystem.scale, { x: 1, y: 1, z: 1, duration: d, force3D: true });
-      gsap.to(camera.position, { z: 65, duration: d, ease: 'power2.out', force3D: true });
-      break;
-    case 'panel-exit':
-      gsap.to(particleSystem.scale, { x: 0.4, y: 0.4, z: 0.4, duration: d, ease: 'power3.inOut', force3D: true });
-      gsap.to(camera.position, { z: 100, duration: d, ease: 'power3.inOut', force3D: true });
-      break;
-  }
+  if (!viewLifetime.current()) return;
+  animations.add(() => {
+    const d = 0.6;
+    switch (id) {
+      case 'panel-new':
+        gsap.to(particleSystem.scale, { x: 1, y: 1, z: 1, duration: d, force3D: true });
+        gsap.to(camera.position, { z: 80, duration: d, ease: 'power2.out', force3D: true });
+        break;
+      case 'panel-continue':
+        gsap.to(particleSystem.scale, { x: 1, y: 1, z: 1, duration: d, force3D: true });
+        gsap.to(camera.position, { z: 42, duration: d, ease: 'power2.inOut', force3D: true });
+        break;
+      case 'panel-multi':
+        gsap.to(particleSystem.scale, { x: 1, y: 1, z: 1, duration: d, force3D: true });
+        gsap.to(camera.position, { z: 65, duration: d, ease: 'power2.out', force3D: true });
+        break;
+    }
+  });
 };
 
 const showAndSlidePanel = async (id, component) => {
+  if (!viewLifetime.current()) return;
+  // The slide belongs to opening and closing, not to switching. When a panel is already on
+  // screen the content cross-fades in place (`page-fade`); replaying `105% -> 0%` made every
+  // switch look like a new panel flying in.
+  const switching = showPanel.value;
   activePage.value = id;
   pageComponent.value = component;
   showPanel.value = true;
   await nextTick();
-  gsap.fromTo(panelRef.value,
+  if (!viewLifetime.current() || switching) return;
+  animations.add(() => gsap.fromTo(panelRef.value,
     { x: '105%' },
     { x: '0%', duration: 0.45, ease: 'power3.out', force3D: true }
-  );
+  ));
 };
 
 const handleNavClick = async (id) => {
-  if (id === 'panel-exit') {
-    animateParticles(id);
-    activeNav.value = id;
-    if (!hasMoved.value) {
-      hasMoved.value = true;
-      gsap.to(navContainer.value, {
-        x: '6vw', xPercent: 0,
-        duration: 0.7, ease: 'power3.inOut', force3D: true,
-      });
-    }
-    await showAndSlidePanel('panel-exit', null);
-    return;
-  }
-
+  if (!viewLifetime.current()) return;
   if (activePage.value === id && showPanel.value) {
     handleBack();
     return;
@@ -145,46 +124,37 @@ const handleNavClick = async (id) => {
 
   if (!hasMoved.value) {
     hasMoved.value = true;
-    gsap.to(navContainer.value, {
+    animations.add(() => gsap.to(navContainer.value, {
       x: '6vw', xPercent: 0,
       duration: 0.7, ease: 'power3.inOut', force3D: true,
-    });
+    }));
   }
 
   await showAndSlidePanel(id, pageMap[id].component);
 };
 
 const handleBack = () => {
-  if (!panelRef.value) return;
-  gsap.to(panelRef.value, {
+  if (!viewLifetime.current() || !panelRef.value) return;
+  animations.add(() => gsap.to(panelRef.value, {
     x: '105%', duration: 0.25, ease: 'power2.in', force3D: true,
     onComplete: () => {
+      if (!viewLifetime.current()) return;
       showPanel.value = false;
       activePage.value = null;
       activeNav.value = null;
       pageComponent.value = null;
 
-      gsap.to(navContainer.value, {
+      animations.add(() => gsap.to(navContainer.value, {
         x: '50vw', xPercent: -50,
         duration: 0.5, ease: 'power3.inOut', force3D: true,
-      });
+      }));
       hasMoved.value = false;
     },
-  });
-};
-
-const confirmExit = () => {
-  if (!panelRef.value) return;
-  gsap.to(panelRef.value, {
-    x: '105%', duration: 0.25, ease: 'power2.in', force3D: true,
-    onComplete: () => {
-      showPanel.value = false;
-      appService.closeProcess();
-    },
-  });
+  }));
 };
 
 const initThree = () => {
+  if (!viewLifetime.current()) return;
   const container = canvasContainer.value;
   if (!container) return;
 
@@ -200,7 +170,10 @@ const initThree = () => {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   container.appendChild(renderer.domElement);
 
-  const particleCount = 30000;
+  // 30k was paying for a full-viewport repaint every frame: the engine's UI system measured
+  // 14.5ms of its 16.7ms budget with this background animating. 8k keeps the galaxy shape and
+  // drops most of the per-frame raster cost (the star count scales with it below).
+  const particleCount = 8000;
   const geometry = new THREE.BufferGeometry();
   const positions = new Float32Array(particleCount * 3);
   const colors = new Float32Array(particleCount * 3);
@@ -240,7 +213,7 @@ const initThree = () => {
   particleSystem = new THREE.Points(geometry, material);
   scene.add(particleSystem);
 
-  const starCount = 3200;
+  const starCount = 800;
   const starRadiusMin = 160;
   const starRadiusMax = 280;
   const starGoldRatio = 0.08;
@@ -346,8 +319,10 @@ const initThree = () => {
   document.addEventListener("mousemove", onMouseMove);
 
   const onResize = () => {
+    if (!viewLifetime.current()) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
+      if (!viewLifetime.current()) return;
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
@@ -356,8 +331,17 @@ const initThree = () => {
   };
   window.addEventListener("resize", onResize);
 
+  // The canvas covers the whole window, so every painted frame is a full-viewport CEF repaint
+  // (the engine log showed `avg_dirty_area=100% zero_dirty_frames=0`). While a panel is open the
+  // galaxy sits behind a nearly opaque sheet and nobody can see it move, and while the window is
+  // hidden there is nothing to show: stop painting then. The loop stays alive, so resuming costs
+  // nothing but the next frame.
+  const shouldPaint = () => !showPanel.value && !document.hidden;
+
   const animate = () => {
+    if (!viewLifetime.current()) return;
     animationFrameId = requestAnimationFrame(animate);
+    if (!shouldPaint()) return;
     const elapsed = clock.getElapsedTime();
     starMaterial.uniforms.uTime.value = elapsed;
     particleSystem.rotation.y += 0.0005;
@@ -377,6 +361,8 @@ const initThree = () => {
     if (animationFrameId) cancelAnimationFrame(animationFrameId);
     starMaterial.dispose();
     starGeometry.dispose();
+    material.dispose();
+    geometry.dispose();
     renderer.dispose();
     if (container.contains(renderer.domElement)) {
       container.removeChild(renderer.domElement);
@@ -386,14 +372,18 @@ const initThree = () => {
 let cleanupThree = null;
 
 onMounted(() => {
+  if (!viewLifetime.current()) return;
   cleanupThree = initThree();
-  gsap.set(navContainer.value, {
+  animations.add(() => gsap.set(navContainer.value, {
     x: '50vw', xPercent: -50, yPercent: -50,
-  });
+  }));
 });
 
 onUnmounted(() => {
+  void viewLifetime.dispose();
+  animations.revert();
   if (cleanupThree) cleanupThree();
+  cleanupThree = null;
 });
 </script>
 
@@ -487,8 +477,15 @@ onUnmounted(() => {
   width: 44vw;
   height: 70vh;
   z-index: 30;
-  background: rgba(5, 5, 5, 0.92);
-  backdrop-filter: blur(4px);
+  /* Closed: parked off-screen and inert, but still in the DOM so its layer is created at mount
+     instead of at the first click (that first paint measured ~200-230ms). */
+  transform: translateX(105%);
+  opacity: 0;
+  pointer-events: none;
+  /* No backdrop blur: the panel covered 44vw x 70vh of the launcher canvas, which repaints every
+     frame, so the blur was recomputed over that whole region every frame. At 0.96 alpha it bought
+     almost nothing visually. */
+  background: rgba(5, 5, 5, 0.96);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -496,6 +493,11 @@ onUnmounted(() => {
   border: 2px solid #d8b86c;
   box-shadow: -8px 0 40px rgba(0, 0, 0, 0.4);
   contain: layout style paint;
+}
+
+.page-panel.is-open {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .page-panel-body {
@@ -519,91 +521,4 @@ onUnmounted(() => {
   opacity: 0;
 }
 
-/* ——— 退出确认面板（字体放大） ——— */
-.exit-panel-content {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 36px;
-  text-align: center;
-}
-
-.exit-panel-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 80px;
-  height: 80px;
-  border-radius: 50%;
-  background: rgba(255, 68, 68, 0.08);
-  color: #ff4444;
-  margin-bottom: 8px;
-}
-
-.exit-panel-title {
-font-size: 2.8rem;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 4px;
-  margin: 0;
-}
-
-.exit-panel-desc {
-font-size: 1.3rem;
-  line-height: 1.6;
-  color: #999;
-  max-width: 420px;
-  margin: 0;
-}
-
-
-
-
-
-
-
-
-
-.exit-panel-actions {
-  display: flex;
-  gap: 16px;
-  margin-top: 12px;
-}
-
-.exit-action {
-padding: 14px 40px;
-border-radius: 8px;
-font-size: 1.15rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  letter-spacing: 1px;
-  border: none;
-}
-
-.exit-action.cancel {
-  background: rgba(255, 255, 255, 0.06);
-  color: #aaa;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.exit-action.cancel:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-}
-
-.exit-action.confirm {
-  background: rgba(255, 68, 68, 0.12);
-  color: #ff4444;
-  border: 1px solid rgba(255, 68, 68, 0.25);
-}
-
-
-  .exit-action.confirm:hover {
-  background: rgba(255, 68, 68, 0.22);
-  box-shadow: 0 0 18px rgba(255, 68, 68, 0.1);
-}
 </style>

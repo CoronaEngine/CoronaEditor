@@ -1,6 +1,6 @@
 <template>
   <div class="camera-overlay" :class="{ borderless: borderlessFullscreen }" @contextmenu.prevent>
-    <header v-if="!borderlessFullscreen" ref="toolbarRef" class="toolbar camera-drag-region">
+    <header v-if="!borderlessFullscreen" class="toolbar">
       <div class="drag-handle" aria-label="Move camera window">::</div>
       <input
         v-model="cameraName"
@@ -10,19 +10,6 @@
         @blur="renameCamera"
       />
       <div class="dropdown no-drag">
-        <button
-          class="control dropdown-trigger"
-          aria-label="Render backend"
-          @click.stop="backendMenuOpen = !backendMenuOpen"
-        >
-          {{ backend === 'vision' ? 'Vision' : 'Native' }}
-        </button>
-        <div v-if="backendMenuOpen" class="dropdown-menu">
-          <button @click="selectBackend('native')">Native</button>
-          <button :disabled="!visionAvailable" @click="selectBackend('vision')">Vision</button>
-        </div>
-      </div>
-      <div v-if="backend === 'vision'" class="dropdown no-drag">
         <button
           class="control dropdown-trigger vision-mode-trigger"
           aria-label="Vision render mode"
@@ -49,7 +36,7 @@
           title="降噪类型"
           aria-haspopup="menu"
           :aria-expanded="denoiserMenuOpen"
-          :disabled="backend !== 'vision' || visionRenderMode === 'ssat' || visionDenoiserBusy || !camera || !cameraId"
+          :disabled="visionRenderMode === 'ssat' || visionDenoiserBusy || !camera || !cameraId"
           @click.stop="denoiserMenuOpen = !denoiserMenuOpen"
           @keydown.down.prevent="denoiserMenuOpen = true"
         >
@@ -68,19 +55,19 @@
           </button>
         </div>
       </div>
-      <PtSettings :scene-id="sceneId" :camera-id="cameraId"
-        :enabled="backend === 'vision' && visionRenderMode === 'path_tracing'" />
-      <RestirSettings :scene-id="sceneId" :camera-id="cameraId"
-        :enabled="backend === 'vision' && visionRenderMode === 'restir'" />
-      <ReblurSettings :scene-id="sceneId" :camera-id="cameraId"
-        :enabled="backend === 'vision' && visionRenderMode !== 'ssat' && visionDenoiser === 'reblur' && !visionDenoiserBusy" />
-      <RelaxSettings :scene-id="sceneId" :camera-id="cameraId"
-        :enabled="backend === 'vision' && visionRenderMode !== 'ssat' && visionDenoiser === 'relax' && !visionDenoiserBusy" />
+      <PtSettings :scene-id="sceneId" :camera-id="cameraId" :archive-session="cameraArchiveSession"
+        :enabled="visionRenderMode === 'path_tracing'" />
+      <RestirSettings :scene-id="sceneId" :camera-id="cameraId" :archive-session="cameraArchiveSession"
+        :enabled="visionRenderMode === 'restir'" />
+      <ReblurSettings :scene-id="sceneId" :camera-id="cameraId" :archive-session="cameraArchiveSession"
+        :enabled="visionRenderMode !== 'ssat' && visionDenoiser === 'reblur' && !visionDenoiserBusy" />
+      <RelaxSettings :scene-id="sceneId" :camera-id="cameraId" :archive-session="cameraArchiveSession"
+        :enabled="visionRenderMode !== 'ssat' && visionDenoiser === 'relax' && !visionDenoiserBusy" />
       <label class="vision-setting no-drag" title="累积 PT / ReSTIR 样本">
         <input
           type="checkbox"
           :checked="visionAccumulation"
-          :disabled="backend !== 'vision' || visionRenderMode === 'ssat' || visionAccumulationBusy"
+          :disabled="visionRenderMode === 'ssat' || visionAccumulationBusy"
           @change="toggleVisionAccumulation"
         />
         <span>累积样本</span>
@@ -90,7 +77,7 @@
           type="checkbox"
           aria-label="降噪"
           :checked="visionDenoise"
-          :disabled="backend !== 'vision' || visionRenderMode === 'ssat' || visionDenoiseBusy"
+          :disabled="visionRenderMode === 'ssat' || visionDenoiseBusy"
           @change="toggleVisionDenoise"
         />
         <span>降噪</span>
@@ -100,30 +87,11 @@
           type="checkbox"
           aria-label="Stable Plane"
           :checked="visionStablePlanes"
-          :disabled="backend !== 'vision' || visionRenderMode !== 'restir' || visionStablePlanesBusy || !camera || !cameraId"
+          :disabled="visionRenderMode !== 'restir' || visionStablePlanesBusy || !camera || !cameraId"
           @change="toggleVisionStablePlanes"
         />
         <span>Stable Plane</span>
       </label>
-      <div class="dropdown no-drag">
-        <button
-          class="control dropdown-trigger"
-          aria-label="Output channel"
-          :disabled="backend === 'vision'"
-          @click.stop="outputMenuOpen = !outputMenuOpen"
-        >
-          {{ outputModes.find((mode) => mode.value === outputMode)?.label || 'Final' }}
-        </button>
-        <div v-if="outputMenuOpen" class="dropdown-menu output-menu">
-          <button
-            v-for="mode in outputModes"
-            :key="mode.value"
-            @click="selectOutput(mode.value)"
-          >
-            {{ mode.label }}
-          </button>
-        </div>
-      </div>
       <label class="speed no-drag">
         Speed
         <input v-model.number="moveSpeed" type="number" min="0.01" step="0.1" @change="saveSettings" />
@@ -153,13 +121,10 @@
     <div
       ref="inputLayerRef"
       class="input-layer"
-      :class="{ 'viewport-cursor-hidden': nativeViewportCursorEnabled && viewportUiMode === 'stereo3d' }"
-      :style="nativeViewportCursorEnabled && viewportUiMode === 'stereo3d' ? { cursor: 'none' } : null"
       @pointermove="handleViewportPointer"
       @pointerdown="handleViewportPointerDown"
       @pointerup="handleViewportPointer"
       @pointercancel="handleViewportPointerCancel"
-      @pointerleave="handleViewportPointerLeave"
       @mousedown="beginLook"
       @mousemove="updateLook"
       @mouseup="endLook"
@@ -179,33 +144,33 @@ import RelaxSettings from '@/components/ui/RelaxSettings.vue';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { editorApi } from '@/api/editorApi.js';
+import { getObserverRuntime } from '@/api/observerRuntime.js';
+import { getWebMessages } from '@/api/webMessages.js';
+import { getWebDocumentIdentity } from '@/api/webDocument.js';
+import { createViewportCalibrationService } from '@/services/viewportCalibrationService.js';
 import { appService } from '@/services/appService.js';
-import { buildDragRegions, dragRegionsSignature } from '@/utils/cameraDragRegions.js';
+import { createViewLifetime } from '@/utils/viewLifetime.js';
 import { pickedNodeIdentity } from '@/utils/modelHierarchy.js';
 import { coronaEventBus } from '@/utils/eventBus.js';
+import { readAppliedCameraPose } from '@/utils/viewportCameraController.js';
 import {
   normalizeVisionRenderMode, visionAccumulationFromCamera, visionDenoiseFromCamera, visionStablePlanesFromCamera, visionRenderModes,
   visionDenoisers, visionDenoiserFromCamera,
 } from '@/utils/visionRenderModes.js';
-import { createViewportPickController, indexActorsByHandle } from '@/utils/viewportPick.js';
-import {
-  createViewportGizmoController,
-  isViewportGizmoSelectionOwner,
-} from '@/utils/viewportGizmo.js';
+import { createScriptInputSender } from '@/utils/scriptInput.js';
 import {
   createViewportUiCalibrationStore,
   createViewportUiModeStore,
-  createViewportUiPointerController,
-  isNativeViewportCursorEnabled,
 } from '@/utils/viewportUiMode.js';
 
 const route = useRoute();
+const viewLifetime = createViewLifetime();
 const sceneId = String(route.query.scene || '');
 const cameraId = String(route.query.camera || '');
+const cameraArchiveSession = String(route.query.archive || '');
 
 const camera = ref(null);
 const cameraName = ref('Camera');
-const backend = ref('native');
 const visionRenderMode = ref('path_tracing');
 const visionAccumulation = ref(false);
 const visionAccumulationBusy = ref(false);
@@ -217,71 +182,41 @@ let pendingDenoiserSelection = null;
 const visionStablePlanes = ref(true);
 const visionStablePlanesBusy = ref(false);
 let pendingStablePlanesSelection = null;
-const outputMode = ref('final_color');
 const moveSpeed = ref(1);
 const renderWidth = ref(960);
 const renderHeight = ref(540);
 const viewportUiMode = ref('flat2d');
-const visionAvailable = ref(false);
 const errorText = ref('');
 const nodeGraphInputLocked = ref(false);
-const toolbarRef = ref(null);
 const inputLayerRef = ref(null);
-const backendMenuOpen = ref(false);
 const visionModeMenuOpen = ref(false);
 const denoiserMenuOpen = ref(false);
-const outputMenuOpen = ref(false);
 const borderlessFullscreen = ref(false);
 let borderlessTogglePending = false;
 let scriptInputTimer = 0;
 let scratchMouseMoveFrame = 0;
 let pendingScratchMouseMove = null;
-let actorPickIndex = new Map();
-let actorPickResultCallbackToken = null;
-let actorSelectionCallbackToken = null;
-let gizmoPointerResultCallbackToken = null;
-let pendingScratchClick = null;
-let gizmoDownRequestId = '';
-let gizmoDownPointerId = null;
-let gizmoDownConsumed = false;
-let gizmoClickTimer = 0;
+let clickDeferTimer = 0;
 
-const outputModes = [
-  { value: 'final_color', label: 'Final' },
-  { value: 'base_color', label: 'Base Color' },
-  { value: 'normal', label: 'Normal' },
-  { value: 'position', label: 'Position' },
-  { value: 'object_id', label: 'Object ID' },
-  { value: 'visibility_buffer', label: 'Visibility' },
-  { value: 'ssao_raw', label: 'SSAO Raw' },
-  { value: 'ssao', label: 'SSAO' },
-  { value: 'shadow_mask_raw', label: 'Shadow Raw' },
-  { value: 'shadow_mask', label: 'Shadow Mask' },
-];
 const viewportUiModeStore = createViewportUiModeStore();
 const viewportUiCalibrationStore = createViewportUiCalibrationStore();
-const viewportUiCalibrationDescriptor = {};
-const nativeViewportCursorEnabled = isNativeViewportCursorEnabled();
+const webMessages = getWebMessages();
+const viewportCalibration = createViewportCalibrationService(webMessages, { owner: getWebDocumentIdentity().owner });
 const viewportUiModeItems = [
   { mode: 'flat2d', label: '2D UI', title: '普通屏幕 UI' },
   { mode: 'stereo3d', label: '3D UI', title: '光场屏立体 UI' },
 ];
 
-const unwrap = (result) => result?.data ?? result;
-
 const loadCamera = async () => {
-  const [listResult, visionResult] = await Promise.all([
-    editorApi.sceneTools.listCameraViews(sceneId),
-    editorApi.sceneTools.isVisionAvailable(),
-  ]);
-  const payload = unwrap(listResult);
+  if (!cameraArchiveSession || !viewLifetime.current()) return false;
+  const listResult = await editorApi.scene.read_scene({ archive_session: cameraArchiveSession, scene: sceneId, cameras: true });
+  if (!viewLifetime.current() || listResult.archive_session !== cameraArchiveSession || listResult.scene !== sceneId) return false;
+  const payload = listResult;
   camera.value = payload?.cameras?.find(
     (item) => String(item.camera_id || item.id) === cameraId,
   );
   if (!camera.value) throw new Error(`Camera ${cameraId} was not found`);
-  visionAvailable.value = !!unwrap(visionResult)?.available;
   cameraName.value = camera.value.name;
-  backend.value = camera.value.render_backend || 'native';
   visionAccumulation.value = visionAccumulationFromCamera(camera.value);
   visionDenoise.value = visionDenoiseFromCamera(camera.value);
   const snapshotDenoiser = visionDenoiserFromCamera(camera.value);
@@ -304,66 +239,39 @@ const loadCamera = async () => {
   camera.value.vision_denoise = visionDenoise.value;
   camera.value.vision_denoiser = visionDenoiser.value;
   camera.value.vision_stable_planes = visionStablePlanes.value;
-  outputMode.value = backend.value === 'vision'
-    ? 'final_color'
-    : camera.value.output_mode || 'final_color';
   moveSpeed.value = camera.value.move_speed || 1;
   renderWidth.value = camera.value.width || 960;
   renderHeight.value = camera.value.height || 540;
+  return true;
 };
 
 const renameCamera = async () => {
   if (!camera.value || !cameraName.value.trim() || cameraName.value === camera.value.name) return;
   try {
-    const result = unwrap(await editorApi.sceneTools.renameCameraView(sceneId, cameraId, cameraName.value.trim()));
-    camera.value = result.camera;
-    cameraName.value = result.camera.name;
+    const result = await editorApi.scene.update_camera(sceneId, cameraId, {
+      archive_session: cameraArchiveSession,
+      name: cameraName.value.trim(),
+    });
+    Object.assign(camera.value, result);
+    cameraName.value = result.name;
   } catch (error) {
     errorText.value = error.message;
     cameraName.value = camera.value.name;
   }
 };
 
-const changeBackend = async () => {
-  try {
-    const result = unwrap(await editorApi.sceneTools.setRenderBackend(backend.value, sceneId, cameraId));
-    backend.value = result.mode;
-    if (backend.value === 'vision') {
-      outputMode.value = 'final_color';
-      await editorApi.sceneTools.setOutputMode(sceneId, cameraId, 'final_color');
-      await editorApi.sceneTools.setVisionRenderMode(sceneId, cameraId, visionRenderMode.value);
-    }
-  } catch (error) {
-    errorText.value = error.message;
-  }
-};
-
-const selectBackend = async (mode) => {
-  backendMenuOpen.value = false;
-  visionModeMenuOpen.value = false;
-  denoiserMenuOpen.value = false;
-  if (backend.value === mode) return;
-  backend.value = mode;
-  await changeBackend();
-};
-
 const selectVisionRenderMode = async (mode) => {
   denoiserMenuOpen.value = false;
   visionModeMenuOpen.value = false;
-  if (visionRenderMode.value === mode && backend.value === 'vision') return;
+  if (visionRenderMode.value === mode) return;
   try {
-    const result = unwrap(await editorApi.sceneTools.setVisionRenderMode(sceneId, cameraId, mode));
-    visionRenderMode.value = result.pending ? mode : result.mode || mode;
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: cameraArchiveSession,
+      vision: { render_mode: mode },
+    });
+    visionRenderMode.value = result?.pending ? mode : result?.vision?.render_mode || mode;
     if (camera.value) {
       camera.value.vision_render_mode = visionRenderMode.value;
-    }
-    if (backend.value !== 'vision') {
-      const backendResult = unwrap(await editorApi.sceneTools.setRenderBackend('vision', sceneId, cameraId));
-      backend.value = backendResult.mode || 'vision';
-      if (backend.value === 'vision') {
-        outputMode.value = 'final_color';
-        await editorApi.sceneTools.setOutputMode(sceneId, cameraId, 'final_color');
-      }
     }
   } catch (error) {
     errorText.value = error.message;
@@ -371,7 +279,7 @@ const selectVisionRenderMode = async (mode) => {
 };
 
 const toggleVisionAccumulation = async () => {
-  if (backend.value !== 'vision' || visionRenderMode.value === 'ssat' || visionAccumulationBusy.value) {
+  if (visionRenderMode.value === 'ssat' || visionAccumulationBusy.value) {
     return false;
   }
   const previous = visionAccumulation.value;
@@ -380,9 +288,12 @@ const toggleVisionAccumulation = async () => {
   visionAccumulation.value = next;
   errorText.value = '';
   try {
-    const result = unwrap(await editorApi.sceneTools.setVisionAccumulation(sceneId, cameraId, next));
-    visionAccumulation.value = result?.pending || typeof result?.enabled !== 'boolean'
-      ? next : result.enabled;
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: cameraArchiveSession,
+      vision: { accumulation: next },
+    });
+    visionAccumulation.value = result?.pending || typeof result?.vision?.accumulation !== 'boolean'
+      ? next : result.vision.accumulation;
     if (camera.value) camera.value.vision_accumulation = visionAccumulation.value;
     return true;
   } catch (error) {
@@ -395,7 +306,7 @@ const toggleVisionAccumulation = async () => {
 };
 
 const toggleVisionDenoise = async () => {
-  if (backend.value !== 'vision' || visionRenderMode.value === 'ssat' || visionDenoiseBusy.value) {
+  if (visionRenderMode.value === 'ssat' || visionDenoiseBusy.value) {
     return false;
   }
   const previous = visionDenoise.value;
@@ -404,9 +315,12 @@ const toggleVisionDenoise = async () => {
   visionDenoise.value = next;
   errorText.value = '';
   try {
-    const result = unwrap(await editorApi.sceneTools.setVisionDenoise(sceneId, cameraId, next));
-    visionDenoise.value = result?.pending || typeof result?.enabled !== 'boolean'
-      ? next : result.enabled;
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: cameraArchiveSession,
+      vision: { denoise: next },
+    });
+    visionDenoise.value = result?.pending || typeof result?.vision?.denoise !== 'boolean'
+      ? next : result.vision.denoise;
     if (camera.value) camera.value.vision_denoise = visionDenoise.value;
     return true;
   } catch (error) {
@@ -420,7 +334,7 @@ const toggleVisionDenoise = async () => {
 
 const selectVisionDenoiser = async (type) => {
   denoiserMenuOpen.value = false;
-  if (backend.value !== 'vision' || visionRenderMode.value === 'ssat'
+  if (visionRenderMode.value === 'ssat'
     || visionDenoiserBusy.value || !camera.value || !cameraId) return false;
   const previous = visionDenoiser.value;
   const previousSelection = pendingDenoiserSelection;
@@ -431,9 +345,12 @@ const selectVisionDenoiser = async (type) => {
   visionDenoiser.value = type;
   errorText.value = '';
   try {
-    const result = unwrap(await editorApi.sceneTools.setVisionDenoiser(sceneId, cameraId, type));
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: cameraArchiveSession,
+      vision: { denoiser: type },
+    });
     if (isCurrent()) {
-      if (!result?.pending && result?.type) selection.type = result.type;
+      if (!result?.pending && result?.vision?.denoiser) selection.type = result.vision.denoiser;
       visionDenoiser.value = selection.type;
       camera.value.vision_denoiser = selection.type;
     }
@@ -452,7 +369,7 @@ const selectVisionDenoiser = async (type) => {
 };
 
 const toggleVisionStablePlanes = async () => {
-  if (backend.value !== 'vision' || visionRenderMode.value !== 'restir'
+  if (visionRenderMode.value !== 'restir'
     || visionStablePlanesBusy.value || !camera.value || !cameraId) return false;
   const previous = visionStablePlanes.value;
   const previousSelection = pendingStablePlanesSelection;
@@ -463,10 +380,13 @@ const toggleVisionStablePlanes = async () => {
   visionStablePlanes.value = selection.enabled;
   errorText.value = '';
   try {
-    const result = unwrap(await editorApi.sceneTools.setVisionStablePlanes(sceneId, cameraId, selection.enabled));
+    const result = await editorApi.scene.set_camera_render_settings(sceneId, cameraId, {
+      archive_session: cameraArchiveSession,
+      vision: { stable_planes: selection.enabled },
+    });
     if (isCurrent()) {
-      selection.enabled = result?.pending || typeof result?.enabled !== 'boolean'
-        ? selection.enabled : result.enabled;
+      selection.enabled = result?.pending || typeof result?.vision?.stable_planes !== 'boolean'
+        ? selection.enabled : result.vision.stable_planes;
       visionStablePlanes.value = selection.enabled;
       camera.value.vision_stable_planes = selection.enabled;
     }
@@ -483,24 +403,6 @@ const toggleVisionStablePlanes = async () => {
     visionStablePlanesBusy.value = false;
   }
 };
-
-const changeOutput = async () => {
-  if (backend.value === 'vision') return;
-  try {
-    await editorApi.sceneTools.setOutputMode(sceneId, cameraId, outputMode.value);
-  } catch (error) {
-    errorText.value = error.message;
-  }
-};
-
-const selectOutput = async (mode) => {
-  outputMenuOpen.value = false;
-  if (outputMode.value === mode) return;
-  outputMode.value = mode;
-  await changeOutput();
-};
-
-
 
 const viewportUiDescriptor = () => ({
   scope: 'camera',
@@ -524,97 +426,23 @@ const getCameraRenderRect = () => {
   };
 };
 
-const viewportUiPointerController = createViewportUiPointerController({
-  getBridge: () => window.coronaBridge,
-  getCameraHandle: () => camera.value?.handle,
-  getEnabled: () => viewportUiMode.value === 'stereo3d',
-  getNativeCursorEnabled: () => nativeViewportCursorEnabled,
-  getHitRect: getCameraViewHitRect,
-  getRenderRect: getCameraRenderRect,
-});
-
 const cameraViewSelectionContext = () => ({
   sourceViewport: 'cameraView',
-  sourceCameraHandle: Number(camera.value?.handle || 0),
+  sourceCameraId: cameraId,
 });
 
-const cameraViewPickController = createViewportPickController({
-  getBridge: () => window.coronaBridge,
-  getCameraBinding: () => ({
-    sceneId,
-    cameraHandle: camera.value?.handle,
-  }),
-  getHitRect: getCameraViewHitRect,
-  getRenderRect: getCameraRenderRect,
-  getActorIndex: () => actorPickIndex,
-  emitActorChange: (type, scene, actorName, nodeContext) =>
-    editorApi.sceneTools.selectActor(scene, type, actorName, { ...cameraViewSelectionContext(), ...nodeContext }),
-});
-
-const viewportGizmoController = createViewportGizmoController({
-  getBridge: () => window.coronaBridge,
-  getCameraBinding: () => ({
-    sceneId,
-    cameraHandle: camera.value?.handle,
-  }),
-  getHitRect: getCameraViewHitRect,
-  getRenderRect: getCameraRenderRect,
-});
-
-const refreshCameraViewActorPickIndex = async () => {
-  if (!sceneId) return false;
-  const result = await editorApi.sceneTools.listSceneTree(sceneId);
-  const snapshot = unwrap(result);
-  actorPickIndex = indexActorsByHandle(Array.isArray(snapshot?.actors) ? snapshot.actors : []);
-  return actorPickIndex.size > 0;
-};
-
-const findActorPickEntryByName = (actorName) => {
-  for (const [handle, actorEntry] of actorPickIndex.entries()) {
-    if (actorEntry?.name === actorName) return { handle, ...actorEntry };
-  }
-  return null;
-};
-
-const handleModelNodeGizmoSelection = (identity) => { if (identity) viewportGizmoController.clearTarget(); };
-const syncViewportGizmoSelection = async (payload = {}) => {
+const publishModelNodeSelection = async (payload = {}) => {
   coronaEventBus.modelNodeSelection = pickedNodeIdentity(payload);
   coronaEventBus.emit('model-node-selection', coronaEventBus.modelNodeSelection);
-  if (coronaEventBus.modelNodeSelection) { viewportGizmoController.clearTarget(); return; }
-  const ownsGizmo = isViewportGizmoSelectionOwner({
-    viewportScope: 'cameraView',
-    cameraHandle: camera.value?.handle,
-    selection: payload,
-  });
-  if (!ownsGizmo) {
-    viewportGizmoController.clearTarget();
-    return;
-  }
-  const actorName = String(payload.actor || '');
-  const actorType = String(payload.actor_type || payload.type || '');
-  const selectedScene = String(payload.scene || sceneId);
-  if (!actorName || actorType === 'scene' || selectedScene !== sceneId) {
-    viewportGizmoController.clearTarget();
-    return;
-  }
-  let entry = findActorPickEntryByName(actorName);
-  if (!entry) {
-    await refreshCameraViewActorPickIndex().catch(() => false);
-    entry = findActorPickEntryByName(actorName);
-  }
-  if (entry?.handle && !coronaEventBus.modelNodeSelection) {
-    viewportGizmoController.setTarget({ handle: entry.handle, name: actorName });
-  } else {
-    viewportGizmoController.clearTarget();
-  }
 };
 
 const applyViewportUiCalibration = () => {
-  viewportUiCalibrationStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: camera.value?.handle,
-    calibration: viewportUiCalibrationStore.get(viewportUiCalibrationDescriptor),
-  });
+  if (!viewportCalibration.ready) return;
+  viewportUiCalibrationStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId, cameraId, archiveSession: camera.value?.archive_session,
+    calibration: viewportCalibration.read(),
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
 };
 
 const syncViewportUiCalibration = () => {
@@ -625,69 +453,61 @@ const syncViewportUiCalibration = () => {
 
 const syncViewportUiMode = () => {
   viewportUiMode.value = viewportUiModeStore.get(viewportUiDescriptor());
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: camera.value?.handle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId, cameraId, archiveSession: camera.value?.archive_session,
     mode: viewportUiMode.value,
-  });
-  if (viewportUiMode.value !== 'stereo3d') {
-    viewportUiPointerController.hide();
-  }
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   syncViewportUiCalibration();
 };
 
 const selectViewportUiMode = (mode) => {
   viewportUiMode.value = viewportUiModeStore.set(viewportUiDescriptor(), mode);
-  viewportUiModeStore.applyToBridge({
-    bridge: window.coronaBridge,
-    cameraHandle: camera.value?.handle,
+  viewportUiModeStore.applyToNative({
+    api: editorApi.viewport,
+    sceneId, cameraId, archiveSession: camera.value?.archive_session,
     mode: viewportUiMode.value,
-  });
-  if (viewportUiMode.value !== 'stereo3d') {
-    viewportUiPointerController.hide();
-  }
+  }).catch(error => console.warn('[Viewport] Native configuration failed', error));
   syncViewportUiCalibration();
 };
 
-const handleViewportUiCalibrationStorage = (event) => {
-  if (event.key === viewportUiCalibrationStore.keyFor(viewportUiCalibrationDescriptor)) {
-    syncViewportUiCalibration();
-  }
-};
+let stopViewportUiCalibrationMessages = null;
 
 const saveSettings = async () => {
+  if (!viewLifetime.current()) return;
   try {
     const width = Math.max(Number(renderWidth.value) || 960, 64);
     const height = Math.max(Number(renderHeight.value) || 540, 64);
-    const result = unwrap(await editorApi.sceneTools.updateCameraView(sceneId, cameraId, {
-      view_open: true,
+    // The native host owns the camera's render size: it follows the window's
+    // physical pixels each frame. This call only carries the speed, and the
+    // resize below re-sizes the window so the render size follows.
+    const result = await editorApi.scene.update_camera(sceneId, cameraId, {
+      archive_session: camera.value?.archive_session,
       move_speed: Math.max(Number(moveSpeed.value) || 1, 0.01),
+    });
+    if (!viewLifetime.current()) return;
+    Object.assign(camera.value, result.camera);
+    renderWidth.value = width;
+    renderHeight.value = height;
+    await appService.resizeThisCameraView(
       width,
       height,
-      view_width: width,
-      view_height: height,
-    }));
-    camera.value = result.camera;
-    renderWidth.value = result.camera.width || width;
-    renderHeight.value = result.camera.height || height;
-    await appService.resizeThisCameraView(
-      renderWidth.value,
-      renderHeight.value,
       sceneId,
       cameraId,
     ).catch(() => {});
   } catch (error) {
-    errorText.value = error.message;
+    if (viewLifetime.current()) errorText.value = error.message;
   }
 };
 
 let resizeTimer = 0;
 let lastSyncedWidth = 0;
 let lastSyncedHeight = 0;
-let dragRegionFrame = 0;
-let lastDragRegionSignature = '';
 
-const syncWindowSize = async (force = false) => {
+// The window size is the only size the Web side records: the native host derives
+// the camera's render extent from the window's physical pixels every frame, so
+// sending it here again would fight the viewport update on high-DPI displays.
+const syncWindowSize = (force = false) => {
   if (!camera.value) return;
   const width = Math.max(Math.round(window.innerWidth || renderWidth.value), 64);
   const height = Math.max(Math.round(window.innerHeight || renderHeight.value), 64);
@@ -696,19 +516,6 @@ const syncWindowSize = async (force = false) => {
   lastSyncedHeight = height;
   renderWidth.value = width;
   renderHeight.value = height;
-  try {
-    const result = unwrap(await editorApi.sceneTools.updateCameraView(sceneId, cameraId, {
-      view_open: true,
-      width,
-      height,
-      view_width: width,
-      view_height: height,
-      move_speed: Math.max(Number(moveSpeed.value) || 1, 0.01),
-    }));
-    camera.value = result.camera;
-  } catch (error) {
-    errorText.value = error.message;
-  }
 };
 
 const scheduleWindowSizeSync = () => {
@@ -718,26 +525,14 @@ const scheduleWindowSizeSync = () => {
 
 const takeScreenshot = async () => {
   try {
-    const selected = unwrap(await editorApi.sceneTools.selectScreenshotPath(sceneId, cameraId));
-    if (selected?.status === 'canceled' || !selected?.path) return;
-    await editorApi.sceneTools.saveScreenshot(sceneId, selected.path, cameraId);
+    await editorApi.viewport.capture_screenshot(sceneId, cameraId, { archive_session: camera.value?.archive_session });
   } catch (error) {
     errorText.value = error.message;
   }
 };
 
-const toggleMaximize = async () => {
-  await appService.toggleMaximizeThisCameraView(sceneId, cameraId).catch((error) => {
-    errorText.value = error.message;
-  });
-};
-
 const cycleWindowMode = async () => {
-  await appService.cycleThisCameraViewWindowMode(sceneId, cameraId).catch(async (error) => {
-    if (appService.toggleMaximizeThisCameraView) {
-      await toggleMaximize();
-      return;
-    }
+  await appService.cycleThisCameraViewWindowMode(sceneId, cameraId).catch((error) => {
     errorText.value = error.message;
   });
 };
@@ -746,10 +541,10 @@ const toggleBorderlessFullscreen = async () => {
   if (borderlessTogglePending) return;
   borderlessTogglePending = true;
   try {
-    await appService.toggleBorderlessThisCameraView(sceneId, cameraId);
+    await appService.setThisCameraViewPresentation(
+      borderlessFullscreen.value ? 'windowed' : 'borderless', sceneId, cameraId);
     borderlessFullscreen.value = !borderlessFullscreen.value;
     await nextTick();
-    await syncDragRegions({ force: true });
   } catch (error) {
     errorText.value = error.message;
   } finally {
@@ -759,9 +554,9 @@ const toggleBorderlessFullscreen = async () => {
 
 const closeView = async () => {
   try {
-    await editorApi.sceneTools.closeCameraView(sceneId, cameraId);
-  } finally {
-    await appService.closeThisTab(`camera:${cameraId}`).catch(() => {});
+    await appService.closeThisTab(`camera:${cameraId}`);
+  } catch (error) {
+    errorText.value = error.message;
   }
 };
 
@@ -785,21 +580,31 @@ const cross = (a, b) => [
   a[0] * b[1] - a[1] * b[0],
 ];
 
+const onCameraPoseApplied = (result = {}) => {
+  const pose = readAppliedCameraPose(result, { archiveSession: camera.value?.archive_session, sceneId, cameraId });
+  if (!pose) return false;
+  if (posePublishTimer) window.clearTimeout(posePublishTimer);
+  posePublishTimer = 0;
+  keys.clear();
+  looking = false;
+  Object.assign(camera.value, { position: pose.position, forward: pose.forward, world_up: pose.up, fov: pose.fov });
+  return true;
+};
+
 const flushPose = () => {
   posePublishTimer = 0;
   // Keep Scratch input active, but never publish an editor-controlled camera
   // pose while a node graph/game preview owns keyboard and mouse input.
   if (isEditorInputLocked()) return;
   const item = camera.value;
-  const bridge = window.coronaBridge;
-  if (!item || !bridge || typeof bridge.cameraMove !== 'function') return;
-  bridge.cameraMove(
-    item.handle,
-    Array.from(item.position),
-    Array.from(item.forward),
-    Array.from(item.world_up),
-    item.fov,
-  );
+  if (!item?.archive_session) return;
+  editorApi.scene.update_camera(sceneId, cameraId, {
+    archive_session: item.archive_session,
+    position: Array.from(item.position), forward: Array.from(item.forward),
+    world_up: Array.from(item.world_up), fov: item.fov,
+  }).catch(error => {
+    if (camera.value?.archive_session === item.archive_session) errorText.value = error.message;
+  });
   lastPosePublishTime = performance.now();
 };
 
@@ -872,6 +677,12 @@ const resetCameraInput = () => {
   if (posePublishTimer) window.clearTimeout(posePublishTimer);
   posePublishTimer = 0;
 };
+// Losing focus must drop held keys: without this the movement loop keeps running with the
+// last pressed direction. The native pointer controller this used to hide was retired with
+// the viewport pick adapters, so clearing the input state is the whole job.
+const handleCameraViewBlur = () => {
+  resetCameraInput();
+};
 const movementFrame = (time) => {
   const dt = previousTime ? Math.min((time - previousTime) / 1000, 0.05) : 0;
   previousTime = time;
@@ -901,12 +712,6 @@ const movementCode = (event) => {
   }[key] || '';
 };
 
-const keyModifiers = (event) => [
-  event.ctrlKey ? 'Ctrl' : '',
-  event.altKey ? 'Alt' : '',
-  event.shiftKey ? 'Shift' : '',
-  event.metaKey ? 'Meta' : '',
-].filter(Boolean).join(',');
 const isTextInputEvent = (event) => {
   const target = event.target;
   return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"]'));
@@ -919,24 +724,8 @@ const onKeyDown = (event) => {
     }
     return;
   }
-  if ((event.key === 'Escape' || event.code === 'Escape') && viewportGizmoController.isDragging()) {
-    event.preventDefault();
-    cancelViewportGizmoDrag('escape');
-    return;
-  }
   if (isTextInputEvent(event)) return;
-  // The native editor already delivers SDL keyboard events to CEF. Sending the
-  // same movement key through the manifest API re-enters the Scratch runtime on
-  // its slow path; with a loaded large scene that duplicate Q event can block the
-  // UI while the native input path is still active.
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyEvent(
-      event.code || event.key || '',
-      keyModifiers(event),
-      event.key || event.code || '',
-    ).catch(() => {});
-  }
+  // Native SDL owns Scratch keyboard delivery.
   if (isEditorInputLocked()) {
     keys.clear();
     event.preventDefault();
@@ -963,194 +752,48 @@ const onKeyUp = (event) => {
     if (posePublishTimer) window.clearTimeout(posePublishTimer);
     flushPose();
   }
-  if (!window.coronaBridge && !event.__coronaScratchKeyForwarded) {
-    event.__coronaScratchKeyForwarded = true;
-    editorApi.scripts.sendKeyUpEvent(
-      event.code || event.key || '',
-      event.key || event.code || '',
-    ).catch(() => {});
-  }
 };
-const scratchMouseButton = (button) => ({
-  0: 'LeftButton',
-  1: 'MiddleButton',
-  2: 'RightButton',
-}[button] || '');
-const sendScratchMouse = (
-  eventType,
-  button,
-  x,
-  y,
-  viewportX,
-  viewportY,
-  viewportWidth,
-  viewportHeight,
-  pickedActor = '',
-) => {
-  editorApi.scripts.sendMouseEvent(
-    eventType,
-    button,
-    x,
-    y,
-    viewportX,
-    viewportY,
-    viewportWidth,
-    viewportHeight,
-    pickedActor,
-  ).catch(() => {});
+const sendScriptInput = createScriptInputSender({ api: editorApi,
+  getBinding: () => ({ sceneId, cameraId, archiveSession: camera.value?.archive_session }),
+  getRenderRect: getCameraRenderRect });
+const sendScratchMouse = (type, event) => {
+  sendScriptInput(type, event).catch(error => console.warn('Script input failed', error));
 };
-const finishPendingScratchClick = (pickedActor = '') => {
-  const pending = pendingScratchClick;
-  if (!pending) return;
-  pendingScratchClick = null;
-  sendScratchMouse(
-    'click',
-    pending.button,
-    pending.x,
-    pending.y,
-    pending.viewportX,
-    pending.viewportY,
-    pending.viewportWidth,
-    pending.viewportHeight,
-    pickedActor,
-  );
-};
-
 const handleScratchClick = (event) => {
-  const rect = getCameraRenderRect();
   const snapshot = {
     clientX: Number(event?.clientX || 0),
     clientY: Number(event?.clientY || 0),
     button: Number(event?.button || 0),
   };
-  // Replace an unfinished pick with the newest click. Older GPU completions
-  // remain harmless because the controller matches the latest requestId.
-  pendingScratchClick = {
-    button: scratchMouseButton(snapshot.button),
-    x: snapshot.clientX,
-    y: snapshot.clientY,
-    viewportX: snapshot.clientX - Number(rect.left || 0),
-    viewportY: snapshot.clientY - Number(rect.top || 0),
-    viewportWidth: Number(rect.width || 0),
-    viewportHeight: Number(rect.height || 0),
-    requestId: '',
-  };
-
-  const requestId = cameraViewPickController.pickAt(snapshot);
-  if (!requestId) {
-    finishPendingScratchClick('');
-    return;
-  }
-  pendingScratchClick.requestId = requestId;
+  sendScriptInput('click', snapshot, '').catch(error => console.warn('Script input failed', error));
 };
 
 const handleViewportClick = (event) => {
   // A single click owns selection/clearing. Ignore the synthetic second
-  // click from a rapid double-click so it cannot reset an active Gizmo drag.
+  // click from a rapid double-click so it cannot clear the selection twice.
   if (Number(event?.detail || 0) > 1) return;
-  if (gizmoClickTimer) window.clearTimeout(gizmoClickTimer);
+  if (clickDeferTimer) window.clearTimeout(clickDeferTimer);
   const snapshot = {
     clientX: Number(event?.clientX || 0),
     clientY: Number(event?.clientY || 0),
     button: Number(event?.button || 0),
   };
-  gizmoClickTimer = window.setTimeout(() => {
-    gizmoClickTimer = 0;
-    if (!gizmoDownConsumed) handleScratchClick(snapshot);
+  clickDeferTimer = window.setTimeout(() => {
+    clickDeferTimer = 0;
+    handleScratchClick(snapshot);
   }, 45);
 };
 
-const finishCameraViewClickFromPick = (payload, result) => {
-  if (!pendingScratchClick || payload?.requestId !== pendingScratchClick.requestId) return;
-  if (result?.status === 'stale') return;
-  const pickedActor =
-    result?.actor?.name ||
-    payload?.actorName ||
-    payload?.name ||
-    payload?.actor?.name ||
-    '';
-  finishPendingScratchClick(pickedActor);
-};
-
-const handleCameraViewActorPickResult = (payload) => {
-  const result = cameraViewPickController.handlePickResult(payload);
-  if (result.status === 'selected') coronaEventBus.emit('model-node-picked', { ...payload, actor_name: payload?.actor_name || result.actor?.name });
-  if (result.status === 'miss') coronaEventBus.emit('model-node-picked', payload);
-  if (result.status === 'miss') {
-    editorApi.sceneTools.selectActor(
-      sceneId,
-      'scene',
-      '',
-      cameraViewSelectionContext(),
-    ).catch(() => {});
-  }
-  finishCameraViewClickFromPick(payload, result);
-};
-
-const handleViewportGizmoPointerResult = (payload = {}) => {
-  const result = viewportGizmoController.handleResult(payload);
-  if (payload.requestId === gizmoDownRequestId && payload.consumed) {
-    gizmoDownConsumed = true;
-  }
-  if (result.status === 'ended' || result.status === 'cancelled') {
-    gizmoDownRequestId = '';
-    gizmoDownPointerId = null;
-  }
-};
-
 const forwardScratchMouse = (eventType, event) => {
-  const button = scratchMouseButton(event.button);
-  const x = Number(event.clientX || 0);
-  const y = Number(event.clientY || 0);
-  // Native CameraView renders behind the 34px toolbar across the whole
-  // browser surface. The input layer only starts below that toolbar, so using
-  // its bounds shifts projected picking upward. Keep event capture on the
-  // input layer, but express Scratch coordinates in the full render surface.
-  const rect = getCameraRenderRect();
-  const viewportX = x - Number(rect.left || 0);
-  const viewportY = y - Number(rect.top || 0);
-  const viewportWidth = Number(rect.width || 0);
-  const viewportHeight = Number(rect.height || 0);
-  const scratchEvent = {
-    button,
-    x,
-    y,
-    viewportX,
-    viewportY,
-    viewportWidth,
-    viewportHeight,
-  };
-  if (eventType !== 'move') {
-    sendScratchMouse(
-      eventType,
-      scratchEvent.button,
-      scratchEvent.x,
-      scratchEvent.y,
-      scratchEvent.viewportX,
-      scratchEvent.viewportY,
-      scratchEvent.viewportWidth,
-      scratchEvent.viewportHeight,
-    );
-    return;
-  }
-  pendingScratchMouseMove = scratchEvent;
+  const snapshot = { clientX: event.clientX, clientY: event.clientY, button: event.button };
+  if (eventType !== 'move') { sendScratchMouse(eventType, snapshot); return; }
+  pendingScratchMouseMove = sendScriptInput.capture('move', snapshot);
   if (scratchMouseMoveFrame) return;
   scratchMouseMoveFrame = window.requestAnimationFrame(() => {
     scratchMouseMoveFrame = 0;
     const pending = pendingScratchMouseMove;
     pendingScratchMouseMove = null;
-    if (pending) {
-      sendScratchMouse(
-        'move',
-        pending.button,
-        pending.x,
-        pending.y,
-        pending.viewportX,
-        pending.viewportY,
-        pending.viewportWidth,
-        pending.viewportHeight,
-      );
-    }
+    if (pending) pending().catch(error => console.warn('Script input failed', error));
   });
 };
 const beginLook = (event) => {
@@ -1169,10 +812,7 @@ const endLook = (event) => {
   forwardScratchMouse('mouseup', event);
 };
 
-const viewportCursorShape = () => (looking ? 'grabbing' : 'arrow');
-
 const handleViewportPointer = (event) => {
-  viewportGizmoController.pointer(event, event.type);
   if (event.type === 'pointerup') {
     try {
       inputLayerRef.value?.releasePointerCapture?.(event.pointerId);
@@ -1180,7 +820,6 @@ const handleViewportPointer = (event) => {
       // Pointer capture may already have been released by the browser.
     }
   }
-  viewportUiPointerController.send(event, event.type, viewportCursorShape());
 };
 
 const handleViewportPointerDown = (event) => {
@@ -1189,34 +828,15 @@ const handleViewportPointerDown = (event) => {
   } catch (_) {
     // Pointer capture is best effort on embedded browser surfaces.
   }
-  gizmoDownConsumed = false;
-  gizmoDownPointerId = event.pointerId;
-  gizmoDownRequestId = viewportGizmoController.pointer(event, event.type) || '';
-  viewportUiPointerController.send(
-    event,
-    event.type,
-    event.button === 2 ? 'grabbing' : viewportCursorShape(),
-  );
 };
 
 const handleViewportPointerCancel = (event) => {
-  if (event.pointerId !== gizmoDownPointerId) return;
   try {
     inputLayerRef.value?.releasePointerCapture?.(event.pointerId);
   } catch (_) {
     // Pointer capture may already have been released by the browser.
   }
-  cancelViewportGizmoDrag('pointercancel');
 };
-
-const handleViewportPointerLeave = () => {
-  viewportUiPointerController.hide();
-};
-
-const cancelViewportGizmoDrag = (reason = 'cancel') => {
-  viewportGizmoController.cancel(reason);
-};
-const handleCameraViewBlur = () => cancelViewportGizmoDrag('blur');
 
 const updateLook = (event) => {
   forwardScratchMouse('move', event);
@@ -1242,114 +862,70 @@ const updateLook = (event) => {
   publishPose();
 };
 
-const pushDragRegions = async (regions, force = false) => {
-  const signature = dragRegionsSignature(regions);
-  if (!force && signature === lastDragRegionSignature) return;
-  lastDragRegionSignature = signature;
-  await appService.setCurrentTabDragRegions(regions).catch(() => {});
-};
-
-const syncDragRegions = async ({ force = false } = {}) => {
-  if (borderlessFullscreen.value) {
-    await pushDragRegions([{ x: 0, y: 0, w: 0, h: 0 }], force);
-    return;
-  }
-  await nextTick();
-  const toolbar = toolbarRef.value;
-  const toolbarRect = toolbar?.getBoundingClientRect?.();
-  if (!toolbarRect) return;
-  const noDragRects = Array.from(toolbar.querySelectorAll('.no-drag'))
-    .map((element) => element.getBoundingClientRect());
-  const regions = buildDragRegions({ toolbarRect, noDragRects, padding: 2 });
-  await pushDragRegions(regions, force);
-};
-
-const scheduleDragRegionSync = () => {
-  if (dragRegionFrame) return;
-  dragRegionFrame = window.requestAnimationFrame(() => {
-    dragRegionFrame = 0;
-    syncDragRegions().catch(() => {});
-  });
-};
-
-watch(() => backend.value === 'vision' && visionRenderMode.value !== 'ssat' &&
-  visionDenoiser.value === 'reblur' && !visionDenoiserBusy.value,
-scheduleDragRegionSync, { flush: 'post' });
-
 const pollScriptInputLock = async () => {
+  if (!viewLifetime.current()) return;
   try {
-    const scriptStatus = unwrap(await editorApi.scripts.getStatus()) || {};
+    const scriptStatus = {};
+    if (!viewLifetime.current()) return;
     nodeGraphInputLocked.value = Boolean(scriptStatus.inputLocked);
     if (nodeGraphInputLocked.value) resetCameraInput();
   } catch {
-    nodeGraphInputLocked.value = false;
+    if (viewLifetime.current()) nodeGraphInputLocked.value = false;
   }
 };
 
 onMounted(async () => {
   document.documentElement.style.background = 'transparent';
   document.body.style.background = 'transparent';
-  await syncDragRegions({ force: true });
+  if (!viewLifetime.current()) return;
   try {
-    await loadCamera();
-    await refreshCameraViewActorPickIndex().catch(() => false);
-    actorPickResultCallbackToken = await editorApi.scene.observe('actorPickResult', handleCameraViewActorPickResult);
-    actorSelectionCallbackToken = await editorApi.scene.observe('selection', syncViewportGizmoSelection);
-    gizmoPointerResultCallbackToken =
-      await editorApi.scene.observe('viewportGizmoPointerResult', handleViewportGizmoPointerResult);
+    if (!await loadCamera() || !viewLifetime.current()) return;
+    await viewLifetime.subscribe(
+      callback => getObserverRuntime().observe('selection', callback), publishModelNodeSelection,
+      token => getObserverRuntime().off(token));
+    if (!viewLifetime.current()) return;
     syncViewportUiMode();
-    await syncWindowSize(true);
+    syncWindowSize(true);
   } catch (error) {
-    errorText.value = error.message;
+    if (viewLifetime.current()) errorText.value = error.message;
   }
+  if (!viewLifetime.current()) return;
   window.addEventListener('resize', scheduleWindowSizeSync);
-  window.addEventListener('resize', scheduleDragRegionSync);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('storage', handleViewportUiCalibrationStorage);
+  stopViewportUiCalibrationMessages = viewportCalibration.subscribe(syncViewportUiCalibration);
+  void viewportCalibration.hydrate().then(() => {
+    if (viewLifetime.current()) syncViewportUiCalibration();
+  }).catch(error => { if (viewLifetime.current()) errorText.value = error.message; });
   window.addEventListener('blur', handleCameraViewBlur);
-  coronaEventBus.on('model-node-selection', handleModelNodeGizmoSelection);
+  coronaEventBus.on('camera-pose-applied', onCameraPoseApplied);
   animationFrame = requestAnimationFrame(movementFrame);
   await pollScriptInputLock();
+  if (!viewLifetime.current()) return;
   scriptInputTimer = window.setInterval(pollScriptInputLock, 250);
 });
 
 onBeforeUnmount(() => {
+  viewLifetime.dispose();
+  sendScriptInput.dispose();
   cancelAnimationFrame(animationFrame);
   if (posePublishTimer) window.clearTimeout(posePublishTimer);
   posePublishTimer = 0;
-  if (dragRegionFrame) window.cancelAnimationFrame(dragRegionFrame);
   if (scratchMouseMoveFrame) window.cancelAnimationFrame(scratchMouseMoveFrame);
   scratchMouseMoveFrame = 0;
   pendingScratchMouseMove = null;
-  if (gizmoClickTimer) window.clearTimeout(gizmoClickTimer);
-  gizmoClickTimer = 0;
-  pendingScratchClick = null;
-  viewportGizmoController.cancel('cancel');
-  viewportGizmoController.clearTarget();
-  cameraViewPickController.dispose();
-  if (actorPickResultCallbackToken) {
-    editorApi.off(actorPickResultCallbackToken).catch(() => {});
-    actorPickResultCallbackToken = null;
-  }
-  if (actorSelectionCallbackToken) {
-    editorApi.off(actorSelectionCallbackToken).catch(() => {});
-    actorSelectionCallbackToken = null;
-  }
-  if (gizmoPointerResultCallbackToken) {
-    editorApi.off(gizmoPointerResultCallbackToken).catch(() => {});
-    gizmoPointerResultCallbackToken = null;
-  }
+  if (clickDeferTimer) window.clearTimeout(clickDeferTimer);
+  clickDeferTimer = 0;
   window.clearTimeout(resizeTimer);
   window.clearInterval(scriptInputTimer);
   window.removeEventListener('resize', scheduleWindowSizeSync);
-  window.removeEventListener('resize', scheduleDragRegionSync);
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('keyup', onKeyUp);
-  window.removeEventListener('storage', handleViewportUiCalibrationStorage);
+  stopViewportUiCalibrationMessages?.();
+  stopViewportUiCalibrationMessages = null;
+  viewportCalibration.dispose();
   window.removeEventListener('blur', handleCameraViewBlur);
-  coronaEventBus.off('model-node-selection', handleModelNodeGizmoSelection);
-  viewportUiPointerController.dispose();
+  coronaEventBus.off('camera-pose-applied', onCameraPoseApplied);
 });
 </script>
 
@@ -1377,10 +953,6 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
 .input-layer { position: absolute; inset: 34px 0 0; z-index: 1; touch-action: none; }
-.input-layer.viewport-cursor-hidden,
-.input-layer.viewport-cursor-hidden * {
-  cursor: none !important;
-}
 .camera-overlay.borderless .input-layer { inset: 0; }
 .ui-mode-switch {
   position: absolute;
@@ -1468,7 +1040,6 @@ onBeforeUnmount(() => {
 }
 .dropdown-menu button:hover { background: rgba(255, 255, 255, 0.12); }
 .dropdown-menu button:disabled { color: #777; cursor: default; }
-.output-menu { min-width: 92px; }
 .vision-mode-menu { min-width: 148px; }
 .vision-setting {
   display: flex;

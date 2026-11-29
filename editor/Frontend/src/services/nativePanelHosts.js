@@ -4,20 +4,26 @@ export function createNativePanelHosts({ open, close, focus = async () => {}, on
   const hosts = new Map();
   const closing = new Map();
   let disposed = false;
-  function retire(id, tabId) {
-    const pending = Promise.resolve().then(() => close(tabId, id)).catch(onError).finally(() => {
+  let latestPanels = [];
+  function retire(id, host) {
+    if (closing.has(id)) return closing.get(id);
+    const pending = Promise.resolve().then(() => close(host.window_token, id)).then(() => {
+      if (hosts.get(id) === host) hosts.delete(id);
+      if (!disposed && host.wanted) reconcile(latestPanels);
+    }).catch(onError).finally(() => {
       if (closing.get(id) === pending) closing.delete(id);
     });
     closing.set(id, pending);
     return pending;
   }
   function reconcile(panels) {
+    latestPanels = panels;
     const wanted = new Map(panels.map(panel => [panel.id, panel]));
     for (const [id, host] of hosts) {
+      const wasWanted = host.wanted;
       host.wanted = wanted.has(id);
-      if (!host.wanted && host.tabId !== undefined) {
-        hosts.delete(id);
-        void retire(id, host.tabId);
+      if (!host.wanted && wasWanted && host.window_token !== undefined) {
+        void retire(id, host);
       }
     }
     if (disposed) return;
@@ -31,12 +37,11 @@ export function createNativePanelHosts({ open, close, focus = async () => {}, on
           return;
         }
         const result = await open(panel);
-        const tabId = result?.tab_id ?? result?.data?.tab_id;
-        if (!Number.isInteger(tabId)) throw new Error(`Missing tab_id for ${id}`);
-        host.tabId = tabId;
+        const window_token = result?.window_token;
+        if (!Number.isInteger(window_token)) throw new Error(`Missing window_token for ${id}`);
+        host.window_token = window_token;
         if (disposed || !host.wanted) {
-          hosts.delete(id);
-          await retire(id, tabId);
+          await retire(id, host);
         }
       }).catch(error => {
         if (hosts.get(id) !== host) return;
@@ -45,9 +50,9 @@ export function createNativePanelHosts({ open, close, focus = async () => {}, on
       });
     }
   }
-  function closed(id, tabId) {
+  function closed(id, window_token) {
     const host = hosts.get(id);
-    if (!Number.isInteger(tabId) || !host || host.tabId !== tabId) return false;
+    if (!Number.isInteger(window_token) || !host || host.window_token !== window_token || closing.has(id)) return false;
     hosts.delete(id);
     return true;
   }
@@ -56,8 +61,8 @@ export function createNativePanelHosts({ open, close, focus = async () => {}, on
     const host = hosts.get(id);
     if (!host) return false;
     await host.pending;
-    if (disposed || hosts.get(id) !== host || !host.wanted || host.tabId === undefined) return false;
-    await focus(host.tabId);
+    if (disposed || hosts.get(id) !== host || !host.wanted || host.window_token === undefined) return false;
+    await focus(id);
     return true;
   }
   return { reconcile, closed, dispose, focusPanel };

@@ -26,6 +26,8 @@ globalThis.window = {
 };
 const { normalizeContext, applyEvent, appendMessage, updateTask, contextTransaction } =
   await import('../../src/services/cabbageDomain.js');
+const { worldModeService } = await import('../../src/services/worldModeService.js');
+worldModeService.commitActiveProject('E:/World/FixtureWorld');
 const { validateGeneratedGraph, validateSemantics, generationRequirements, filterReview } =
   await import('../../src/services/aiGraphDomain.js');
 const { buildCabbageChatRequest } = await import('../../src/services/cabbageChatRequest.js');
@@ -50,7 +52,7 @@ function mockTransport(handler) {
 const { aiWorkflows } = await import('../../src/services/aiWorkflows.js');
 const { worldModeState } = await import('../../src/services/worldModeService.js');
 
-test('all 39 tutorial steps complete in the legacy order with identical bindings', () => {
+test('all 38 tutorial steps complete in the legacy order with identical bindings', () => {
   const f = fixture('aiMigration.json'),
     context = normalizeContext(null, 'E:/World/FixtureWorld', 100000);
   for (const step of f.tutorialSteps) {
@@ -73,7 +75,7 @@ test('all 39 tutorial steps complete in the legacy order with identical bindings
     0
   );
 });
-test('59 recorded ordinary-chat inputs retain identical final messages and guidance', () => {
+test('57 recorded ordinary-chat inputs retain identical final messages and guidance', () => {
   for (const record of fixture('aiChatMigration.json')) {
     const request = buildCabbageChatRequest(record.input);
     assert.deepEqual(request.modelMessages, record.messages, record.id);
@@ -128,9 +130,9 @@ test('CAS conflicts replay pure changes on latest state without losing another w
   let content = null,
     version = '0',
     first = true;
-  editorApi.scene.readActive = async () => ({ data: { archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' } });
+  editorApi.scene.read_active = async () => ({ archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' });
   editorApi.projectSettings.readProjectDocument = async () => ({
-    data: { success: true, content: structuredClone(content), version },
+    success: true, content: structuredClone(content), revision: version,
   });
   editorApi.projectSettings.commitProjectDocument = async (request) => {
     if (first) {
@@ -138,12 +140,12 @@ test('CAS conflicts replay pure changes on latest state without losing another w
       content = normalizeContext(null, 'E:/World/FixtureWorld');
       content.metrics.modelImports = 7;
       version = '1';
-      return { data: { success: false, error: 'DOCUMENT_CONFLICT' } };
+      return { success: false, error: 'DOCUMENT_CONFLICT' };
     }
-    assert.equal(request.version, version);
+    assert.equal(request.revision, version);
     content = request.content;
     version = '2';
-    return { data: { success: true } };
+    return { success: true };
   };
   const result = await contextTransaction('E:/World/FixtureWorld', (context) => {
     context.metrics.nodeEdits++;
@@ -249,7 +251,7 @@ const samplePlan = () => ({
     'block_added',
     'block_parameter_changed',
     'nodes_connected',
-    'run_succeeded',
+    'transition_condition_set',
     'model_imported',
   ].map((signal, i) => ({
     phase: i < 5 ? 'node-logic' : 'scene-polish',
@@ -353,16 +355,16 @@ test('contract selection stays bounded for known capabilities and falls back for
 function documentFixture(initial) {
   let content = initial,
     version = 0;
-  editorApi.scene.readActive = async () => ({ data: { archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' } });
+  editorApi.scene.read_active = async () => ({ archive_session: 'fixture', project_path: 'E:/World/FixtureWorld' });
   editorApi.projectSettings.readProjectDocument = async () => ({
-    data: { success: true, content: structuredClone(content), version: String(version) },
+    success: true, content: structuredClone(content), revision: String(version),
   });
   editorApi.projectSettings.commitProjectDocument = async (request) => {
-    if (request.version !== String(version))
-      return { data: { success: false, error: 'DOCUMENT_CONFLICT' } };
+    if (request.revision !== String(version))
+      return { success: false, error: 'DOCUMENT_CONFLICT' };
     content = structuredClone(request.content);
     version++;
-    return { data: { success: true } };
+    return { success: true };
   };
   return () => content;
 }
@@ -374,6 +376,48 @@ async function finished(job) {
   }
   assert.fail('Web workflow did not complete');
 }
+
+test('saved goal tasks with a removed completion signal are retired at load', () => {
+  const context = normalizeContext(
+    {
+      worldGoal: { source: 'ai', status: 'ready' },
+      activeTasks: [
+        {
+          taskKey: 'goal.run',
+          type: 'goal',
+          status: 'active',
+          title: 'Run the logic',
+          completionSignal: 'run_succeeded',
+        },
+        {
+          taskKey: 'goal.node',
+          type: 'goal',
+          status: 'active',
+          title: 'Create a node',
+          completionSignal: 'node_created',
+        },
+      ],
+    },
+    'E:/World/FixtureWorld',
+    1000
+  );
+  assert.equal(context.activeTasks.some((task) => task.taskKey === 'goal.run'), false);
+  assert.equal(context.activeTasks.some((task) => task.taskKey === 'goal.node'), true);
+  const retired = context.taskHistory.find((task) => task.taskKey === 'goal.run');
+  assert.equal(retired.status, 'cancelled');
+  assert.equal(retired.retiredReason, 'completion_signal_removed');
+  assert.equal(retired.retiredSignal, 'run_succeeded');
+  assert.equal(retired.resolvedAt, 1000);
+  assert.equal(retired.title, 'Run the logic');
+});
+
+test('world goals normalize legacy modes to the single editable world type', async () => {
+  const saved = documentFixture(normalizeContext(null, 'E:/World/FixtureWorld'));
+  for (const mode of [undefined, 'story', 'creative']) {
+    await aiWorkflows.startGoal({ prompt: '', mode });
+    assert.equal(saved().worldGoal.mode, 'creative');
+  }
+});
 test('another panel resumes an active task in the same launch without another model call', async () => {
   const context = normalizeContext(null, 'E:/World/FixtureWorld');
   context.worldGoal = {
