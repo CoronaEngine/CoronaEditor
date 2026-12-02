@@ -117,6 +117,15 @@ function refreshScenes() {
 
 function ensureCamera(scene: number) {
   if (corona.listCameras(scene).length > 0) return
+  // 空场景的默认环境太暗（天空/太阳接近 0），先给一套能看见地板和天空的默认值。
+  corona.setEnvironment(scene, {
+    sun_direction: [0, 1, 0],
+    sun_intensity: 200,
+    sky_intensity: 300,
+    gravity: [0, -9.8, 0],
+    floor_y: 0,
+    floor_restitution: 0.6,
+  })
   // 新建场景没有相机：给一个能看见原点的默认视角，否则引擎不渲染任何画面。
   const id = corona.createCamera(scene, {
     pose: { position: [2.5, 1.5, -3.5], forward: [-0.5, -0.25, 1], world_up: [0, 1, 0], fov: 60 },
