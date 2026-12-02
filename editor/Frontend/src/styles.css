@@ -141,3 +141,12 @@ input[type='number'] {
   border-bottom: 1px solid #6a3a3a;
   color: #ffc9c9;
 }
+
+/* 3D 视口：页面保持透明，引擎把场景渲染在页面下层，工作区就能透出画面。 */
+html,
+body,
+#app,
+.layout,
+.workspace {
+  background: transparent !important;
+}
