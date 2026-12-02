@@ -11,13 +11,6 @@ export interface SceneInfo {
   simulation: boolean
 }
 
-export interface Vec3 {
-  x?: number
-  y?: number
-  z?: number
-}
-
-/** The bridge takes arrays for vectors: [x, y, z]. */
 export type Vec3Json = [number, number, number]
 
 export interface EulerRadians {
@@ -51,7 +44,7 @@ export interface ActorSummary {
 
 export interface ActorInfo extends ActorSummary {
   bounds?: { min: Vec3Json; max: Vec3Json }
-  materials?: Record<string, unknown>[]
+  materials?: MaterialState[]
 }
 
 export interface ActorDesc {
@@ -68,7 +61,25 @@ export interface ActorDesc {
     lock_linear?: [boolean, boolean, boolean]
     lock_angular?: [boolean, boolean, boolean]
   }
-  materials?: Record<string, unknown>[]
+  materials?: MaterialState[]
+}
+
+export interface MaterialState {
+  name?: string
+  index?: number
+  base_color?: [number, number, number, number]
+  emissive?: Vec3Json
+  metallic?: number
+  roughness?: number
+  [key: string]: unknown
+}
+
+export interface CameraInfo {
+  id: number
+  active: boolean
+  pose: { position?: Vec3Json; forward?: Vec3Json; world_up?: Vec3Json; fov?: number }
+  view: { open?: boolean; width?: number; height?: number }
+  projection?: { near_plane?: number; far_plane?: number; mirrored?: boolean }
 }
 
 type RawBridge = Record<string, (...args: unknown[]) => unknown>
@@ -113,6 +124,20 @@ export const corona = {
     call<void>('actor.set_visible', scene, actor, visible),
   setActorName: (scene: number, actor: number, name: string) =>
     call<void>('actor.set_name', scene, actor, name),
+  setMaterials: (scene: number, actor: number, materials: MaterialState[]) =>
+    call<void>('actor.set_materials', scene, actor, materials),
+
+  // cameras
+  listCameras: (scene: number) => call<CameraInfo[]>('camera.list', scene),
+  createCamera: (scene: number, desc: Record<string, unknown>) =>
+    call<number>('camera.create', scene, desc),
+  destroyCamera: (scene: number, camera: number) => call<void>('camera.destroy', scene, camera),
+  setCameraPose: (scene: number, camera: number, pose: Record<string, unknown>) =>
+    call<void>('camera.set_pose', scene, camera, pose),
+  setCameraView: (scene: number, camera: number, view: Record<string, unknown>) =>
+    call<void>('camera.set_view', scene, camera, view),
+  setActiveCamera: (scene: number, camera: number) =>
+    call<void>('camera.set_active', scene, camera),
 
   // models
   importModel: (scene: number, path: string) => call<number>('model.import', scene, path),
@@ -132,5 +157,32 @@ export async function waitForModel(
     if (state === 'ready' || state === 'failed') return state
     if (Date.now() > deadline) throw new Error(`model ${model} did not settle in time`)
     await new Promise((resolve) => setTimeout(resolve, 16))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Events: the engine pushes `scene.changed` / `model.state` through
+// window.__coronaEmit (see Corona::Systems::UI::publish_dynamic_event).
+// ---------------------------------------------------------------------------
+
+type EventHandler = (payload: unknown) => void
+const listeners = new Map<string, Set<EventHandler>>()
+
+;(window as unknown as { __coronaEmit?: (name: string, payload: unknown) => void }).__coronaEmit = (
+  name,
+  payload,
+) => {
+  listeners.get(name)?.forEach((handler) => handler(payload))
+}
+
+export function on(event: string, handler: EventHandler): () => void {
+  let set = listeners.get(event)
+  if (!set) {
+    set = new Set()
+    listeners.set(event, set)
+  }
+  set.add(handler)
+  return () => {
+    set?.delete(handler)
   }
 }
