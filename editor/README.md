@@ -1,39 +1,30 @@
 # Corona Engine Editor
 
-`editor` 是嵌入引擎进程的编辑器运行时和 UI 工程，不是独立 Web 后端。
+`editor` 是嵌入引擎进程的编辑器 UI 工程。本仓库只负责前端，**引擎侧的改动一律走引擎仓库**：
+这样编辑器的开发者改不到引擎内核、渲染器或 SDK。
 
-> **Python 运行时源码已迁至引擎仓库**：`CoronaEngine/embedded_python/`（构建时由引擎打包进 `CabbageEditor/`）；
-> 本仓库只保留 Frontend、assets 与文档。
+> **旧前端已整体删除**（Vue 页面、JS、构建配置），正在按新约定重建。
+> Python 运行时源码在引擎仓库 `CoronaEngine/embedded_python/`，不在这里。
 
-Python 负责存档解析和 Blockly/Scratch 生成文件的执行；C++ 持有场景、Actor、资源、
-变换和 revision 的权威状态；Vue 负责页面、输入和结果展示。跨层业务只能调用同一份
-C++ manifest 聚合契约，Vue/Python 只做薄适配，不直接暴露 `camera()`、`geometry()` 等
-引擎底层对象。
+## 新前端的契约
 
-## 入口文档
+唯一入口是引擎注入的 `window.coronaNative`（33 个场景方法，同步调用，异常用 `try/catch`）。
+权威文档在引擎仓库：
 
-- [ARCHITECTURE.md](ARCHITECTURE.md)：层次、目录职责和依赖方向。
-- [API_OWNERSHIP.md](API_OWNERSHIP.md)：公共业务语义的 owner 和调用规则。
-- [config/BOUNDARY.md](config/BOUNDARY.md)：路径、活动项目和配置边界。
-- [runtime/BOUNDARY.md](runtime/BOUNDARY.md)：Python host、registry 和生命周期。
-- [script_runtime/BOUNDARY.md](script_runtime/BOUNDARY.md)：受限角色脚本与 Blockly 运行时。
-- [plugins/BOUNDARY.md](plugins/BOUNDARY.md)：编辑器插件边界。
-- [Frontend/src/BOUNDARY.md](Frontend/src/BOUNDARY.md)：Vue 源码目录和依赖方向。
+- `CoronaEngine/docs/cef-dynamic-bridge.md` —— 方法表、参数 JSON 约定、错误与线程模型；
+- `CoronaEngine/docs/frontend-redesign-contract.md` —— 目录约定、加载约束、建议的骨架。
 
 ## 目录职责
 
 | 目录 | 职责 |
 |---|---|
-| `Frontend` | Vue 页面、输入交互、JS manifest adapter |
-| `Frontend/src/story` | Web 单主世界剧情玩法与会话状态 |
-| （Python 层） | 已迁至引擎仓库 `CoronaEngine/embedded_python/`（api/config/runtime/script_runtime/plugins） |
-| `data` | native 项目运行时数据，不是 Python 业务 owner |
+| `Frontend` | 新前端：页面、状态层、`coronaNative` 封装（待重建） |
+| `assets` / `media` / `models` | 共享资源（媒体、示例模型） |
+| `CoronaEditor.ini` | 编辑器默认配置 |
 
-项目的 `Scripts/files` 保存 Web 提交的工作区文档和按摘要标识的 .py；旧 backend、CoronaCore、CoronaPlugin、
-utils 和 scripts 兼容目录已删除，新增代码不得重新引入这些路径。
+## 入口文档
 
-## API 规则
-
-C++ manifest 是契约唯一来源。Python 使用 `api.editor_api.CoronaEditorApi`，Vue 使用
-Frontend manifest facade，Script Runtime 使用受限 `script_runtime.manifest_adapter`。
-三者共享 schema，但不复制业务状态机；场景事实始终由 C++ 持有。
+- [ARCHITECTURE.md](ARCHITECTURE.md)：层次与依赖方向。
+- [API_OWNERSHIP.md](API_OWNERSHIP.md)：公共业务语义的 owner 和调用规则。
+- [config/BOUNDARY.md](config/BOUNDARY.md)、`runtime/BOUNDARY.md`、`script_runtime/BOUNDARY.md`、
+  `plugins/BOUNDARY.md`：各模块边界说明（对应实现位于引擎仓库 `embedded_python/`）。
