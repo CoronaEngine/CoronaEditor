@@ -20,10 +20,27 @@ function guard(action: () => void) {
   }
 }
 
+function syncFromCamera() {
+  const camera = cameras.value.find((c) => c.id === selected.value)
+  if (!camera) return
+  pose.x = camera.pose.position?.[0] ?? 0
+  pose.y = camera.pose.position?.[1] ?? 0
+  pose.z = camera.pose.position?.[2] ?? 0
+  pose.fov = camera.pose.fov ?? 60
+  view.width = camera.view.width ?? 1280
+  view.height = camera.view.height ?? 720
+}
+
+function pick(id: number) {
+  selected.value = id
+  syncFromCamera()
+}
+
 function load() {
   guard(() => {
     cameras.value = corona.listCameras(props.scene)
     if (selected.value === null && cameras.value.length) selected.value = cameras.value[0].id
+    syncFromCamera()
   })
 }
 
@@ -79,7 +96,7 @@ onMounted(load)
         :key="camera.id"
         class="row"
         :class="{ selected: camera.id === selected }"
-        @click="selected = camera.id"
+        @click="pick(camera.id)"
       >
         <span>camera #{{ camera.id }}</span>
         <button v-if="!camera.active" @click.stop="activate(camera.id)">设为活动</button>

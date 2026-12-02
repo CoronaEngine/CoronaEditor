@@ -150,3 +150,19 @@ body,
 .workspace {
   background: transparent !important;
 }
+
+/* 工作区里的每个面板都是一张不透明卡片；工作区本身保持透明给 3D 视口。 */
+.workspace > * {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+  max-width: 720px;
+}
+
+.workspace > * h2 {
+  margin: 0 0 8px;
+  padding: 0;
+  border-bottom: none;
+}
