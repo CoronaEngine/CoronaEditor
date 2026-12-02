@@ -28,10 +28,21 @@ function refreshScenes() {
   }
 }
 
+function ensureCamera(scene: number) {
+  if (corona.listCameras(scene).length > 0) return
+  // 新建场景没有相机：给一个能看见原点的默认视角，否则引擎不渲染任何画面。
+  const id = corona.createCamera(scene, {
+    pose: { position: [2.5, 1.5, -3.5], forward: [-0.5, -0.25, 1], world_up: [0, 1, 0], fov: 60 },
+    view: { open: true, width: 1280, height: 720 },
+  })
+  corona.setActiveCamera(scene, id)
+}
+
 function selectScene(id: number) {
   withErrors(() => {
     selectedScene.value = id
     selectedActor.value = null
+    ensureCamera(id)
     actors.value = corona.listActors(id)
   })
 }
