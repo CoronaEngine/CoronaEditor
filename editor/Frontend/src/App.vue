@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
+import CameraPanel from './components/CameraPanel.vue'
+import MaterialPanel from './components/MaterialPanel.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
-import { bridgeAvailable, corona, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 
 const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
@@ -68,6 +70,8 @@ function selectActor(id: number) {
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
+  // 引擎推送的场景变更事件：actor 增删改后自动刷新列表。
+  on('scene.changed', () => withErrors(refreshActors))
 })
 </script>
 
@@ -121,6 +125,13 @@ onMounted(() => {
     </section>
 
     <section class="workspace">
+      <CameraPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
+      <MaterialPanel
+        v-if="selectedScene !== null && selectedActor !== null"
+        :scene="selectedScene"
+        :actor="selectedActor"
+        @changed="refreshActors"
+      />
       <AssetPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
       <PropertiesPanel
         v-if="selectedScene !== null && selectedActor !== null"

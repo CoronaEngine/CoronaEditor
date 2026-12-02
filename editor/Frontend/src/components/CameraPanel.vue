@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { corona, type CameraInfo } from '../corona'
+
+const props = defineProps<{ scene: number }>()
+const emit = defineEmits<{ (e: 'changed'): void }>()
+
+const cameras = ref<CameraInfo[]>([])
+const selected = ref<number | null>(null)
+const error = ref<string | null>(null)
+const pose = reactive({ x: 0, y: 2, z: -5, fov: 60 })
+const view = reactive({ width: 1280, height: 720 })
+
+function guard(action: () => void) {
+  try {
+    error.value = null
+    action()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+function load() {
+  guard(() => {
+    cameras.value = corona.listCameras(props.scene)
+    if (selected.value === null && cameras.value.length) selected.value = cameras.value[0].id
+  })
+}
+
+function createCamera() {
+  guard(() => {
+    const id = corona.createCamera(props.scene, {
+      pose: { position: [pose.x, pose.y, pose.z], forward: [0, 0, 1], fov: pose.fov },
+      view: { open: true, width: view.width, height: view.height },
+    })
+    selected.value = id
+    load()
+    emit('changed')
+  })
+}
+
+function activate(id: number) {
+  guard(() => {
+    corona.setActiveCamera(props.scene, id)
+    load()
+    emit('changed')
+  })
+}
+
+function applyPose() {
+  if (selected.value === null) return
+  guard(() => {
+    corona.setCameraPose(props.scene, selected.value as number, {
+      position: [pose.x, pose.y, pose.z],
+      forward: [0, 0, 1],
+      fov: pose.fov,
+    })
+    corona.setCameraView(props.scene, selected.value as number, {
+      open: true,
+      width: view.width,
+      height: view.height,
+    })
+    load()
+    emit('changed')
+  })
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div style="margin-bottom: 16px">
+    <h2>相机</h2>
+    <p v-if="error" class="banner">{{ error }}</p>
+
+    <div class="list" style="max-height: 120px; margin-bottom: 8px">
+      <div
+        v-for="camera in cameras"
+        :key="camera.id"
+        class="row"
+        :class="{ selected: camera.id === selected }"
+        @click="selected = camera.id"
+      >
+        <span>camera #{{ camera.id }}</span>
+        <button v-if="!camera.active" @click.stop="activate(camera.id)">设为活动</button>
+        <span v-else class="tag">active</span>
+      </div>
+      <p v-if="cameras.length === 0" class="muted">还没有相机</p>
+    </div>
+
+    <div class="field">
+      <label>位置</label>
+      <input v-model.number="pose.x" type="number" step="0.1" />
+      <input v-model.number="pose.y" type="number" step="0.1" />
+      <input v-model.number="pose.z" type="number" step="0.1" />
+    </div>
+    <div class="field">
+      <label>FOV</label>
+      <input v-model.number="pose.fov" type="number" step="1" />
+      <input v-model.number="view.width" type="number" step="16" />
+      <input v-model.number="view.height" type="number" step="16" />
+    </div>
+
+    <div class="toolbar">
+      <button class="primary" @click="createCamera">新建相机</button>
+      <button :disabled="selected === null" @click="applyPose">应用</button>
+      <button @click="load">刷新</button>
+    </div>
+  </div>
+</template>
