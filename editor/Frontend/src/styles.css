@@ -166,3 +166,20 @@ body,
   padding: 0;
   border-bottom: none;
 }
+/* 透明交互层在最底下接住空白区域的鼠标；面板在它上面并且可交互。 */
+.viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+.layout {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.panel,
+.workspace > * {
+  pointer-events: auto;
+}

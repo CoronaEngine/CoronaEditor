@@ -12,6 +12,93 @@ const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
 
+// ---- 轨道相机 -------------------------------------------------------------
+// 视口是透明的，鼠标落在没有面板的区域时拖动即可绕原点旋转，滚轮拉近/拉远。
+const orbit = {
+  target: [0, 0, 0] as [number, number, number],
+  distance: 5,
+  yaw: 0.6,
+  pitch: 0.25,
+  fov: 60,
+}
+let dragging = false
+let lastX = 0
+let lastY = 0
+let orbitPending = false
+
+function orbitCameraId(scene: number): number | null {
+  const cameras = corona.listCameras(scene)
+  const active = cameras.find((camera) => camera.active) ?? cameras[0]
+  return active ? active.id : null
+}
+
+function applyOrbit() {
+  if (selectedScene.value === null) return
+  try {
+    const scene = selectedScene.value
+    let camera = orbitCameraId(scene)
+    if (camera === null) {
+      camera = corona.createCamera(scene, { view: { open: true, width: 1280, height: 720 } })
+      corona.setActiveCamera(scene, camera)
+    }
+    const { target, distance, yaw, pitch, fov } = orbit
+    const cp = Math.cos(pitch)
+    const position: [number, number, number] = [
+      target[0] + distance * cp * Math.sin(yaw),
+      target[1] + distance * Math.sin(pitch),
+      target[2] + distance * cp * Math.cos(yaw),
+    ]
+    const dx = target[0] - position[0]
+    const dy = target[1] - position[1]
+    const dz = target[2] - position[2]
+    const length = Math.hypot(dx, dy, dz) || 1
+    corona.setCameraPose(scene, camera, {
+      position,
+      forward: [dx / length, dy / length, dz / length],
+      world_up: [0, 1, 0],
+      fov,
+    })
+  } catch {
+    // 交互期间的瞬时错误（例如相机刚被删除）直接忽略。
+  }
+}
+
+function scheduleOrbit() {
+  if (orbitPending) return
+  orbitPending = true
+  requestAnimationFrame(() => {
+    orbitPending = false
+    applyOrbit()
+  })
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (event.button !== 0) return
+  dragging = true
+  lastX = event.clientX
+  lastY = event.clientY
+  ;(event.target as Element).setPointerCapture?.(event.pointerId)
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!dragging) return
+  orbit.yaw -= (event.clientX - lastX) * 0.01
+  orbit.pitch = Math.max(-1.4, Math.min(1.4, orbit.pitch - (event.clientY - lastY) * 0.01))
+  lastX = event.clientX
+  lastY = event.clientY
+  scheduleOrbit()
+}
+
+function onPointerUp() {
+  dragging = false
+}
+
+function onWheel(event: WheelEvent) {
+  orbit.distance = Math.max(0.5, Math.min(50, orbit.distance * (event.deltaY > 0 ? 1.1 : 0.9)))
+  scheduleOrbit()
+}
+
+
 function withErrors(action: () => void) {
   try {
     error.value = null
@@ -91,6 +178,16 @@ onMounted(() => {
     coronaNative 未注入：这需要在 CoronaEngine 宿主里运行（不是普通浏览器）。
   </div>
   <div v-else-if="error" class="banner">{{ error }}</div>
+
+  <!-- 透明交互层：面板之外的地方拖动 = 轨道旋转，滚轮 = 缩放。 -->
+  <div
+    class="viewport"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerUp"
+    @wheel.prevent="onWheel"
+  ></div>
 
   <div class="layout">
     <section class="panel">
