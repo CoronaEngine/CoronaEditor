@@ -108,6 +108,8 @@ function syncViewFromCamera(scene: number) {
 /** 聚焦：把相机放到选中 actor 前方并看向它（没有选中就回到原点方向）。 */
 function focusSelection() {
   if (selectedScene.value === null) return
+  // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
+  syncViewFromCamera(selectedScene.value)
   let center: Vec3 = [0, 0, 0]
   let radius = 2
   try {
