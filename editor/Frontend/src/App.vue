@@ -205,10 +205,11 @@ function tickMovement(now: number) {
     let lift = 0
     if (pressed.has('w')) ahead += 1
     if (pressed.has('s')) ahead -= 1
-    if (pressed.has('d')) aside += 1
-    if (pressed.has('a')) aside -= 1
-    if (pressed.has('e')) lift += 1
-    if (pressed.has('q')) lift -= 1
+    // 屏幕方向与引擎 right/world-up 的符号相反：D 向右、A 向左，E 向上、Q 向下。
+    if (pressed.has('d')) aside -= 1
+    if (pressed.has('a')) aside += 1
+    if (pressed.has('e')) lift -= 1
+    if (pressed.has('q')) lift += 1
     if (ahead !== 0 || aside !== 0 || lift !== 0) {
       const distance = MOVE_SPEED * dt
       view.position[0] += (forward[0] * ahead + right[0] * aside) * distance
