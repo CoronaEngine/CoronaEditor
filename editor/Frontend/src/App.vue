@@ -12,91 +12,100 @@ const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
 
-// ---- 轨道相机 -------------------------------------------------------------
-// 视口透明：右键拖动 = 轨道旋转，中键拖动 = 平移，滚轮 = 缩放，F = 聚焦选中对象。
-const orbit = {
-  target: [0, 0, 0] as [number, number, number],
-  distance: 5,
-  yaw: 0.6,
-  pitch: 0.25,
+// ---- 相机视角 -------------------------------------------------------------
+// 相机自身旋转（原地 360° 看四周），不绕场景原点公转。
+// 右键拖动 = 转头，中键拖动 = 平移相机，滚轮 = 前后推拉，F = 聚焦选中对象。
+type Vec3 = [number, number, number]
+
+const view = {
+  position: [2.5, 1.5, -3.5] as Vec3,
+  yaw: -0.4636, // atan2(forward.x, forward.z)，与默认朝向 (-0.5, -0.25, 1) 对齐
+  pitch: -0.22,
   fov: 60,
 }
-type DragMode = 'orbit' | 'pan' | null
+type DragMode = 'look' | 'pan' | null
 let dragMode: DragMode = null
 let lastX = 0
 let lastY = 0
-let orbitPending = false
+let applyPending = false
 
-function orbitCameraId(scene: number): number | null {
+function activeCameraId(scene: number): number | null {
   const cameras = corona.listCameras(scene)
   const active = cameras.find((camera) => camera.active) ?? cameras[0]
   return active ? active.id : null
 }
 
-type Vec3 = [number, number, number]
+function viewDirection(): Vec3 {
+  const cp = Math.cos(view.pitch)
+  return [cp * Math.sin(view.yaw), Math.sin(view.pitch), cp * Math.cos(view.yaw)]
+}
 
-function orbitBasis(): { position: Vec3; forward: Vec3; right: Vec3; up: Vec3 } {
-  const { target, distance, yaw, pitch } = orbit
-  const cp = Math.cos(pitch)
-  const position: Vec3 = [
-    target[0] + distance * cp * Math.sin(yaw),
-    target[1] + distance * Math.sin(pitch),
-    target[2] + distance * cp * Math.cos(yaw),
-  ]
-  const forward: Vec3 = [
-    (target[0] - position[0]) / distance,
-    (target[1] - position[1]) / distance,
-    (target[2] - position[2]) / distance,
-  ]
-  // right = forward × worldUp；up = right × forward
-  const right: Vec3 = [
-    forward[1] * 0 - forward[2] * 1,
-    forward[2] * 0 - forward[0] * 0,
-    forward[0] * 1 - forward[1] * 0,
-  ]
+function viewBasis(): { forward: Vec3; right: Vec3; up: Vec3 } {
+  const forward = viewDirection()
+  // right = forward × worldUp
+  const right: Vec3 = [-forward[2], 0, forward[0]]
   const rightLength = Math.hypot(right[0], right[1], right[2]) || 1
   right[0] /= rightLength
-  right[1] /= rightLength
   right[2] /= rightLength
+  // up = right × forward
   const up: Vec3 = [
     right[1] * forward[2] - right[2] * forward[1],
     right[2] * forward[0] - right[0] * forward[2],
     right[0] * forward[1] - right[1] * forward[0],
   ]
-  return { position, forward, right, up }
+  return { forward, right, up }
 }
 
-function applyOrbit() {
+function applyView() {
   if (selectedScene.value === null) return
   try {
     const scene = selectedScene.value
-    let camera = orbitCameraId(scene)
+    let camera = activeCameraId(scene)
     if (camera === null) {
       camera = corona.createCamera(scene, { view: { open: true, width: 1280, height: 720 } })
       corona.setActiveCamera(scene, camera)
     }
-    const { position, forward } = orbitBasis()
     corona.setCameraPose(scene, camera, {
-      position,
-      forward,
+      position: view.position,
+      forward: viewDirection(),
       world_up: [0, 1, 0],
-      fov: orbit.fov,
+      fov: view.fov,
     })
   } catch {
     // 交互期间的瞬时错误（例如相机刚被删除）直接忽略。
   }
 }
 
-function scheduleOrbit() {
-  if (orbitPending) return
-  orbitPending = true
+function scheduleApply() {
+  if (applyPending) return
+  applyPending = true
   requestAnimationFrame(() => {
-    orbitPending = false
-    applyOrbit()
+    applyPending = false
+    applyView()
   })
 }
 
-/** 聚焦：把轨道中心对到选中 actor（没有选中就回到原点）。 */
+/** 从当前活动相机读回位姿，避免第一次拖动时视角跳变。 */
+function syncViewFromCamera(scene: number) {
+  try {
+    const cameras = corona.listCameras(scene)
+    const active = cameras.find((camera) => camera.active) ?? cameras[0]
+    if (!active) return
+    const position = active.pose.position
+    if (position) view.position = [position[0], position[1], position[2]]
+    const forward = active.pose.forward
+    if (forward) {
+      const length = Math.hypot(forward[0], forward[1], forward[2]) || 1
+      view.yaw = Math.atan2(forward[0] / length, forward[2] / length)
+      view.pitch = Math.asin(Math.max(-1, Math.min(1, forward[1] / length)))
+    }
+    if (typeof active.pose.fov === 'number') view.fov = active.pose.fov
+  } catch {
+    // 读不到就保持当前状态。
+  }
+}
+
+/** 聚焦：把相机放到选中 actor 前方并看向它（没有选中就回到原点方向）。 */
 function focusSelection() {
   if (selectedScene.value === null) return
   let center: Vec3 = [0, 0, 0]
@@ -113,16 +122,21 @@ function focusSelection() {
   } catch {
     // 对象刚被删除时退回原点。
   }
-  orbit.target = center
-  orbit.distance = Math.max(1, radius * 3)
-  applyOrbit()
+  const direction = viewDirection()
+  const distance = Math.max(1, radius * 3)
+  view.position = [
+    center[0] + direction[0] * distance,
+    center[1] + direction[1] * distance,
+    center[2] + direction[2] * distance,
+  ]
+  applyView()
 }
 
 function onPointerDown(event: PointerEvent) {
   if (event.button !== 1 && event.button !== 2) return
   // 右键/中键默认会触发菜单或自动滚动，必须拦掉。
   event.preventDefault()
-  dragMode = event.button === 2 ? 'orbit' : 'pan'
+  dragMode = event.button === 2 ? 'look' : 'pan'
   lastX = event.clientX
   lastY = event.clientY
   ;(event.target as Element).setPointerCapture?.(event.pointerId)
@@ -134,19 +148,18 @@ function onPointerMove(event: PointerEvent) {
   const dy = event.clientY - lastY
   lastX = event.clientX
   lastY = event.clientY
-  if (dragMode === 'orbit') {
-    // 方向与上一版相反：向右拖看到的是物体向右转，向下拖视角向下。
-    orbit.yaw += dx * 0.01
-    orbit.pitch = Math.max(-1.4, Math.min(1.4, orbit.pitch + dy * 0.01))
+  if (dragMode === 'look') {
+    // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°。
+    view.yaw += dx * 0.01
+    view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch + dy * 0.01))
   } else {
-    const { right, up } = orbitBasis()
-    const scale = orbit.distance * 0.0015
-    // 拖右 -> 场景跟手，轨道中心向左移；拖下 -> 中心向上移。
-    orbit.target[0] += (-right[0] * dx + up[0] * dy) * scale
-    orbit.target[1] += (-right[1] * dx + up[1] * dy) * scale
-    orbit.target[2] += (-right[2] * dx + up[2] * dy) * scale
+    const { right, up } = viewBasis()
+    const scale = 0.02
+    view.position[0] += (-right[0] * dx + up[0] * dy) * scale
+    view.position[1] += (-right[1] * dx + up[1] * dy) * scale
+    view.position[2] += (-right[2] * dx + up[2] * dy) * scale
   }
-  scheduleOrbit()
+  scheduleApply()
 }
 
 function onPointerUp() {
@@ -154,8 +167,12 @@ function onPointerUp() {
 }
 
 function onWheel(event: WheelEvent) {
-  orbit.distance = Math.max(0.5, Math.min(50, orbit.distance * (event.deltaY > 0 ? 1.1 : 0.9)))
-  scheduleOrbit()
+  const { forward } = viewBasis()
+  const step = event.deltaY > 0 ? -0.5 : 0.5
+  view.position[0] += forward[0] * step
+  view.position[1] += forward[1] * step
+  view.position[2] += forward[2] * step
+  scheduleApply()
 }
 
 
@@ -191,6 +208,7 @@ function selectScene(id: number) {
     selectedScene.value = id
     selectedActor.value = null
     ensureCamera(id)
+    syncViewFromCamera(id)
     actors.value = corona.listActors(id)
   })
 }
