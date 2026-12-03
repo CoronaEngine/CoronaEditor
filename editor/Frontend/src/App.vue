@@ -13,7 +13,7 @@ const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
 
 // ---- 轨道相机 -------------------------------------------------------------
-// 视口是透明的，鼠标落在没有面板的区域时拖动即可绕原点旋转，滚轮拉近/拉远。
+// 视口透明：右键拖动 = 轨道旋转，中键拖动 = 平移，滚轮 = 缩放，F = 聚焦选中对象。
 const orbit = {
   target: [0, 0, 0] as [number, number, number],
   distance: 5,
@@ -21,7 +21,8 @@ const orbit = {
   pitch: 0.25,
   fov: 60,
 }
-let dragging = false
+type DragMode = 'orbit' | 'pan' | null
+let dragMode: DragMode = null
 let lastX = 0
 let lastY = 0
 let orbitPending = false
@@ -30,6 +31,39 @@ function orbitCameraId(scene: number): number | null {
   const cameras = corona.listCameras(scene)
   const active = cameras.find((camera) => camera.active) ?? cameras[0]
   return active ? active.id : null
+}
+
+type Vec3 = [number, number, number]
+
+function orbitBasis(): { position: Vec3; forward: Vec3; right: Vec3; up: Vec3 } {
+  const { target, distance, yaw, pitch } = orbit
+  const cp = Math.cos(pitch)
+  const position: Vec3 = [
+    target[0] + distance * cp * Math.sin(yaw),
+    target[1] + distance * Math.sin(pitch),
+    target[2] + distance * cp * Math.cos(yaw),
+  ]
+  const forward: Vec3 = [
+    (target[0] - position[0]) / distance,
+    (target[1] - position[1]) / distance,
+    (target[2] - position[2]) / distance,
+  ]
+  // right = forward × worldUp；up = right × forward
+  const right: Vec3 = [
+    forward[1] * 0 - forward[2] * 1,
+    forward[2] * 0 - forward[0] * 0,
+    forward[0] * 1 - forward[1] * 0,
+  ]
+  const rightLength = Math.hypot(right[0], right[1], right[2]) || 1
+  right[0] /= rightLength
+  right[1] /= rightLength
+  right[2] /= rightLength
+  const up: Vec3 = [
+    right[1] * forward[2] - right[2] * forward[1],
+    right[2] * forward[0] - right[0] * forward[2],
+    right[0] * forward[1] - right[1] * forward[0],
+  ]
+  return { position, forward, right, up }
 }
 
 function applyOrbit() {
@@ -41,22 +75,12 @@ function applyOrbit() {
       camera = corona.createCamera(scene, { view: { open: true, width: 1280, height: 720 } })
       corona.setActiveCamera(scene, camera)
     }
-    const { target, distance, yaw, pitch, fov } = orbit
-    const cp = Math.cos(pitch)
-    const position: [number, number, number] = [
-      target[0] + distance * cp * Math.sin(yaw),
-      target[1] + distance * Math.sin(pitch),
-      target[2] + distance * cp * Math.cos(yaw),
-    ]
-    const dx = target[0] - position[0]
-    const dy = target[1] - position[1]
-    const dz = target[2] - position[2]
-    const length = Math.hypot(dx, dy, dz) || 1
+    const { position, forward } = orbitBasis()
     corona.setCameraPose(scene, camera, {
       position,
-      forward: [dx / length, dy / length, dz / length],
+      forward,
       world_up: [0, 1, 0],
-      fov,
+      fov: orbit.fov,
     })
   } catch {
     // 交互期间的瞬时错误（例如相机刚被删除）直接忽略。
@@ -72,25 +96,61 @@ function scheduleOrbit() {
   })
 }
 
+/** 聚焦：把轨道中心对到选中 actor（没有选中就回到原点）。 */
+function focusSelection() {
+  if (selectedScene.value === null) return
+  let center: Vec3 = [0, 0, 0]
+  let radius = 2
+  try {
+    if (selectedActor.value !== null) {
+      const info = corona.actorInfo(selectedScene.value, selectedActor.value)
+      if (info.bounds) {
+        const { min, max } = info.bounds
+        center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+        radius = Math.max(0.5, Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2)
+      }
+    }
+  } catch {
+    // 对象刚被删除时退回原点。
+  }
+  orbit.target = center
+  orbit.distance = Math.max(1, radius * 3)
+  applyOrbit()
+}
+
 function onPointerDown(event: PointerEvent) {
-  if (event.button !== 0) return
-  dragging = true
+  if (event.button !== 1 && event.button !== 2) return
+  // 右键/中键默认会触发菜单或自动滚动，必须拦掉。
+  event.preventDefault()
+  dragMode = event.button === 2 ? 'orbit' : 'pan'
   lastX = event.clientX
   lastY = event.clientY
   ;(event.target as Element).setPointerCapture?.(event.pointerId)
 }
 
 function onPointerMove(event: PointerEvent) {
-  if (!dragging) return
-  orbit.yaw -= (event.clientX - lastX) * 0.01
-  orbit.pitch = Math.max(-1.4, Math.min(1.4, orbit.pitch - (event.clientY - lastY) * 0.01))
+  if (dragMode === null) return
+  const dx = event.clientX - lastX
+  const dy = event.clientY - lastY
   lastX = event.clientX
   lastY = event.clientY
+  if (dragMode === 'orbit') {
+    // 方向与上一版相反：向右拖看到的是物体向右转，向下拖视角向下。
+    orbit.yaw += dx * 0.01
+    orbit.pitch = Math.max(-1.4, Math.min(1.4, orbit.pitch + dy * 0.01))
+  } else {
+    const { right, up } = orbitBasis()
+    const scale = orbit.distance * 0.0015
+    // 拖右 -> 场景跟手，轨道中心向左移；拖下 -> 中心向上移。
+    orbit.target[0] += (-right[0] * dx + up[0] * dy) * scale
+    orbit.target[1] += (-right[1] * dx + up[1] * dy) * scale
+    orbit.target[2] += (-right[2] * dx + up[2] * dy) * scale
+  }
   scheduleOrbit()
 }
 
 function onPointerUp() {
-  dragging = false
+  dragMode = null
 }
 
 function onWheel(event: WheelEvent) {
@@ -179,6 +239,17 @@ onMounted(() => {
   withErrors(refreshScenes)
   // 引擎推送的场景变更事件：actor 增删改后自动刷新列表。
   on('scene.changed', () => withErrors(refreshActors))
+  // F 聚焦选中对象；输入框里不拦截。
+  window.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
+    if (event.key === 'f' || event.key === 'F') {
+      event.preventDefault()
+      focusSelection()
+    }
+  })
+  // 右键用于轨道旋转，屏蔽浏览器右键菜单。
+  window.addEventListener('contextmenu', (event) => event.preventDefault())
 })
 </script>
 
@@ -196,6 +267,7 @@ onMounted(() => {
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
     @wheel.prevent="onWheel"
+    @contextmenu.prevent
   ></div>
 
   <div class="layout">
