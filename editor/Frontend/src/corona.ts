@@ -112,8 +112,6 @@ export const corona = {
     ),
   setSceneEnabled: (scene: number, enabled: boolean) =>
     call<void>('scene.set_enabled', scene, enabled),
-  setEnvironment: (scene: number, environment: Record<string, unknown>) =>
-    call<void>('scene.set_environment', scene, environment),
 
   // actors
   listActors: (scene: number) => call<ActorSummary[]>('actor.list', scene),
