@@ -149,9 +149,9 @@ function onPointerMove(event: PointerEvent) {
   lastX = event.clientX
   lastY = event.clientY
   if (dragMode === 'look') {
-    // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°。
+    // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°，上下方向与上一版相反。
     view.yaw += dx * 0.01
-    view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch + dy * 0.01))
+    view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
   } else {
     const { right, up } = viewBasis()
     const scale = 0.02
@@ -244,20 +244,17 @@ function selectActor(id: number) {
   selectedActor.value = id
 }
 
+/** 双击 actor 标签：选中并把相机放到它前面看向它。 */
+function focusActor(id: number) {
+  selectedActor.value = id
+  withErrors(() => focusSelection())
+}
+
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
   // 引擎推送的场景变更事件：actor 增删改后自动刷新列表。
   on('scene.changed', () => withErrors(refreshActors))
-  // F 聚焦选中对象；输入框里不拦截。
-  window.addEventListener('keydown', (event) => {
-    const target = event.target as HTMLElement | null
-    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
-    if (event.key === 'f' || event.key === 'F') {
-      event.preventDefault()
-      focusSelection()
-    }
-  })
   // 右键用于轨道旋转，屏蔽浏览器右键菜单。
   window.addEventListener('contextmenu', (event) => event.preventDefault())
 })
@@ -315,6 +312,7 @@ onMounted(() => {
           class="row"
           :class="{ selected: actor.id === selectedActor }"
           @click="selectActor(actor.id)"
+          @dblclick="focusActor(actor.id)"
         >
           <span>{{ actor.name }}</span>
           <span class="tag">{{ actor.asset }}</span>
