@@ -126,10 +126,11 @@ function focusSelection() {
   }
   const direction = viewDirection()
   const distance = Math.max(1, radius * 3)
+  // 相机放在 actor 的"来向"一侧并沿用当前视线方向，actor 才会正对镜头。
   view.position = [
-    center[0] + direction[0] * distance,
-    center[1] + direction[1] * distance,
-    center[2] + direction[2] * distance,
+    center[0] - direction[0] * distance,
+    center[1] - direction[1] * distance,
+    center[2] - direction[2] * distance,
   ]
   applyView()
 }
