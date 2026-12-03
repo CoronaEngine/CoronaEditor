@@ -8,7 +8,11 @@ const emit = defineEmits<{ (e: 'changed'): void }>()
 const info = ref<ActorInfo | null>(null)
 const error = ref<string | null>(null)
 const position = reactive({ x: 0, y: 0, z: 0 })
+const rotation = reactive({ pitch: 0, yaw: 0, roll: 0 })
 const scale = reactive({ x: 1, y: 1, z: 1 })
+
+const RAD_TO_DEG = 180 / Math.PI
+const DEG_TO_RAD = Math.PI / 180
 
 function copy(value: Vec3Json | undefined, fallback: number) {
   return { x: value?.[0] ?? fallback, y: value?.[1] ?? fallback, z: value?.[2] ?? fallback }
@@ -21,6 +25,10 @@ function load() {
     info.value = actor
     Object.assign(position, copy(actor.transform.position, 0))
     Object.assign(scale, copy(actor.transform.scale, 1))
+    const euler = actor.transform.rotation
+    rotation.pitch = (euler?.pitch ?? 0) * RAD_TO_DEG
+    rotation.yaw = (euler?.yaw ?? 0) * RAD_TO_DEG
+    rotation.roll = (euler?.roll ?? 0) * RAD_TO_DEG
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -31,6 +39,11 @@ function applyTransform() {
     error.value = null
     corona.setTransform(props.scene, props.actor, {
       position: [position.x, position.y, position.z],
+      rotation: {
+        pitch: rotation.pitch * DEG_TO_RAD,
+        yaw: rotation.yaw * DEG_TO_RAD,
+        roll: rotation.roll * DEG_TO_RAD,
+      },
       scale: [scale.x, scale.y, scale.z],
     })
     emit('changed')
@@ -82,6 +95,13 @@ onMounted(load)
         <input v-model.number="position.x" type="number" step="0.1" />
         <input v-model.number="position.y" type="number" step="0.1" />
         <input v-model.number="position.z" type="number" step="0.1" />
+      </div>
+
+      <div class="field">
+        <label>旋转°</label>
+        <input v-model.number="rotation.pitch" type="number" step="1" title="pitch (绕 X)" />
+        <input v-model.number="rotation.yaw" type="number" step="1" title="yaw (绕 Y)" />
+        <input v-model.number="rotation.roll" type="number" step="1" title="roll (绕 Z)" />
       </div>
 
       <div class="field">

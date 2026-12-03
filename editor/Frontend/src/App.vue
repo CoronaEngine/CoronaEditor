@@ -112,6 +112,25 @@ function syncViewFromCamera(scene: number) {
 }
 
 /** 聚焦：把相机放到选中 actor 前方并看向它（没有选中就回到原点方向）。 */
+/** 按 pitch/yaw/roll（弧度，Rz·Ry·Rx）旋转一个向量。 */
+function rotateVec(value: Vec3, rotation: { pitch?: number; yaw?: number; roll?: number }): Vec3 {
+  const pitch = rotation.pitch ?? 0
+  const yaw = rotation.yaw ?? 0
+  const roll = rotation.roll ?? 0
+  const cx = Math.cos(pitch)
+  const sx = Math.sin(pitch)
+  const cy = Math.cos(yaw)
+  const sy = Math.sin(yaw)
+  const cz = Math.cos(roll)
+  const sz = Math.sin(roll)
+  // 先绕 X（pitch），再绕 Y（yaw），最后绕 Z（roll）。
+  const y1 = value[1] * cx - value[2] * sx
+  const z1 = value[1] * sx + value[2] * cx
+  const x2 = value[0] * cy + z1 * sy
+  const z2 = -value[0] * sy + z1 * cy
+  return [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2]
+}
+
 function focusSelection() {
   if (selectedScene.value === null) return
   // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
@@ -121,10 +140,32 @@ function focusSelection() {
   try {
     if (selectedActor.value !== null) {
       const info = corona.actorInfo(selectedScene.value, selectedActor.value)
-      if (info.bounds) {
-        const { min, max } = info.bounds
-        center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
-        radius = Math.max(0.5, Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2)
+      const position = (info.transform.position ?? [0, 0, 0]) as Vec3
+      const scale = (info.transform.scale ?? [1, 1, 1]) as Vec3
+      const rotation = info.transform.rotation ?? {}
+      const bounds = info.bounds
+      // actor.bounds 是模型空间的 AABB，必须叠加 actor 的平移/旋转/缩放，
+      // 否则聚焦会跑到原点（模型放在别处时尤其明显）。
+      if (bounds) {
+        const { min, max } = bounds
+        const half: Vec3 = [
+          ((max[0] - min[0]) * Math.abs(scale[0])) / 2,
+          ((max[1] - min[1]) * Math.abs(scale[1])) / 2,
+          ((max[2] - min[2]) * Math.abs(scale[2])) / 2,
+        ]
+        const localCenter: Vec3 = [
+          ((min[0] + max[0]) / 2) * scale[0],
+          ((min[1] + max[1]) / 2) * scale[1],
+          ((min[2] + max[2]) / 2) * scale[2],
+        ]
+        const rotated = rotateVec(localCenter, rotation)
+        center = [position[0] + rotated[0], position[1] + rotated[1], position[2] + rotated[2]]
+        const extent = Math.hypot(half[0] * 2, half[1] * 2, half[2] * 2)
+        if (extent > 1e-4) radius = Math.max(0.5, extent / 2)
+        else radius = 1
+      } else {
+        center = position
+        radius = 1
       }
     }
   } catch {
