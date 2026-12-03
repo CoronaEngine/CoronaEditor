@@ -23,11 +23,17 @@ const view = {
   pitch: -0.22,
   fov: 60,
 }
-type DragMode = 'look' | 'pan' | null
+type DragMode = 'look' | null
 let dragMode: DragMode = null
 let lastX = 0
 let lastY = 0
 let applyPending = false
+
+// WASD 前后左右、QE 上下（按键状态由 rAF 循环消费）。
+const pressed = new Set<string>()
+const MOVE_SPEED = 3.5 // 单位/秒
+let moveFrame = 0
+let lastMoveTime = 0
 
 function activeCameraId(scene: number): number | null {
   const cameras = corona.listCameras(scene)
@@ -136,10 +142,10 @@ function focusSelection() {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (event.button !== 1 && event.button !== 2) return
-  // 右键/中键默认会触发菜单或自动滚动，必须拦掉。
+  if (event.button !== 2) return
+  // 右键默认会触发菜单，必须拦掉。
   event.preventDefault()
-  dragMode = event.button === 2 ? 'look' : 'pan'
+  dragMode = 'look'
   lastX = event.clientX
   lastY = event.clientY
   ;(event.target as Element).setPointerCapture?.(event.pointerId)
@@ -151,17 +157,9 @@ function onPointerMove(event: PointerEvent) {
   const dy = event.clientY - lastY
   lastX = event.clientX
   lastY = event.clientY
-  if (dragMode === 'look') {
-    // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°，上下方向与上一版相反。
-    view.yaw += dx * 0.01
-    view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
-  } else {
-    const { right, up } = viewBasis()
-    const scale = 0.02
-    view.position[0] += (-right[0] * dx + up[0] * dy) * scale
-    view.position[1] += (-right[1] * dx + up[1] * dy) * scale
-    view.position[2] += (-right[2] * dx + up[2] * dy) * scale
-  }
+  // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°，上下方向与上一版相反。
+  view.yaw += dx * 0.01
+  view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
   scheduleApply()
 }
 
@@ -176,6 +174,50 @@ function onWheel(event: WheelEvent) {
   view.position[1] += forward[1] * step
   view.position[2] += forward[2] * step
   scheduleApply()
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  return element !== null && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (isTypingTarget(event.target)) return
+  const key = event.key.toLowerCase()
+  if (key.length !== 1 || !'wasdqe'.includes(key)) return
+  // WASD/QE 默认可能触发页面滚动，拦掉。
+  event.preventDefault()
+  pressed.add(key)
+}
+
+function onKeyUp(event: KeyboardEvent) {
+  pressed.delete(event.key.toLowerCase())
+}
+
+/** 每帧根据按住的键移动相机：W/S 前后、A/D 左右、E/Q 上下。 */
+function tickMovement(now: number) {
+  const dt = lastMoveTime ? Math.min(0.1, (now - lastMoveTime) / 1000) : 0
+  lastMoveTime = now
+  if (pressed.size > 0 && selectedScene.value !== null) {
+    const { forward, right } = viewBasis()
+    let ahead = 0
+    let aside = 0
+    let lift = 0
+    if (pressed.has('w')) ahead += 1
+    if (pressed.has('s')) ahead -= 1
+    if (pressed.has('d')) aside += 1
+    if (pressed.has('a')) aside -= 1
+    if (pressed.has('e')) lift += 1
+    if (pressed.has('q')) lift -= 1
+    if (ahead !== 0 || aside !== 0 || lift !== 0) {
+      const distance = MOVE_SPEED * dt
+      view.position[0] += (forward[0] * ahead + right[0] * aside) * distance
+      view.position[1] += (forward[1] * ahead + right[1] * aside + lift) * distance
+      view.position[2] += (forward[2] * ahead + right[2] * aside) * distance
+      applyView()
+    }
+  }
+  moveFrame = requestAnimationFrame(tickMovement)
 }
 
 
@@ -258,6 +300,11 @@ onMounted(() => {
   withErrors(refreshScenes)
   // 引擎推送的场景变更事件：actor 增删改后自动刷新列表。
   on('scene.changed', () => withErrors(refreshActors))
+  // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', () => pressed.clear())
+  moveFrame = requestAnimationFrame(tickMovement)
   // 右键用于轨道旋转，屏蔽浏览器右键菜单。
   window.addEventListener('contextmenu', (event) => event.preventDefault())
 })
