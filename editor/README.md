@@ -18,13 +18,11 @@
 
 | 目录 | 职责 |
 |---|---|
-| `Frontend` | 新前端：页面、状态层、`coronaNative` 封装（待重建） |
-| `assets` / `media` / `models` | 共享资源（媒体、示例模型） |
-| `CoronaEditor.ini` | 编辑器默认配置 |
+| `Frontend` | 新前端：页面、状态层、`coronaNative` 封装 |
+
+旧前端的配置、边界文档和插件模板已随旧前端一起删除；运行时实现位于引擎仓库 `embedded_python/`。
 
 ## 入口文档
 
-- [ARCHITECTURE.md](ARCHITECTURE.md)：层次与依赖方向。
-- [API_OWNERSHIP.md](API_OWNERSHIP.md)：公共业务语义的 owner 和调用规则。
-- [config/BOUNDARY.md](config/BOUNDARY.md)、`runtime/BOUNDARY.md`、`script_runtime/BOUNDARY.md`、
-  `plugins/BOUNDARY.md`：各模块边界说明（对应实现位于引擎仓库 `embedded_python/`）。
+- `CoronaEngine/docs/cef-dynamic-bridge.md`：桥接方法、参数约定、错误与线程模型。
+- `CoronaEngine/docs/frontend-redesign-contract.md`：目录约定与加载约束。
