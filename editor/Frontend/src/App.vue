@@ -329,65 +329,78 @@ onMounted(() => {
   ></div>
 
   <div class="layout">
-    <section class="panel">
-      <h2>Scenes</h2>
-      <div class="toolbar">
-        <button class="primary" @click="createScene">新建场景</button>
-        <button @click="refreshScenes">刷新</button>
-      </div>
-      <div class="list">
-        <div
-          v-for="scene in scenes"
-          :key="scene.id"
-          class="row"
-          :class="{ selected: scene.id === selectedScene }"
-          @click="selectScene(scene.id)"
-        >
-          <span>{{ scene.name }}</span>
-          <span class="tag">#{{ scene.id }}</span>
+    <aside class="rail rail-left">
+      <section class="panel">
+        <h2>场景</h2>
+        <div class="toolbar">
+          <button class="primary" @click="createScene">新建场景</button>
+          <button @click="refreshScenes">刷新</button>
         </div>
-        <p v-if="scenes.length === 0" class="muted">还没有场景</p>
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>Actors</h2>
-      <div class="toolbar">
-        <button :disabled="selectedScene === null" @click="createActor">新建 Actor</button>
-        <button :disabled="selectedScene === null" @click="refreshActors">刷新</button>
-      </div>
-      <div class="list">
-        <div
-          v-for="actor in actors"
-          :key="actor.id"
-          class="row"
-          :class="{ selected: actor.id === selectedActor }"
-          @click="selectActor(actor.id)"
-          @dblclick="focusActor(actor.id)"
-        >
-          <span>{{ actor.name }}</span>
-          <span class="tag">{{ actor.asset }}</span>
+        <div class="list">
+          <div
+            v-for="scene in scenes"
+            :key="scene.id"
+            class="row"
+            :class="{ selected: scene.id === selectedScene }"
+            @click="selectScene(scene.id)"
+          >
+            <span>{{ scene.name }}</span>
+            <span class="tag">#{{ scene.id }}</span>
+          </div>
+          <p v-if="scenes.length === 0" class="muted">还没有场景</p>
         </div>
-        <p v-if="actors.length === 0" class="muted">场景里还没有 actor</p>
-      </div>
-    </section>
+      </section>
 
-    <section class="workspace">
-      <CameraPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
-      <MaterialPanel
-        v-if="selectedScene !== null && selectedActor !== null"
-        :scene="selectedScene"
-        :actor="selectedActor"
-        @changed="refreshActors"
-      />
-      <AssetPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
-      <PropertiesPanel
-        v-if="selectedScene !== null && selectedActor !== null"
-        :scene="selectedScene"
-        :actor="selectedActor"
-        @changed="refreshActors"
-      />
-      <p v-else class="muted">选中一个 actor 查看属性</p>
-    </section>
+      <section class="panel">
+        <h2>Actor</h2>
+        <div class="toolbar">
+          <button :disabled="selectedScene === null" @click="createActor">新建 Actor</button>
+          <button :disabled="selectedScene === null" @click="refreshActors">刷新</button>
+        </div>
+        <div class="list">
+          <div
+            v-for="actor in actors"
+            :key="actor.id"
+            class="row"
+            :class="{ selected: actor.id === selectedActor }"
+            @click="selectActor(actor.id)"
+            @dblclick="focusActor(actor.id)"
+          >
+            <span>{{ actor.name }}</span>
+            <span class="tag">{{ actor.asset }}</span>
+          </div>
+          <p v-if="actors.length === 0" class="muted">场景里还没有 actor</p>
+        </div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <p v-if="selectedScene === null" class="stage-hint">新建或选择一个场景</p>
+    </main>
+
+    <aside class="rail rail-right">
+      <div class="card">
+        <CameraPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
+      </div>
+      <div class="card">
+        <AssetPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
+      </div>
+      <div class="card">
+        <PropertiesPanel
+          v-if="selectedScene !== null && selectedActor !== null"
+          :scene="selectedScene"
+          :actor="selectedActor"
+          @changed="refreshActors"
+        />
+        <p v-else class="muted">选中一个 actor 查看属性</p>
+      </div>
+      <div v-if="selectedScene !== null && selectedActor !== null" class="card">
+        <MaterialPanel
+          :scene="selectedScene"
+          :actor="selectedActor"
+          @changed="refreshActors"
+        />
+      </div>
+    </aside>
   </div>
 </template>

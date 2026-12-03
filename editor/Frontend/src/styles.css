@@ -12,30 +12,80 @@
   box-sizing: border-box;
 }
 
+/* 页面整体透明，中间区域完全留给引擎渲染的 3D 画面。 */
+html,
+body,
+#app,
+.layout,
+.stage {
+  background: transparent !important;
+}
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  background: var(--bg);
   color: var(--text);
   font-size: 13px;
+  overflow: hidden;
 }
 
 #app {
   height: 100vh;
 }
 
+/* 左右两条工具栏，中间是舞台；舞台不接收鼠标，交给底层 viewport。 */
 .layout {
   display: grid;
-  grid-template-columns: 220px 260px 1fr;
+  grid-template-columns: 232px minmax(0, 1fr) 340px;
   height: 100vh;
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  overflow: auto;
+  background: rgba(27, 29, 33, 0.94) !important;
+  pointer-events: auto;
+}
+
+.rail-left {
+  border-right: 1px solid var(--border);
+}
+
+.rail-right {
+  border-left: 1px solid var(--border);
+}
+
+/* 中间舞台：不铺任何面板，保证正中心可见 3D 画面。 */
+.stage {
+  pointer-events: none;
+  position: relative;
+}
+
+.stage-hint {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: rgba(215, 218, 224, 0.55);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  user-select: none;
 }
 
 .panel {
-  border-right: 1px solid var(--border);
   background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .panel h2 {
@@ -44,7 +94,6 @@ body {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--muted);
   border-bottom: 1px solid var(--border);
 }
@@ -52,8 +101,7 @@ body {
 .list {
   overflow: auto;
   padding: 6px;
-  flex: 1;
-  min-height: 0;
+  max-height: 32vh;
 }
 
 .row {
@@ -79,15 +127,30 @@ body {
   font-size: 11px;
 }
 
-.workspace {
+/* 右侧栏里的每个组件是一张卡片。 */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   padding: 12px;
-  overflow: auto;
+}
+
+.card h2 {
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .toolbar {
   display: flex;
   gap: 8px;
-  margin-bottom: 12px;
+  margin: 8px 8px 0;
+}
+
+.card .toolbar {
+  margin: 8px 0 0;
 }
 
 button {
@@ -101,6 +164,11 @@ button {
 
 button:hover {
   border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 button.primary {
@@ -136,52 +204,22 @@ input[type='number'] {
 }
 
 .banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 10;
   padding: 8px 12px;
   background: #4a2b2b;
   border-bottom: 1px solid #6a3a3a;
   color: #ffc9c9;
 }
 
-/* 3D 视口：页面保持透明，引擎把场景渲染在页面下层，工作区就能透出画面。 */
-html,
-body,
-#app,
-.layout,
-.workspace {
-  background: transparent !important;
-}
-
-/* 工作区里的每个面板都是一张不透明卡片；工作区本身保持透明给 3D 视口。 */
-.workspace > * {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px;
-  margin-bottom: 12px;
-  max-width: 720px;
-}
-
-.workspace > * h2 {
-  margin: 0 0 8px;
-  padding: 0;
-  border-bottom: none;
-}
-/* 透明交互层在最底下接住空白区域的鼠标；面板在它上面并且可交互。 */
+/* 透明交互层在最底下接住空白区域的鼠标；左右栏在它上面并且可交互。 */
 .viewport {
   position: fixed;
   inset: 0;
   z-index: 0;
   cursor: grab;
   touch-action: none;
-}
-
-.layout {
-  position: relative;
-  z-index: 1;
-  pointer-events: none;
-}
-
-.panel,
-.workspace > * {
-  pointer-events: auto;
 }
