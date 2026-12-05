@@ -274,6 +274,13 @@ function withErrors(action: () => void) {
 
 function refreshScenes() {
   scenes.value = corona.listScenes()
+  // A scene created or destroyed outside the UI (for example through MCP) may not be the one the
+  // panel still points at; drop a dead selection instead of keeping stale actor ids.
+  if (selectedScene.value !== null && !scenes.value.some((scene) => scene.id === selectedScene.value)) {
+    selectedScene.value = null
+    selectedActor.value = null
+    actors.value = []
+  }
   if (selectedScene.value === null && scenes.value.length > 0) {
     selectScene(scenes.value[0].id)
   }
@@ -340,8 +347,11 @@ function focusActor(id: number) {
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
-  // 引擎推送的场景变更事件：actor 增删改后自动刷新列表。
-  on('scene.changed', () => withErrors(refreshActors))
+  // 引擎推送的场景变更事件：场景/actor 增删改后自动刷新列表。
+  on('scene.changed', () => withErrors(() => {
+    refreshScenes()
+    refreshActors()
+  }))
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
