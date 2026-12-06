@@ -97,10 +97,19 @@ const closeProject = () =>
 
 <style scoped>
 .project-bar {
+  /* 顶栏是 `position: fixed`（styles.css:229），这一条也必须 fixed，否则它会成为文档流第一个
+     元素、落到 y=0 被顶栏盖住，只剩右边的按钮露出来。 */
+  position: fixed;
+  top: 36px;
+  left: 0;
+  right: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--panel, #23262b);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 12px;
 }
