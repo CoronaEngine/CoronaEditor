@@ -186,3 +186,69 @@ export function on(event: string, handler: EventHandler): () => void {
     set?.delete(handler)
   }
 }
+
+// ---------------------------------------------------------------------------
+// Editor signals: the page posts a name, the runtime does the work, the page
+// collects the settled result. C++ only forwards; `embedded_python/signals.py`
+// decides what a name means (project.open / project.save / project.import /
+// project.close are the ones registered today).
+// ---------------------------------------------------------------------------
+
+export interface SignalResult {
+  id: number
+  ok: boolean
+  json: string
+}
+
+export const editor = {
+  /** Queue one signal; 0 means the mailbox is full. */
+  signal: (name: string, payload: unknown = {}) =>
+    call<number>('editor.signal', name, JSON.stringify(payload)),
+  /** Settled results the page has not collected yet; reading empties the mailbox. */
+  results: () => call<SignalResult[]>('editor.results'),
+  /** Settle pending scene writes so a save sees what the user just did. */
+  flush: () => call<void>('engine.flush'),
+}
+
+/** Settled results drained but not claimed yet; the next waiter picks them up. */
+const settledResults: SignalResult[] = []
+
+function collectSettled(): SignalResult[] {
+  settledResults.push(...editor.results())
+  return settledResults
+}
+
+/** Poll until the runtime settles `id`, then return its payload. */
+export async function waitForSignal(id: number, timeoutMs = 30_000): Promise<SignalResult> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const at = collectSettled().findIndex((entry) => entry.id === id)
+    if (at >= 0) return settledResults.splice(at, 1)[0]
+    if (Date.now() > deadline) throw new Error(`signal ${id} did not settle in time`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
+/**
+ * Post one signal and resolve with its parsed result.
+ * A refused handler throws an Error carrying the business `code`.
+ */
+export async function request(name: string, payload: unknown = {}): Promise<unknown> {
+  const id = editor.signal(name, payload)
+  if (id <= 0) throw new Error('编辑器信号队列已满，请稍后重试')
+  const settled = await waitForSignal(id)
+  const data = settled.json ? JSON.parse(settled.json) : {}
+  if (!settled.ok) {
+    const error = new Error((data as { message?: string }).message ?? `${name} 失败`)
+    ;(error as Error & { code?: string }).code = (data as { code?: string }).code
+    throw error
+  }
+  return data
+}
+
+export const project = {
+  open: (path: string) => request('project.open', { path }),
+  save: (metadata?: Record<string, unknown>) => request('project.save', { metadata }),
+  importScene: (path: string) => request('project.import', { path }),
+  close: () => request('project.close'),
+}

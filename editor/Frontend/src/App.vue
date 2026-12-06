@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import CameraPanel from './components/CameraPanel.vue'
 import MaterialPanel from './components/MaterialPanel.vue'
+import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 
@@ -314,8 +315,13 @@ function refreshScenes() {
   }
 }
 
-function ensureCamera(scene: number) {
-  if (corona.listCameras(scene).length > 0) return
+// 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
+function onProjectOpened(scene: number) {
+  refreshScenes()
+  selectScene(scene)
+}
+
+function ensureCamera(scene: number) {  if (corona.listCameras(scene).length > 0) return
   // 环境参数由引擎默认值决定，前端不覆盖也不提供修改入口。
   // 新建场景没有相机：给一个能看见原点的默认视角，否则引擎不渲染任何画面。
   const id = corona.createCamera(scene, {
@@ -404,6 +410,9 @@ onMounted(() => {
     </div>
     <span class="topbar-scene muted">{{ selectedSceneName }}</span>
   </header>
+
+  <ProjectBar @opened="onProjectOpened" @closed="refreshScenes" />
+
 
   <!-- 透明交互层：面板之外的地方拖动 = 轨道旋转，滚轮 = 缩放。只在场景模式存在。 -->
   <div
