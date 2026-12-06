@@ -4,6 +4,7 @@ import {
   createId,
   inspectDocument,
   nextName,
+  normalizeBlocks,
   sanitizeDocument,
 } from './documents'
 import type { BlueprintDocument, BlueprintSummary } from './types'
@@ -67,6 +68,29 @@ describe('sanitizeDocument', () => {
   it('requires blocks to be an object, not an array', () => {
     const document = documentWith([])
     expect(sanitizeDocument({ ...document, blocks: [] })).toBeNull()
+  })
+})
+
+describe('normalizeBlocks', () => {
+  it('wraps the flat block array shape', () => {
+    expect(normalizeBlocks({ blocks: [{ type: 'bp_on_start' }] })).toEqual({
+      blocks: { languageVersion: 0, blocks: [{ type: 'bp_on_start' }] },
+    })
+  })
+
+  it('leaves the canonical Blockly state untouched', () => {
+    const state = { blocks: { languageVersion: 0, blocks: [{ type: 'bp_on_start' }] }, variables: [] }
+    expect(normalizeBlocks(state)).toBe(state)
+  })
+
+  it('keeps a variables-only state usable and rejects non-objects', () => {
+    expect(normalizeBlocks({ variables: [] })).toEqual({
+      blocks: { languageVersion: 0, blocks: [] },
+      variables: [],
+    })
+    expect(normalizeBlocks(null)).toBeNull()
+    expect(normalizeBlocks('nope')).toBeNull()
+    expect(normalizeBlocks({})).toBeNull()
   })
 })
 

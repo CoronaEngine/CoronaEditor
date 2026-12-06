@@ -69,6 +69,22 @@ function topLevelBlocks(blocks: Record<string, unknown>): unknown[] {
   return []
 }
 
+/**
+ * 把外部导入的数据规范成 Blockly 工作区状态。
+ * 认扁平形状 `{blocks: [...]}` 并包一层；只有其它状态（例如仅 variables）也接受，
+ * 认不出来的返回 null，让调用方报错而不是静默存一份打不开的文档。
+ */
+export function normalizeBlocks(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null
+  const inner = raw.blocks
+  if (Array.isArray(inner)) {
+    return { blocks: { languageVersion: 0, blocks: inner } }
+  }
+  if (isRecord(inner)) return raw
+  const hasOtherState = Object.keys(raw).some((key) => key !== 'blocks')
+  return hasOtherState ? { blocks: { languageVersion: 0, blocks: [] }, ...raw } : null
+}
+
 /** 深度遍历 Blockly 序列化 JSON 里的每个积木（含 input、shadow 与 next 链）。 */
 function walkBlocks(blockList: unknown, visit: (block: Record<string, unknown>) => void): void {
   if (!Array.isArray(blockList)) return
