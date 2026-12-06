@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   color-scheme: dark;
   --bg: #1b1d21;
   --panel: #23262b;
@@ -37,8 +37,9 @@ body {
 .layout {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr) 340px;
-  height: calc(100vh - 36px);
-  margin-top: 36px;
+  /* 顶栏 36px + 项目栏 30px：两条栏各占一行，内容从它们下面开始。 */
+  height: calc(100vh - 66px);
+  margin-top: 66px;
   position: relative;
   z-index: 1;
   pointer-events: none;
@@ -219,7 +220,7 @@ input[type='number'] {
 /* 透明交互层在最底下接住空白区域的鼠标；左右栏在它上面并且可交互。 */
 .viewport {
   position: fixed;
-  inset: 36px 0 0 0;
+  inset: 66px 0 0 0;
   z-index: 0;
   cursor: grab;
   touch-action: none;
@@ -768,3 +769,4 @@ button.danger {
   background: #7f2b2b;
   border-color: #a33a3a;
 }
+
