@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BlueprintCanvas from './BlueprintCanvas.vue'
 import { setSceneSource } from '../blueprint/blocks'
-import { createDocument as makeDocument, inspectDocument } from '../blueprint/documents'
+import { createDocument as makeDocument, inspectDocument, normalizeBlocks } from '../blueprint/documents'
 import { BlueprintStore } from '../blueprint/storage'
 import type {
   ActorOption,
@@ -308,8 +308,8 @@ function onImport(event: Event): void {
     .then((text) => {
       const parsed: unknown = JSON.parse(text)
       const payload = isRecord(parsed) ? parsed : {}
-      const blocks = isRecord(payload.blocks) ? payload.blocks : parsed
-      if (!isRecord(blocks)) throw new Error('文件里没有可用的积木数据')
+      const blocks = normalizeBlocks(isRecord(payload.blocks) ? payload.blocks : parsed)
+      if (!blocks) throw new Error('文件里没有可用的积木数据')
       const baseName = typeof payload.name === 'string' && payload.name.length > 0
         ? `${payload.name}（导入）`
         : undefined
