@@ -76,11 +76,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  // 只丢弃待触发的 debounce；面板在切换文档前会主动 serialize() 取走最新内容，
+  // 这里再 emit 反而会把旧文档的内容写进刚选中的新文档。
   if (emitTimer !== null) {
     window.clearTimeout(emitTimer)
     emitTimer = null
-    // 卸载前把最后一次改动交回面板，避免切换文档时丢编辑。
-    emit('change', serialize())
   }
   resizeObserver?.disconnect()
   resizeObserver = null

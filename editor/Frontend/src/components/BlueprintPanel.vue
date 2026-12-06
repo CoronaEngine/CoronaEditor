@@ -80,14 +80,36 @@ function loadActors(): void {
   canvas.value?.refreshFields()
 }
 
-function saveNow(): void {
-  const scene = props.scene
-  const document = current.value
-  if (scene === null || document === null) return
+function clearSaveTimer(): void {
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer)
     saveTimer = null
   }
+}
+
+/**
+ * 把画布的当前内容取回文档。
+ * 自动保存有 600ms 防抖，直接切文档会漏掉这段时间里的编辑；切换前必须先取一次。
+ */
+function captureCanvas(): void {
+  const document = current.value
+  const instance = canvas.value
+  if (!document || !instance) return
+  try {
+    const blocks = instance.serialize()
+    if (JSON.stringify(blocks) === JSON.stringify(document.blocks)) return
+    document.blocks = blocks
+    dirty.value = true
+    issues.value = inspectDocument(document, knownActors.value)
+  } catch {
+    // 画布正在销毁时读不到内容，保留文档里已有的状态。
+  }
+}
+
+function saveToScene(scene: number): void {
+  const document = current.value
+  if (!document) return
+  clearSaveTimer()
   try {
     error.value = null
     store.save(scene, document.id, { name: document.name, blocks: document.blocks })
@@ -100,8 +122,15 @@ function saveNow(): void {
   }
 }
 
+function saveNow(): void {
+  const scene = props.scene
+  if (scene === null) return
+  captureCanvas()
+  saveToScene(scene)
+}
+
 function scheduleSave(): void {
-  if (saveTimer !== null) window.clearTimeout(saveTimer)
+  clearSaveTimer()
   saveTimer = window.setTimeout(() => {
     saveTimer = null
     saveNow()
@@ -109,18 +138,22 @@ function scheduleSave(): void {
 }
 
 /** 切换文档、场景或离开页面前把未保存的内容落盘。 */
-function flush(): void {
-  if (dirty.value) saveNow()
-  else if (saveTimer !== null) {
-    window.clearTimeout(saveTimer)
-    saveTimer = null
-  }
+function flush(scene: number | null = props.scene): void {
+  if (dirty.value && scene !== null) saveToScene(scene)
+  else clearSaveTimer()
 }
 
-function selectDocument(id: string): void {
+function selectDocument(id: string, options: { discard?: boolean } = {}): void {
   const scene = props.scene
   if (scene === null) return
-  flush()
+  if (options.discard) {
+    // 「重新载入」：丢掉画布上的改动，直接读回存储里的版本。
+    clearSaveTimer()
+    dirty.value = false
+  } else {
+    captureCanvas()
+    flush()
+  }
   let document: BlueprintDocument | null = null
   try {
     document = store.get(scene, id)
@@ -159,7 +192,10 @@ function reload(preferredId?: string): void {
     return
   }
   loadActors()
-  const target = preferredId ?? current.value?.id ?? documents.value[0]?.id
+  // 当前文档属于别的场景时不能沿用它的 id，否则会去新场景里找一个不存在的文档。
+  const currentId = current.value?.id
+  const keepCurrent = currentId !== undefined && documents.value.some((item) => item.id === currentId)
+  const target = preferredId ?? (keepCurrent ? currentId : undefined) ?? documents.value[0]?.id
   if (target) selectDocument(target)
   else {
     current.value = null
@@ -172,6 +208,7 @@ function reload(preferredId?: string): void {
 function createNew(): void {
   const scene = props.scene
   if (scene === null) return
+  captureCanvas()
   flush()
   try {
     error.value = null
@@ -201,12 +238,7 @@ function renameCurrent(): void {
 function reloadCurrent(): void {
   const document = current.value
   if (!document) return
-  dirty.value = false
-  if (saveTimer !== null) {
-    window.clearTimeout(saveTimer)
-    saveTimer = null
-  }
-  selectDocument(document.id)
+  selectDocument(document.id, { discard: true })
 }
 
 function clearCanvas(): void {
@@ -233,6 +265,9 @@ function confirmRemove(): void {
   const id = confirmDelete.value
   confirmDelete.value = null
   if (scene === null || id === null) return
+  // 删除不需要保存：先停掉待触发的自动保存，免得把刚删的文档又写回去。
+  clearSaveTimer()
+  dirty.value = false
   try {
     store.remove(scene, id)
     if (current.value?.id === id) current.value = null
@@ -278,6 +313,7 @@ function onImport(event: Event): void {
       const baseName = typeof payload.name === 'string' && payload.name.length > 0
         ? `${payload.name}（导入）`
         : undefined
+      captureCanvas()
       flush()
       const document = makeDocument(scene, documents.value)
       store.save(scene, document.id, { name: baseName ?? document.name, blocks })
@@ -294,12 +330,18 @@ function onImport(event: Event): void {
 onMounted(() => reload())
 
 onBeforeUnmount(() => {
+  captureCanvas()
   flush()
 })
 
 watch(
   () => props.scene,
-  () => reload(),
+  (next, previous) => {
+    // 场景切换后 props.scene 已经是新值：旧场景的未保存内容必须写回旧场景。
+    captureCanvas()
+    flush(previous ?? null)
+    reload()
+  },
 )
 </script>
 
