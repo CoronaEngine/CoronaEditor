@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { project } from '../corona'
+import { project, pickPath } from '../corona'
 
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
 // the archive and the engine builds the scene. This bar only shows the outcome.
@@ -48,6 +48,16 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
 
 const openProject = () => run('打开项目', () => project.open(path.value.trim()))
 const importScene = () => run('导入场景', () => project.importScene(path.value.trim()))
+
+// 原生对话框选中的是文件：项目档选 scene.ini，外部场景选 .xml / .pbrt。按扩展名决定走哪条。
+async function browse(): Promise<void> {
+  const chosen = await pickPath('打开场景', 'scene.ini,*.xml,*.pbrt,*.snapshot.json')
+  if (!chosen) return
+  path.value = chosen
+  if (/\.(xml|pbrt|snapshot\.json)$/i.test(chosen)) {
+    await importScene()
+  }
+}
 const saveProject = () => run('保存', () => project.save())
 const closeProject = () =>
   run('关闭', async () => {
@@ -70,6 +80,7 @@ const closeProject = () =>
       :disabled="busy"
       @keydown.enter="openProject"
     />
+    <button :disabled="!canAct" @click="browse">浏览…</button>
     <button :disabled="!canAct || !path.trim()" @click="openProject">打开项目</button>
     <button :disabled="!canAct || !path.trim()" @click="importScene">导入场景</button>
     <button :disabled="!canAct || !openedName" @click="saveProject">保存</button>
