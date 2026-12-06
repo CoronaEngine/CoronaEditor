@@ -252,3 +252,19 @@ export const project = {
   importScene: (path: string) => request('project.import', { path }),
   close: () => request('project.close'),
 }
+
+/** Native file dialog; resolves with an absolute path, or null when the host has none. */
+export function pickPath(title = '打开', filters = ''): Promise<string | null> {
+  const native = (window as unknown as { coronaNative?: Record<string, unknown> }).coronaNative
+  if (!native || typeof native['editor.pick_path'] !== 'function') {
+    return Promise.resolve(null)
+  }
+  return new Promise((resolve) => {
+    const off = on('editor.path', (payload) => {
+      off()
+      const chosen = (payload as { path?: string | null } | null)?.path
+      resolve(chosen ?? null)
+    })
+    call<void>('editor.pick_path', title, filters)
+  })
+}
