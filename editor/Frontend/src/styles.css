@@ -37,7 +37,8 @@ body {
 .layout {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr) 340px;
-  height: 100vh;
+  height: calc(100vh - 36px);
+  margin-top: 36px;
   position: relative;
   z-index: 1;
   pointer-events: none;
@@ -207,7 +208,7 @@ input[type='number'] {
   position: fixed;
   left: 0;
   right: 0;
-  top: 0;
+  top: 36px;
   z-index: 10;
   padding: 8px 12px;
   background: #4a2b2b;
@@ -218,8 +219,267 @@ input[type='number'] {
 /* 透明交互层在最底下接住空白区域的鼠标；左右栏在它上面并且可交互。 */
 .viewport {
   position: fixed;
-  inset: 0;
+  inset: 36px 0 0 0;
   z-index: 0;
   cursor: grab;
   touch-action: none;
+}
+
+/* ---- 顶栏与模式切换 --------------------------------------------------- */
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  background: rgba(27, 29, 33, 0.98);
+  border-bottom: 1px solid var(--border);
+  pointer-events: auto;
+}
+
+.topbar-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.topbar-modes {
+  display: flex;
+  gap: 6px;
+}
+
+.topbar-modes button {
+  padding: 3px 12px;
+}
+
+.topbar-modes button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.topbar-scene {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+/* ---- 蓝图模式 --------------------------------------------------------- */
+.blueprint {
+  position: fixed;
+  inset: 36px 0 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) 268px;
+  background: var(--bg);
+}
+
+.blueprint-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.blueprint-rail-left {
+  border-right: 1px solid var(--border);
+}
+
+.blueprint-rail-right {
+  border-left: 1px solid var(--border);
+  padding: 12px;
+  gap: 12px;
+  overflow: auto;
+}
+
+.blueprint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.blueprint-head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.blueprint-list {
+  flex: 1;
+  overflow: auto;
+  padding: 6px;
+}
+
+.blueprint-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.blueprint-row:hover {
+  background: #2c3036;
+}
+
+.blueprint-row.selected {
+  background: #2f3b52;
+  outline: 1px solid var(--accent);
+}
+
+.blueprint-row-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blueprint-row-time {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.blueprint-backend {
+  margin: 8px 12px;
+  font-size: 11px;
+}
+
+.blueprint-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #1e2126;
+}
+
+.blueprint-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.blueprint-name {
+  width: 200px;
+}
+
+.blueprint-state {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.blueprint-file {
+  display: none;
+}
+
+.blueprint-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.blockly-host {
+  position: absolute;
+  inset: 0;
+}
+
+.blueprint-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.blueprint-section {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.blueprint-section h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.blueprint-section ul {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blueprint-section p {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.issue-error {
+  color: #ff9b9b;
+}
+
+.issue-warning {
+  color: #f0c46a;
+}
+
+.blueprint-confirm {
+  padding: 8px 10px;
+  border: 1px solid #6a3a3a;
+  border-radius: 6px;
+  background: #3a2b2b;
+}
+
+.blueprint-confirm p {
+  margin: 0 0 8px;
+}
+
+.blueprint-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.blueprint-error {
+  margin: 0;
+  font-size: 12px;
+  color: #ff9b9b;
+}
+
+button.tiny {
+  padding: 0 6px;
+  line-height: 18px;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+button.tiny:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+button.small {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+button.danger {
+  color: #ffd7d7;
+  background: #7f2b2b;
+  border-color: #a33a3a;
 }

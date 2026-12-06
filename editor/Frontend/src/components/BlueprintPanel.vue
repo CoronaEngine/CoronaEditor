@@ -1,0 +1,403 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import BlueprintCanvas from './BlueprintCanvas.vue'
+import { setSceneSource } from '../blueprint/blocks'
+import { createDocument as makeDocument, inspectDocument } from '../blueprint/documents'
+import { BlueprintStore } from '../blueprint/storage'
+import type {
+  ActorOption,
+  BlockingIssue,
+  BlueprintDocument,
+  BlueprintSummary,
+} from '../blueprint/types'
+import { corona } from '../corona'
+
+const props = defineProps<{ scene: number | null }>()
+
+const store = new BlueprintStore()
+const documents = ref<BlueprintSummary[]>([])
+const current = ref<BlueprintDocument | null>(null)
+const issues = ref<BlockingIssue[]>([])
+const dirty = ref(false)
+const error = ref<string | null>(null)
+const savedAt = ref<number | null>(null)
+const canvasKey = ref(0)
+const confirmDelete = ref<string | null>(null)
+const knownActors = ref<Set<number>>(new Set())
+const canvas = ref<InstanceType<typeof BlueprintCanvas> | null>(null)
+const importInput = ref<HTMLInputElement | null>(null)
+
+let saveTimer: number | null = null
+
+const backendLabel = computed(() => {
+  if (store.backend === 'bridge') return '引擎桥接（blueprint.*）'
+  if (store.backend === 'local') return '浏览器本地存储（引擎接口未接）'
+  return '仅本次会话（localStorage 不可用）'
+})
+
+function describe(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function timeLabel(timestamp: number): string {
+  try {
+    return new Date(timestamp).toLocaleTimeString('zh-CN', { hour12: false })
+  } catch {
+    return ''
+  }
+}
+
+/** 对象下拉的数据源：当前场景的 actor 与相机。 */
+function loadActors(): void {
+  const scene = props.scene
+  if (scene === null) {
+    setSceneSource('actor', () => [])
+    setSceneSource('camera', () => [])
+    knownActors.value = new Set()
+    return
+  }
+  try {
+    const actors: ActorOption[] = corona
+      .listActors(scene)
+      .map((actor) => ({ id: actor.id, name: actor.name }))
+    const cameras: ActorOption[] = corona.listCameras(scene).map((camera) => ({
+      id: camera.id,
+      name: `相机 #${camera.id}`,
+    }))
+    knownActors.value = new Set(actors.map((actor) => actor.id))
+    setSceneSource('actor', () => actors)
+    setSceneSource('camera', () => cameras)
+  } catch {
+    // 桥接未注入或场景刚被删除：下拉退回「没有对象」，不阻塞画布。
+    knownActors.value = new Set()
+    setSceneSource('actor', () => [])
+    setSceneSource('camera', () => [])
+  }
+  canvas.value?.refreshFields()
+}
+
+function saveNow(): void {
+  const scene = props.scene
+  const document = current.value
+  if (scene === null || document === null) return
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  try {
+    error.value = null
+    store.save(scene, document.id, { name: document.name, blocks: document.blocks })
+    document.updated_at = Date.now()
+    savedAt.value = document.updated_at
+    dirty.value = false
+    documents.value = store.list(scene)
+  } catch (reason) {
+    error.value = describe(reason)
+  }
+}
+
+function scheduleSave(): void {
+  if (saveTimer !== null) window.clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null
+    saveNow()
+  }, 600)
+}
+
+/** 切换文档、场景或离开页面前把未保存的内容落盘。 */
+function flush(): void {
+  if (dirty.value) saveNow()
+  else if (saveTimer !== null) {
+    window.clearTimeout(saveTimer)
+    saveTimer = null
+  }
+}
+
+function selectDocument(id: string): void {
+  const scene = props.scene
+  if (scene === null) return
+  flush()
+  let document: BlueprintDocument | null = null
+  try {
+    document = store.get(scene, id)
+  } catch (reason) {
+    error.value = describe(reason)
+    return
+  }
+  if (!document) {
+    error.value = `蓝图 ${id} 读取失败`
+    return
+  }
+  error.value = null
+  current.value = document
+  dirty.value = false
+  savedAt.value = document.updated_at
+  issues.value = inspectDocument(document, knownActors.value)
+  // 强制重建画布，把载入的积木画到新工作区上。
+  canvasKey.value += 1
+}
+
+function reload(preferredId?: string): void {
+  const scene = props.scene
+  if (scene === null) {
+    documents.value = []
+    current.value = null
+    issues.value = []
+    dirty.value = false
+    return
+  }
+  try {
+    error.value = null
+    documents.value = store.list(scene)
+  } catch (reason) {
+    error.value = describe(reason)
+    documents.value = []
+    return
+  }
+  loadActors()
+  const target = preferredId ?? current.value?.id ?? documents.value[0]?.id
+  if (target) selectDocument(target)
+  else {
+    current.value = null
+    issues.value = []
+    dirty.value = false
+    savedAt.value = null
+  }
+}
+
+function createNew(): void {
+  const scene = props.scene
+  if (scene === null) return
+  flush()
+  try {
+    error.value = null
+    const document = makeDocument(scene, documents.value)
+    store.save(scene, document.id, { name: document.name, blocks: document.blocks })
+    reload(document.id)
+  } catch (reason) {
+    error.value = describe(reason)
+  }
+}
+
+function onCanvasChange(blocks: Record<string, unknown>): void {
+  const document = current.value
+  if (!document) return
+  document.blocks = blocks
+  dirty.value = true
+  issues.value = inspectDocument(document, knownActors.value)
+  scheduleSave()
+}
+
+function renameCurrent(): void {
+  if (!current.value) return
+  dirty.value = true
+  scheduleSave()
+}
+
+function reloadCurrent(): void {
+  const document = current.value
+  if (!document) return
+  dirty.value = false
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  selectDocument(document.id)
+}
+
+function clearCanvas(): void {
+  const document = current.value
+  if (!document) return
+  document.blocks = { blocks: { languageVersion: 0, blocks: [] } }
+  dirty.value = true
+  issues.value = inspectDocument(document, knownActors.value)
+  canvasKey.value += 1
+  saveNow()
+}
+
+function runCheck(): void {
+  if (!current.value) return
+  issues.value = inspectDocument(current.value, knownActors.value)
+}
+
+function requestDelete(id: string): void {
+  confirmDelete.value = id
+}
+
+function confirmRemove(): void {
+  const scene = props.scene
+  const id = confirmDelete.value
+  confirmDelete.value = null
+  if (scene === null || id === null) return
+  try {
+    store.remove(scene, id)
+    if (current.value?.id === id) current.value = null
+    reload()
+  } catch (reason) {
+    error.value = describe(reason)
+  }
+}
+
+function exportJson(): void {
+  const document = current.value
+  if (!document) return
+  const payload = {
+    format: 'corona.blueprint.v1',
+    name: document.name,
+    blocks: document.blocks,
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document_create('a')
+  anchor.href = url
+  anchor.download = `${document.name}.blueprint.json`
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function document_create(tag: string): HTMLAnchorElement {
+  return window.document.createElement(tag) as HTMLAnchorElement
+}
+
+function onImport(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const scene = props.scene
+  if (!file || scene === null) return
+  file
+    .text()
+    .then((text) => {
+      const parsed: unknown = JSON.parse(text)
+      const payload = isRecord(parsed) ? parsed : {}
+      const blocks = isRecord(payload.blocks) ? payload.blocks : parsed
+      if (!isRecord(blocks)) throw new Error('文件里没有可用的积木数据')
+      const baseName = typeof payload.name === 'string' && payload.name.length > 0
+        ? `${payload.name}（导入）`
+        : undefined
+      flush()
+      const document = makeDocument(scene, documents.value)
+      store.save(scene, document.id, { name: baseName ?? document.name, blocks })
+      reload(document.id)
+    })
+    .catch((reason) => {
+      error.value = `导入失败：${describe(reason)}`
+    })
+    .finally(() => {
+      input.value = ''
+    })
+}
+
+onMounted(() => reload())
+
+onBeforeUnmount(() => {
+  flush()
+})
+
+watch(
+  () => props.scene,
+  () => reload(),
+)
+</script>
+
+<template>
+  <div class="blueprint">
+    <aside class="blueprint-rail blueprint-rail-left">
+      <div class="blueprint-head">
+        <h2>蓝图</h2>
+        <button class="primary" :disabled="scene === null" @click="createNew">新建</button>
+      </div>
+      <div class="blueprint-list">
+        <div
+          v-for="document in documents"
+          :key="document.id"
+          class="blueprint-row"
+          :class="{ selected: document.id === current?.id }"
+          @click="selectDocument(document.id)"
+        >
+          <span class="blueprint-row-name">{{ document.name }}</span>
+          <span class="blueprint-row-time">{{ timeLabel(document.updated_at) }}</span>
+          <button class="tiny" title="删除" @click.stop="requestDelete(document.id)">×</button>
+        </div>
+        <p v-if="documents.length === 0" class="muted">
+          {{ scene === null ? '先在左侧选择一个场景' : '这个场景还没有蓝图' }}
+        </p>
+      </div>
+      <p class="blueprint-backend muted">存储：{{ backendLabel }}</p>
+    </aside>
+
+    <main class="blueprint-main">
+      <div class="blueprint-toolbar">
+        <template v-if="current">
+          <input
+            v-model="current.name"
+            class="blueprint-name"
+            title="蓝图名称"
+            @change="renameCurrent"
+          />
+          <button class="primary" :disabled="!dirty" @click="saveNow">保存</button>
+          <button @click="reloadCurrent">重新载入</button>
+          <button @click="clearCanvas">清空</button>
+          <button @click="exportJson">导出</button>
+          <button @click="importInput?.click()">导入</button>
+          <span class="muted blueprint-state">
+            {{ dirty ? '未保存' : savedAt ? `已保存 ${timeLabel(savedAt)}` : '' }}
+          </span>
+        </template>
+        <span v-else class="muted">
+          {{ scene === null ? '先选择一个场景' : '新建一份蓝图开始' }}
+        </span>
+        <input
+          ref="importInput"
+          type="file"
+          accept=".json,application/json"
+          class="blueprint-file"
+          @change="onImport"
+        />
+      </div>
+
+      <div v-if="current" class="blueprint-canvas">
+        <BlueprintCanvas
+          ref="canvas"
+          :key="canvasKey"
+          :blocks="current.blocks"
+          @change="onCanvasChange"
+        />
+      </div>
+      <div v-else class="blueprint-empty muted">选择或新建一份蓝图</div>
+    </main>
+
+    <aside class="blueprint-rail blueprint-rail-right">
+      <div v-if="confirmDelete" class="blueprint-confirm">
+        <p>删除「{{ documents.find((item) => item.id === confirmDelete)?.name ?? confirmDelete }}」？</p>
+        <div class="blueprint-confirm-actions">
+          <button class="danger" @click="confirmRemove">删除</button>
+          <button @click="confirmDelete = null">取消</button>
+        </div>
+      </div>
+
+      <section class="blueprint-section">
+        <h3>结构检查</h3>
+        <button class="small" :disabled="!current" @click="runCheck">重新检查</button>
+        <ul v-if="current">
+          <li v-for="(issue, index) in issues" :key="index" :class="`issue-${issue.level}`">
+            {{ issue.message }}
+          </li>
+          <li v-if="issues.length === 0" class="muted">没有发现问题</li>
+        </ul>
+        <p v-else class="muted">选中一份蓝图后检查</p>
+      </section>
+
+      <section class="blueprint-section">
+        <h3>对象列表</h3>
+        <button class="small" @click="loadActors">刷新对象</button>
+        <p class="muted">动作积木的对象下拉来自当前场景；场景里新增对象后点一次刷新。</p>
+      </section>
+
+      <p v-if="error" class="blueprint-error">{{ error }}</p>
+    </aside>
+  </div>
+</template>
