@@ -1,20 +1,23 @@
-import { blockLabel, EVENT_BLOCK_IDS } from './catalog'
-import type { BlockingIssue, BlueprintDocument, BlueprintSummary } from './types'
+import { createId } from './ids'
+import { emptyGraph, inspectGraph } from './nodes/graph'
+import { nodeDefinition, nodePort } from './nodes/definitions'
+import type {
+  BlueprintDocument,
+  BlueprintEdge,
+  BlueprintGraph,
+  BlueprintNode,
+  BlueprintSummary,
+  BlockingIssue,
+} from './types'
 
-const ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz'
-const EVENT_ID_SET = new Set<string>(EVENT_BLOCK_IDS)
+export { inspectGraph }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** `bp-<base36 时间戳>-<6 位随机>`，足够稳定且不依赖 crypto。 */
-export function createId(now: number = Date.now(), random: () => number = Math.random): string {
-  let tail = ''
-  for (let index = 0; index < 6; index += 1) {
-    tail += ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length) % ID_ALPHABET.length]
-  }
-  return `bp-${now.toString(36)}-${tail}`
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
 }
 
 /** 取第一个没被占用的「蓝图 N」。 */
@@ -28,30 +31,96 @@ export function nextName(existing: BlueprintSummary[]): string {
 
 export function createDocument(scene: number, existing: BlueprintSummary[] = []): BlueprintDocument {
   return {
-    id: createId(),
+    id: createId('bp'),
     name: nextName(existing),
     scene,
     updated_at: Date.now(),
-    // 与 Blockly.serialization.workspaces.save() 的产物同构。
-    blocks: { blocks: { languageVersion: 0, blocks: [] } },
+    graph: emptyGraph(),
   }
+}
+
+function sanitizeNode(raw: unknown): BlueprintNode | null {
+  if (!isRecord(raw)) return null
+  const { id, type, position, fields } = raw
+  if (typeof id !== 'string' || id.length === 0) return null
+  if (typeof type !== 'string' || !nodeDefinition(type)) return null
+  if (!isRecord(position) || !isFiniteNumber(position.x) || !isFiniteNumber(position.y)) return null
+  const cleanFields: Record<string, string | number> = {}
+  if (isRecord(fields)) {
+    for (const [key, value] of Object.entries(fields)) {
+      if (typeof value === 'string' || isFiniteNumber(value)) cleanFields[key] = value
+    }
+  }
+  return { id, type, position: { x: position.x, y: position.y }, fields: cleanFields }
+}
+
+function sanitizeEdge(raw: unknown, nodes: Map<string, BlueprintNode>): BlueprintEdge | null {
+  if (!isRecord(raw)) return null
+  const { id, source, sourcePort, target, targetPort } = raw
+  if (typeof id !== 'string' || id.length === 0) return null
+  if (typeof source !== 'string' || typeof target !== 'string') return null
+  if (typeof sourcePort !== 'string' || typeof targetPort !== 'string') return null
+  const sourceNode = nodes.get(source)
+  const targetNode = nodes.get(target)
+  if (!sourceNode || !targetNode) return null
+  // 端口必须还在节点定义里，否则连线无法渲染也无法编译。
+  if (!nodePort(sourceNode.type, sourcePort, 'output')) return null
+  if (!nodePort(targetNode.type, targetPort, 'input')) return null
+  return { id, source, sourcePort, target, targetPort }
+}
+
+/** 校验一段外部数据是不是合法的节点图；脏数据返回 null，由调用方丢弃。 */
+export function sanitizeGraph(raw: unknown): BlueprintGraph | null {
+  if (!isRecord(raw)) return null
+  if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) return null
+
+  const nodes: BlueprintNode[] = []
+  const byId = new Map<string, BlueprintNode>()
+  for (const item of raw.nodes) {
+    const node = sanitizeNode(item)
+    if (!node || byId.has(node.id)) continue
+    nodes.push(node)
+    byId.set(node.id, node)
+  }
+
+  const edges: BlueprintEdge[] = []
+  const edgeIds = new Set<string>()
+  for (const item of raw.edges) {
+    const edge = sanitizeEdge(item, byId)
+    if (!edge || edgeIds.has(edge.id)) continue
+    // 同一个输入端口只保留一条数据线；执行输入同理。
+    const occupied = edges.some(
+      (existing) => existing.target === edge.target && existing.targetPort === edge.targetPort,
+    )
+    if (occupied) continue
+    edges.push(edge)
+    edgeIds.add(edge.id)
+  }
+
+  const version = isFiniteNumber(raw.version) ? raw.version : 1
+  return { version, nodes, edges }
+}
+
+/** 导入文件：接受导出的 `{ graph }` 或裸节点图。 */
+export function normalizeImportedGraph(raw: unknown): BlueprintGraph | null {
+  if (!isRecord(raw)) return null
+  return sanitizeGraph(isRecord(raw.graph) ? raw.graph : raw)
 }
 
 /** 校验一条外部数据是不是蓝图文档；脏数据返回 null，由调用方丢弃。 */
 export function sanitizeDocument(raw: unknown): BlueprintDocument | null {
   if (!isRecord(raw)) return null
-  const { id, name, scene, updated_at: updatedAt, blocks } = raw
+  const { id, name, scene, updated_at: updatedAt } = raw
   if (typeof id !== 'string' || id.length === 0) return null
   if (typeof name !== 'string' || name.length === 0) return null
   if (typeof scene !== 'number' || !Number.isInteger(scene) || scene < 0) return null
   if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null
-  if (!isRecord(blocks)) return null
-  return { id, name, scene, updated_at: updatedAt, blocks }
+  const graph = sanitizeGraph(raw.graph)
+  if (!graph) return null
+  return { id, name, scene, updated_at: updatedAt, graph }
 }
 
 export function sanitizeSummary(raw: unknown): BlueprintSummary | null {
-  const document = sanitizeDocument(raw)
-  if (document) return { id: document.id, name: document.name, updated_at: document.updated_at }
   if (!isRecord(raw)) return null
   const { id, name, updated_at: updatedAt } = raw
   if (typeof id !== 'string' || id.length === 0) return null
@@ -60,98 +129,10 @@ export function sanitizeSummary(raw: unknown): BlueprintSummary | null {
   return { id, name, updated_at: updatedAt }
 }
 
-function topLevelBlocks(blocks: Record<string, unknown>): unknown[] {
-  const inner = blocks.blocks
-  // Blockly 序列化：{ blocks: { languageVersion, blocks: [...] } }
-  if (isRecord(inner) && Array.isArray(inner.blocks)) return inner.blocks as unknown[]
-  // 兼容手写/导入的扁平形状：{ blocks: [...] }
-  if (Array.isArray(inner)) return inner as unknown[]
-  return []
-}
-
-/**
- * 把外部导入的数据规范成 Blockly 工作区状态。
- * 认扁平形状 `{blocks: [...]}` 并包一层；只有其它状态（例如仅 variables）也接受，
- * 认不出来的返回 null，让调用方报错而不是静默存一份打不开的文档。
- */
-export function normalizeBlocks(raw: unknown): Record<string, unknown> | null {
-  if (!isRecord(raw)) return null
-  const inner = raw.blocks
-  if (Array.isArray(inner)) {
-    return { blocks: { languageVersion: 0, blocks: inner } }
-  }
-  if (isRecord(inner)) return raw
-  const hasOtherState = Object.keys(raw).some((key) => key !== 'blocks')
-  return hasOtherState ? { blocks: { languageVersion: 0, blocks: [] }, ...raw } : null
-}
-
-/** 深度遍历 Blockly 序列化 JSON 里的每个积木（含 input、shadow 与 next 链）。 */
-function walkBlocks(blockList: unknown, visit: (block: Record<string, unknown>) => void): void {
-  if (!Array.isArray(blockList)) return
-  for (const item of blockList) {
-    if (!isRecord(item)) continue
-    visit(item)
-    if (isRecord(item.inputs)) {
-      for (const input of Object.values(item.inputs)) {
-        if (!isRecord(input)) continue
-        walkBlocks([input.block], visit)
-        walkBlocks([input.shadow], visit)
-      }
-    }
-    if (isRecord(item.next)) {
-      walkBlocks([item.next.block], visit)
-    }
-  }
-}
-
-/**
- * 结构检查：只做「不连事件就不会跑」和「引用的对象不存在」这类显然的问题。
- * 真正的编译期校验留给引擎侧。
- */
+/** 结构检查：事件是否齐、执行流是否可达、对象引用是否还有效。 */
 export function inspectDocument(
   document: BlueprintDocument,
-  knownActors?: Set<number>,
+  known?: { actors?: Set<number>; cameras?: Set<number> },
 ): BlockingIssue[] {
-  const issues: BlockingIssue[] = []
-  const top = topLevelBlocks(document.blocks)
-  let eventCount = 0
-
-  for (const item of top) {
-    if (!isRecord(item)) continue
-    const type = typeof item.type === 'string' ? item.type : ''
-    if (EVENT_ID_SET.has(type)) {
-      eventCount += 1
-      continue
-    }
-    if (type.length === 0) continue
-    issues.push({
-      level: 'warning',
-      message: `「${blockLabel(type)}」不在事件下面，不会执行`,
-      blockId: typeof item.id === 'string' ? item.id : undefined,
-    })
-  }
-
-  if (eventCount === 0) {
-    issues.push({ level: 'error', message: '缺少事件积木：蓝图至少需要一个「当…」积木才会运行' })
-  }
-
-  if (knownActors) {
-    const reported = new Set<string>()
-    walkBlocks(top, (block) => {
-      const fields = block.fields
-      if (!isRecord(fields)) return
-      const actor = fields.ACTOR
-      if (typeof actor !== 'string' || !/^\d+$/.test(actor)) return
-      const id = Number(actor)
-      if (knownActors.has(id) || reported.has(actor)) return
-      reported.add(actor)
-      issues.push({
-        level: 'warning',
-        message: `引用的对象 #${id} 在当前场景里不存在`,
-        blockId: typeof block.id === 'string' ? block.id : undefined,
-      })
-    })
-  }
-
-  return issues
+  return inspectGraph(document.graph, known)
 }

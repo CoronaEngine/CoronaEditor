@@ -1,35 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import {
   createDocument,
-  createId,
   inspectDocument,
   nextName,
-  normalizeBlocks,
+  normalizeImportedGraph,
   sanitizeDocument,
+  sanitizeGraph,
 } from './documents'
-import type { BlueprintDocument, BlueprintSummary } from './types'
+import { createId } from './ids'
+import type { BlueprintDocument, BlueprintGraph, BlueprintSummary } from './types'
 
 function summary(name: string, id = name): BlueprintSummary {
   return { id, name, updated_at: 0 }
 }
 
-function documentWith(blocks: unknown[]): BlueprintDocument {
-  return {
-    id: 'doc',
-    name: '蓝图 1',
-    scene: 1,
-    updated_at: 0,
-    blocks: { blocks: { languageVersion: 0, blocks } },
-  }
+const node = (id: string, type = 'on_start') => ({
+  id,
+  type,
+  position: { x: 10, y: 20 },
+  fields: {},
+})
+
+function graph(nodes: unknown[], edges: unknown[] = []): BlueprintGraph {
+  return { version: 1, nodes: nodes as BlueprintGraph['nodes'], edges: edges as BlueprintGraph['edges'] }
+}
+
+function documentWith(value: BlueprintGraph): BlueprintDocument {
+  return { id: 'doc', name: '蓝图 1', scene: 1, updated_at: 0, graph: value }
 }
 
 describe('createId', () => {
-  it('uses the bp-<time>-<random> shape', () => {
-    expect(createId()).toMatch(/^bp-[0-9a-z]+-[0-9a-z]{6}$/)
-  })
-
-  it('is deterministic when time and randomness are supplied', () => {
-    expect(createId(1, () => 0)).toBe('bp-1-000000')
+  it('uses the prefix-time-random shape', () => {
+    expect(createId('bp', 1, () => 0)).toBe('bp-1-000000')
+    expect(createId('n')).toMatch(/^n-[0-9a-z]+-[0-9a-z]{6}$/)
   })
 })
 
@@ -42,17 +45,17 @@ describe('nextName', () => {
 })
 
 describe('createDocument', () => {
-  it('creates an empty document bound to the scene', () => {
+  it('creates an empty graph document bound to the scene', () => {
     const document = createDocument(7, [summary('蓝图 1')])
     expect(document.scene).toBe(7)
     expect(document.name).toBe('蓝图 2')
-    expect(document.blocks).toEqual({ blocks: { languageVersion: 0, blocks: [] } })
+    expect(document.graph).toEqual({ version: 1, nodes: [], edges: [] })
   })
 })
 
 describe('sanitizeDocument', () => {
   it('accepts a well-formed document', () => {
-    const document = documentWith([])
+    const document = documentWith(graph([node('a')]))
     expect(sanitizeDocument(document)).toEqual(document)
   })
 
@@ -60,104 +63,83 @@ describe('sanitizeDocument', () => {
     expect(sanitizeDocument(null)).toBeNull()
     expect(sanitizeDocument('text')).toBeNull()
     expect(sanitizeDocument([])).toBeNull()
-    expect(sanitizeDocument({ ...documentWith([]), id: '' })).toBeNull()
-    expect(sanitizeDocument({ ...documentWith([]), scene: -1 })).toBeNull()
-    expect(sanitizeDocument({ ...documentWith([]), updated_at: 'now' })).toBeNull()
-  })
-
-  it('requires blocks to be an object, not an array', () => {
-    const document = documentWith([])
-    expect(sanitizeDocument({ ...document, blocks: [] })).toBeNull()
+    expect(sanitizeDocument({ ...documentWith(graph([])), id: '' })).toBeNull()
+    expect(sanitizeDocument({ ...documentWith(graph([])), scene: -1 })).toBeNull()
+    expect(sanitizeDocument({ ...documentWith(graph([])), updated_at: 'now' })).toBeNull()
+    expect(sanitizeDocument({ id: 'a', name: 'n', scene: 1, updated_at: 0 })).toBeNull()
   })
 })
 
-describe('normalizeBlocks', () => {
-  it('wraps the flat block array shape', () => {
-    expect(normalizeBlocks({ blocks: [{ type: 'bp_on_start' }] })).toEqual({
-      blocks: { languageVersion: 0, blocks: [{ type: 'bp_on_start' }] },
-    })
+describe('sanitizeGraph', () => {
+  it('drops unknown node types, bad positions and edges to missing nodes', () => {
+    const value = sanitizeGraph(
+      graph(
+        [
+          node('a'),
+          { id: 'b', type: 'no_such_type', position: { x: 0, y: 0 }, fields: {} },
+          { id: 'c', type: 'on_start', position: { x: 'no', y: 0 }, fields: {} },
+          node('d', 'log'),
+        ],
+        [
+          { id: 'e1', source: 'a', sourcePort: 'then', target: 'd', targetPort: 'exec' },
+          { id: 'e2', source: 'a', sourcePort: 'then', target: 'missing', targetPort: 'exec' },
+        ],
+      ),
+    )
+    expect(value?.nodes.map((item) => item.id)).toEqual(['a', 'd'])
+    expect(value?.edges.map((item) => item.id)).toEqual(['e1'])
   })
 
-  it('leaves the canonical Blockly state untouched', () => {
-    const state = { blocks: { languageVersion: 0, blocks: [{ type: 'bp_on_start' }] }, variables: [] }
-    expect(normalizeBlocks(state)).toBe(state)
+  it('drops edges with unknown ports and duplicate input connections', () => {
+    const value = sanitizeGraph(
+      graph(
+        [node('a'), node('b', 'log'), node('c', 'number')],
+        [
+          { id: 'e1', source: 'a', sourcePort: 'nope', target: 'b', targetPort: 'exec' },
+          { id: 'e2', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' },
+          { id: 'e3', source: 'c', sourcePort: 'value', target: 'b', targetPort: 'TEXT' },
+          { id: 'e4', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'TEXT' },
+        ],
+      ),
+    )
+    expect(value?.edges.map((item) => item.id)).toEqual(['e2', 'e3'])
   })
 
-  it('keeps a variables-only state usable and rejects non-objects', () => {
-    expect(normalizeBlocks({ variables: [] })).toEqual({
-      blocks: { languageVersion: 0, blocks: [] },
-      variables: [],
-    })
-    expect(normalizeBlocks(null)).toBeNull()
-    expect(normalizeBlocks('nope')).toBeNull()
-    expect(normalizeBlocks({})).toBeNull()
+  it('keeps only the first node when ids repeat', () => {
+    const value = sanitizeGraph(graph([node('a'), node('a', 'log')]))
+    expect(value?.nodes).toHaveLength(1)
+    expect(value?.nodes[0].type).toBe('on_start')
+  })
+
+  it('rejects payloads without node/edge arrays', () => {
+    expect(sanitizeGraph(null)).toBeNull()
+    expect(sanitizeGraph({ nodes: [] })).toBeNull()
+    expect(sanitizeGraph([1, 2])).toBeNull()
+  })
+})
+
+describe('normalizeImportedGraph', () => {
+  it('accepts the exported wrapper and a bare graph', () => {
+    const exported = { format: 'corona.blueprint.v2', name: 'x', graph: graph([node('a')]) }
+    expect(normalizeImportedGraph(exported)?.nodes).toHaveLength(1)
+    expect(normalizeImportedGraph(graph([node('a'), node('b')]))?.nodes).toHaveLength(2)
+  })
+
+  it('rejects unknown shapes', () => {
+    expect(normalizeImportedGraph(null)).toBeNull()
+    expect(normalizeImportedGraph({ blocks: [] })).toBeNull()
   })
 })
 
 describe('inspectDocument', () => {
-  it('errors when there is no event block', () => {
-    const issues = inspectDocument(documentWith([]))
-    expect(issues).toEqual([
-      expect.objectContaining({ level: 'error', message: expect.stringContaining('事件') }),
-    ])
-  })
-
-  it('warns about top-level blocks that are not attached to an event', () => {
-    const issues = inspectDocument(
-      documentWith([{ type: 'bp_on_start', id: 'a' }, { type: 'bp_log', id: 'b' }]),
+  it('delegates to the graph inspection with scene references', () => {
+    const document = documentWith(
+      graph(
+        [node('a'), { id: 'b', type: 'destroy_actor', position: { x: 0, y: 0 }, fields: { ACTOR: '9' } }],
+        [{ id: 'e1', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' }],
+      ),
     )
-    expect(issues).toHaveLength(1)
-    expect(issues[0]).toMatchObject({ level: 'warning', blockId: 'b' })
-  })
-
-  it('accepts an event with a nested action chain', () => {
-    const issues = inspectDocument(
-      documentWith([
-        {
-          type: 'bp_on_start',
-          id: 'a',
-          next: { block: { type: 'bp_log', id: 'b', inputs: { TEXT: { shadow: { type: 'bp_value_text' } } } } },
-        },
-      ]),
-    )
-    expect(issues).toEqual([])
-  })
-
-  it('also understands the flat block array shape', () => {
-    const flat: BlueprintDocument = {
-      ...documentWith([]),
-      blocks: { blocks: [{ type: 'bp_on_start', id: 'a' }] },
-    }
-    expect(inspectDocument(flat)).toEqual([])
-  })
-
-  it('warns about actor references that no longer exist', () => {
-    const issues = inspectDocument(
-      documentWith([
-        {
-          type: 'bp_on_start',
-          id: 'a',
-          next: { block: { type: 'bp_destroy_actor', id: 'b', fields: { ACTOR: '9' } } },
-        },
-      ]),
-      new Set([1, 2]),
-    )
-    expect(issues).toEqual([
-      expect.objectContaining({ level: 'warning', blockId: 'b', message: expect.stringContaining('#9') }),
-    ])
-  })
-
-  it('stays quiet when the referenced actor exists', () => {
-    const issues = inspectDocument(
-      documentWith([
-        {
-          type: 'bp_on_start',
-          id: 'a',
-          next: { block: { type: 'bp_destroy_actor', id: 'b', fields: { ACTOR: '2' } } },
-        },
-      ]),
-      new Set([2]),
-    )
-    expect(issues).toEqual([])
+    const issues = inspectDocument(document, { actors: new Set([1]) })
+    expect(issues).toEqual([expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('#9') })])
   })
 })

@@ -6,7 +6,7 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 
-// 蓝图（Blockly）只在需要时加载：默认的场景模式不必背 1MB 的画布代码。
+// 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
 
 // ---- 模式切换 -------------------------------------------------------------
@@ -493,6 +493,6 @@ onMounted(() => {
     </aside>
   </div>
 
-  <!-- 蓝图模式：画布盖住 3D 视口；Blockly 代码按需加载。 -->
+  <!-- 蓝图模式：画布盖住 3D 视口；节点图代码按需加载。 -->
   <BlueprintPanel v-else :scene="selectedScene" />
 </template>

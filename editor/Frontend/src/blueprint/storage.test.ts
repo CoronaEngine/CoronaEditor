@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BlueprintStore, STORAGE_KEY } from './storage'
+import type { BlueprintGraph } from './types'
 
 class MemoryStorage {
   private readonly data = new Map<string, string>()
@@ -29,13 +30,30 @@ class MemoryStorage {
   }
 }
 
-const blocks = (label: string) => ({ blocks: [{ type: 'bp_log', fields: { TEXT: label } }] })
+const node = (id: string, type = 'on_start') => ({
+  id,
+  type,
+  position: { x: 0, y: 0 },
+  fields: {},
+})
+
+const graph = (label: string): BlueprintGraph => ({
+  version: 1,
+  nodes: [{ ...node('a'), fields: { LABEL: label } }],
+  edges: [],
+})
 
 describe('BlueprintStore bridge backend', () => {
   it('uses the bridge when all four methods exist', () => {
     const bridge = {
       'blueprint.list': vi.fn(() => [{ id: 'a', name: 'A', updated_at: 1 }]),
-      'blueprint.get': vi.fn(() => ({ id: 'a', name: 'A', scene: 3, updated_at: 1, blocks: { blocks: [] } })),
+      'blueprint.get': vi.fn(() => ({
+        id: 'a',
+        name: 'A',
+        scene: 3,
+        updated_at: 1,
+        graph: { version: 1, nodes: [], edges: [] },
+      })),
       'blueprint.save': vi.fn(() => 'a'),
       'blueprint.delete': vi.fn(),
     }
@@ -44,12 +62,12 @@ describe('BlueprintStore bridge backend', () => {
     expect(store.backend).toBe('bridge')
     expect(store.list(3)).toEqual([{ id: 'a', name: 'A', updated_at: 1 }])
     expect(store.get(3, 'a')?.scene).toBe(3)
-    expect(store.save(3, null, { name: 'A', blocks: {} })).toBe('a')
+    expect(store.save(3, null, { name: 'A', graph: graph('x') })).toBe('a')
     store.remove(3, 'a')
 
     expect(bridge['blueprint.list']).toHaveBeenCalledWith(3)
     expect(bridge['blueprint.get']).toHaveBeenCalledWith(3, 'a')
-    expect(bridge['blueprint.save']).toHaveBeenCalledWith(3, null, { name: 'A', blocks: {} })
+    expect(bridge['blueprint.save']).toHaveBeenCalledWith(3, null, { name: 'A', graph: graph('x') })
     expect(bridge['blueprint.delete']).toHaveBeenCalledWith(3, 'a')
   })
 
@@ -76,14 +94,14 @@ describe('BlueprintStore local backend', () => {
     const storage = new MemoryStorage()
     const store = new BlueprintStore({ bridge: null, storage })
 
-    const id = store.save(1, null, { name: '蓝图 1', blocks: blocks('a') })
+    const id = store.save(1, null, { name: '蓝图 1', graph: graph('a') })
     expect(id).toMatch(/^bp-/)
     expect(store.list(1)).toHaveLength(1)
     expect(store.list(2)).toEqual([])
 
-    store.save(1, id, { name: '蓝图 1 改名', blocks: blocks('b') })
+    store.save(1, id, { name: '蓝图 1 改名', graph: graph('b') })
     expect(store.list(1)[0].name).toBe('蓝图 1 改名')
-    expect(store.get(1, id)?.blocks).toEqual(blocks('b'))
+    expect(store.get(1, id)?.graph).toEqual(graph('b'))
 
     store.remove(1, id)
     expect(store.list(1)).toEqual([])
@@ -92,14 +110,14 @@ describe('BlueprintStore local backend', () => {
   it('keeps two documents independent when edited alternately', () => {
     const storage = new MemoryStorage()
     const store = new BlueprintStore({ bridge: null, storage })
-    const first = store.save(1, null, { name: 'A', blocks: blocks('a') })
-    const second = store.save(1, null, { name: 'B', blocks: blocks('b') })
+    const first = store.save(1, null, { name: 'A', graph: graph('a') })
+    const second = store.save(1, null, { name: 'B', graph: graph('b') })
 
-    store.save(1, first, { name: 'A', blocks: blocks('a2') })
-    store.save(1, second, { name: 'B', blocks: blocks('b2') })
+    store.save(1, first, { name: 'A', graph: graph('a2') })
+    store.save(1, second, { name: 'B', graph: graph('b2') })
 
-    expect(store.get(1, first)?.blocks).toEqual(blocks('a2'))
-    expect(store.get(1, second)?.blocks).toEqual(blocks('b2'))
+    expect(store.get(1, first)?.graph).toEqual(graph('a2'))
+    expect(store.get(1, second)?.graph).toEqual(graph('b2'))
   })
 
   it('discards an unreadable payload and recovers on the next save', () => {
@@ -110,7 +128,7 @@ describe('BlueprintStore local backend', () => {
     expect(store.list(1)).toEqual([])
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
 
-    store.save(1, null, { name: '蓝图 1', blocks: blocks('a') })
+    store.save(1, null, { name: '蓝图 1', graph: graph('a') })
     expect(store.list(1)).toHaveLength(1)
   })
 
@@ -120,7 +138,7 @@ describe('BlueprintStore local backend', () => {
       STORAGE_KEY,
       JSON.stringify({
         '1': [
-          { id: 'a', name: 'A', scene: 1, updated_at: 1, blocks: { blocks: [] } },
+          { id: 'a', name: 'A', scene: 1, updated_at: 1, graph: { version: 1, nodes: [], edges: [] } },
           { id: 'broken', scene: 1 },
         ],
         'nope': [],
@@ -136,9 +154,9 @@ describe('BlueprintStore memory backend', () => {
     const store = new BlueprintStore({ bridge: null, storage: null })
     expect(store.backend).toBe('memory')
 
-    const id = store.save(4, null, { name: '临时', blocks: blocks('x') })
+    const id = store.save(4, null, { name: '临时', graph: graph('x') })
     expect(store.list(4)).toEqual([expect.objectContaining({ id, name: '临时' })])
-    expect(store.get(4, id)?.blocks).toEqual(blocks('x'))
+    expect(store.get(4, id)?.graph).toEqual(graph('x'))
     store.remove(4, id)
     expect(store.list(4)).toEqual([])
   })
