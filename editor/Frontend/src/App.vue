@@ -1,16 +1,42 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import CameraPanel from './components/CameraPanel.vue'
 import MaterialPanel from './components/MaterialPanel.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 
+// 蓝图（Blockly）只在需要时加载：默认的场景模式不必背 1MB 的画布代码。
+const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
+
+// ---- 模式切换 -------------------------------------------------------------
+// 模式写进 hash，file:// 下刷新或重新打开页面可以回到上次的界面。
+type ViewMode = 'scene' | 'blueprint'
+const mode = ref<ViewMode>(window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene')
+
+function setMode(next: ViewMode) {
+  if (mode.value === next) return
+  mode.value = next
+  pressed.clear()
+  dragMode = null
+  try {
+    window.history.replaceState(null, '', `#${next}`)
+  } catch {
+    // file:// 下个别宿主禁止 replaceState，退回直接改 hash。
+    window.location.hash = next
+  }
+}
+
 const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
 const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
+
+const selectedSceneName = computed(() => {
+  const scene = scenes.value.find((item) => item.id === selectedScene.value)
+  return scene ? scene.name : '未选择场景'
+})
 
 // ---- 相机视角 -------------------------------------------------------------
 // 相机自身旋转（原地 360° 看四周），不绕场景原点公转。
@@ -223,6 +249,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  // 蓝图模式下的按键属于画布，不移动相机。
+  if (mode.value !== 'scene') return
   if (isTypingTarget(event.target)) return
   const key = event.key.toLowerCase()
   if (key.length !== 1 || !'wasdqe'.includes(key)) return
@@ -239,7 +267,7 @@ function onKeyUp(event: KeyboardEvent) {
 function tickMovement(now: number) {
   const dt = lastMoveTime ? Math.min(0.1, (now - lastMoveTime) / 1000) : 0
   lastMoveTime = now
-  if (pressed.size > 0 && selectedScene.value !== null) {
+  if (mode.value === 'scene' && pressed.size > 0 && selectedScene.value !== null) {
     const { forward, right } = viewBasis()
     let ahead = 0
     let aside = 0
@@ -368,8 +396,18 @@ onMounted(() => {
   </div>
   <div v-else-if="error" class="banner">{{ error }}</div>
 
-  <!-- 透明交互层：面板之外的地方拖动 = 轨道旋转，滚轮 = 缩放。 -->
+  <header class="topbar">
+    <span class="topbar-title">Corona 编辑器</span>
+    <div class="topbar-modes">
+      <button :class="{ active: mode === 'scene' }" @click="setMode('scene')">场景</button>
+      <button :class="{ active: mode === 'blueprint' }" @click="setMode('blueprint')">蓝图</button>
+    </div>
+    <span class="topbar-scene muted">{{ selectedSceneName }}</span>
+  </header>
+
+  <!-- 透明交互层：面板之外的地方拖动 = 轨道旋转，滚轮 = 缩放。只在场景模式存在。 -->
   <div
+    v-if="mode === 'scene'"
     class="viewport"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -379,7 +417,7 @@ onMounted(() => {
     @contextmenu.prevent
   ></div>
 
-  <div class="layout">
+  <div v-if="mode === 'scene'" class="layout">
     <aside class="rail rail-left">
       <section class="panel">
         <h2>场景</h2>
@@ -454,4 +492,7 @@ onMounted(() => {
       </div>
     </aside>
   </div>
+
+  <!-- 蓝图模式：画布盖住 3D 视口；Blockly 代码按需加载。 -->
+  <BlueprintPanel v-else :scene="selectedScene" />
 </template>
