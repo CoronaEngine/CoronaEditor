@@ -1,0 +1,240 @@
+<script setup lang="ts">
+import { markRaw, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  ConnectionMode,
+  VueFlow,
+  useVueFlow,
+  type Connection,
+  type Edge,
+  type Node,
+  type NodeChange,
+  type EdgeChange,
+  type NodeTypesObject,
+} from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import { Controls } from '@vue-flow/controls'
+import { MiniMap } from '@vue-flow/minimap'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
+import '@vue-flow/minimap/dist/style.css'
+import BlueprintNode from './nodes/BlueprintNode.vue'
+import { setGraphEditListener } from '../blueprint/editEvents'
+import { nodeDefinition } from '../blueprint/nodes/definitions'
+import { CATEGORY_COLOURS } from '../blueprint/catalog'
+import {
+  canConnect,
+  createNode,
+  edgeInto,
+  fromCanvas,
+  makeCanvasEdge,
+  toCanvas,
+  type CanvasEdge,
+  type CanvasNode,
+} from '../blueprint/nodes/graph'
+import { createId } from '../blueprint/ids'
+import type { BlueprintGraph } from '../blueprint/types'
+
+const props = defineProps<{ graph: BlueprintGraph }>()
+const emit = defineEmits<{ (e: 'change', graph: BlueprintGraph): void }>()
+
+const initial = toCanvas(props.graph)
+// Vue Flow 的 Node/Edge 泛型嵌套很深，在边界上用宽松类型，图本身的形状由 CanvasNode/CanvasEdge 保证。
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const nodes = ref<any[]>(initial.nodes)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const edges = ref<any[]>(initial.edges)
+const nodeTypes = { blueprint: markRaw(BlueprintNode) } as unknown as NodeTypesObject
+const canvas = ref<HTMLDivElement | null>(null)
+const ready = ref(false)
+const hint = ref<string | null>(null)
+
+const { fitView, screenToFlowCoordinate, onInit } = useVueFlow()
+
+let emitTimer: number | null = null
+let hintTimer: number | null = null
+
+function currentGraph(): BlueprintGraph {
+  return fromCanvas(nodes.value as unknown as CanvasNode[], edges.value as unknown as CanvasEdge[])
+}
+
+function emitChange(): void {
+  if (!ready.value) return
+  if (emitTimer !== null) window.clearTimeout(emitTimer)
+  emitTimer = window.setTimeout(() => {
+    emitTimer = null
+    emit('change', currentGraph())
+  }, 150)
+}
+
+function lostHint(message: string): void {
+  hint.value = message
+  if (hintTimer !== null) window.clearTimeout(hintTimer)
+  hintTimer = window.setTimeout(() => {
+    hintTimer = null
+    hint.value = null
+  }, 2400)
+}
+
+// 节点里的下拉/输入框改动后通过模块级监听器回到这里。
+onMounted(() => setGraphEditListener(emitChange))
+onBeforeUnmount(() => setGraphEditListener(null))
+
+function nodeColour(node: Node): string {
+  const data = node.data as { nodeType?: string } | undefined
+  const definition = data?.nodeType ? nodeDefinition(data.nodeType) : null
+  if (!definition) return '#6b7280'
+  return (CATEGORY_COLOURS as Record<string, string>)[definition.category] ?? '#6b7280'
+}
+
+function isValidConnection(connection: Connection): boolean {
+  const check = canConnect(
+    currentGraph(),
+    { nodeId: connection.source, portId: connection.sourceHandle ?? '' },
+    { nodeId: connection.target, portId: connection.targetHandle ?? '' },
+  )
+  return check.ok
+}
+
+function onConnect(connection: Connection): void {
+  const graph = currentGraph()
+  const target = { nodeId: connection.target, portId: connection.targetHandle ?? '' }
+  const check = canConnect(
+    graph,
+    { nodeId: connection.source, portId: connection.sourceHandle ?? '' },
+    target,
+  )
+  if (!check.ok) {
+    lostHint(check.reason ?? '无法连接')
+    return
+  }
+  // 输入端口只保留一条线：新连接替换旧连接。
+  const existing = edgeInto(graph, target)
+  if (existing) {
+    const current = edges.value as unknown as Array<{ id: string }>
+    edges.value = current.filter((item) => item.id !== existing.id) as unknown as Edge[]
+  }
+
+  const edge = {
+    id: createId('e'),
+    source: connection.source,
+    sourcePort: connection.sourceHandle ?? '',
+    target: connection.target,
+    targetPort: connection.targetHandle ?? '',
+  }
+  edges.value = [...edges.value, makeCanvasEdge(graph, edge) as unknown as Edge]
+  emitChange()
+}
+
+function onNodesChange(changes: NodeChange[]): void {
+  if (!ready.value) return
+  const relevant = changes.some(
+    (change) =>
+      change.type === 'add' ||
+      change.type === 'remove' ||
+      (change.type === 'position' && change.dragging === false),
+  )
+  if (relevant) emitChange()
+}
+
+function onEdgesChange(changes: EdgeChange[]): void {
+  if (!ready.value) return
+  const relevant = changes.some((change) => change.type === 'add' || change.type === 'remove')
+  if (relevant) emitChange()
+}
+
+function addNode(type: string, position: { x: number; y: number }): void {
+  const node = createNode(type, position)
+  if (!node) return
+  nodes.value = [
+    ...nodes.value,
+    {
+      id: node.id,
+      type: 'blueprint',
+      position: node.position,
+      data: { nodeType: node.type, fields: node.fields },
+    } as unknown as Node,
+  ]
+  emitChange()
+}
+
+/** 节点库点击：放到画布中央（按当前视角换算坐标）。 */
+function addNodeAtCenter(type: string): void {
+  const rect = canvas.value?.getBoundingClientRect()
+  if (!rect) {
+    addNode(type, { x: 80, y: 80 })
+    return
+  }
+  const position = screenToFlowCoordinate({
+    x: rect.left + rect.width / 2 + ((nodes.value.length * 24) % 160) - 80,
+    y: rect.top + rect.height / 2 + ((nodes.value.length * 18) % 120) - 60,
+  })
+  addNode(type, position)
+}
+
+function onDragOver(event: DragEvent): void {
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDrop(event: DragEvent): void {
+  event.preventDefault()
+  const type =
+    event.dataTransfer?.getData('application/corona-node') ||
+    event.dataTransfer?.getData('text/plain')
+  if (!type) return
+  addNode(type, screenToFlowCoordinate({ x: event.clientX, y: event.clientY }))
+}
+
+onInit(() => {
+  ready.value = true
+  nextTick(() => {
+    fitView({ padding: 0.2, maxZoom: 1.1 })
+  })
+})
+
+function serialize(): BlueprintGraph {
+  return currentGraph()
+}
+
+function resetView(): void {
+  fitView({ padding: 0.2, maxZoom: 1.1 })
+}
+
+defineExpose({ serialize, addNodeAtCenter, resetView })
+</script>
+
+<template>
+  <div ref="canvas" class="node-canvas" @dragover="onDragOver" @drop="onDrop">
+    <VueFlow
+      v-model:nodes="nodes"
+      v-model:edges="edges"
+      :node-types="nodeTypes"
+      :connection-mode="ConnectionMode.Strict"
+      :is-valid-connection="isValidConnection"
+      :delete-key-code="['Delete', 'Backspace']"
+      :snap-to-grid="true"
+      :snap-grid="[16, 16]"
+      :fit-view-on-init="false"
+      :min-zoom="0.2"
+      :max-zoom="2"
+      :zoom-on-double-click="false"
+      @connect="onConnect"
+      @nodes-change="onNodesChange"
+      @edges-change="onEdgesChange"
+    >
+      <template #node-blueprint="nodeProps">
+        <BlueprintNode v-bind="nodeProps" />
+      </template>
+
+      <Background :gap="20" :size="1" pattern-color="#33373d" />
+      <MiniMap pannable zoomable :node-color="nodeColour" />
+      <Controls />
+    </VueFlow>
+
+    <p v-if="hint" class="node-canvas-hint">{{ hint }}</p>
+    <p v-if="nodes.length === 0" class="node-canvas-empty muted">
+      从左侧节点库拖入或点击节点开始
+    </p>
+  </div>
+</template>

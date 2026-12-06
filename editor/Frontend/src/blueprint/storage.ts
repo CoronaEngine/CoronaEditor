@@ -1,11 +1,8 @@
-import { createId, sanitizeDocument, sanitizeSummary } from './documents'
-import type {
-  BlueprintDocument,
-  BlueprintSummary,
-  StorageBackend,
-} from './types'
+import { createId } from './ids'
+import { sanitizeDocument, sanitizeSummary } from './documents'
+import type { BlueprintDocument, BlueprintGraph, BlueprintSummary, StorageBackend } from './types'
 
-export const STORAGE_KEY = 'corona.blueprints.v1'
+export const STORAGE_KEY = 'corona.blueprints.v2'
 
 const BRIDGE_METHODS = [
   'blueprint.list',
@@ -16,7 +13,7 @@ const BRIDGE_METHODS = [
 
 type BridgeFunction = (...args: unknown[]) => unknown
 type Bridge = Record<string, unknown>
-type SavedDocument = { name: string; blocks: Record<string, unknown> }
+type SavedDocument = { name: string; graph: BlueprintGraph }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -86,8 +83,7 @@ export class BlueprintStore {
   get(scene: number, id: string): BlueprintDocument | null {
     if (this.backend === 'bridge') {
       const call = bridgeMethod(this.bridge!, 'blueprint.get')!
-      const raw = call(scene, id)
-      return sanitizeDocument(raw)
+      return sanitizeDocument(call(scene, id))
     }
     return (this.readAll()[scene] ?? []).find((document) => document.id === id) ?? null
   }
@@ -96,19 +92,19 @@ export class BlueprintStore {
   save(scene: number, id: string | null, document: SavedDocument): string {
     if (this.backend === 'bridge') {
       const call = bridgeMethod(this.bridge!, 'blueprint.save')!
-      const saved = call(scene, id, { name: document.name, blocks: document.blocks })
+      const saved = call(scene, id, { name: document.name, graph: document.graph })
       return typeof saved === 'string' && saved.length > 0 ? saved : (id ?? '')
     }
 
     const all = this.readAll()
     const documents = all[scene] ?? []
-    const targetId = id ?? createId()
+    const targetId = id ?? createId('bp')
     const record: BlueprintDocument = {
       id: targetId,
       name: document.name,
       scene,
       updated_at: Date.now(),
-      blocks: document.blocks,
+      graph: document.graph,
     }
     const index = documents.findIndex((item) => item.id === targetId)
     if (index >= 0) documents[index] = record

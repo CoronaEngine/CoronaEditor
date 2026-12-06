@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import BlueprintCanvas from './BlueprintCanvas.vue'
-import { setSceneSource } from '../blueprint/blocks'
-import { createDocument as makeDocument, inspectDocument, normalizeBlocks } from '../blueprint/documents'
+import NodeCanvas from './NodeCanvas.vue'
+import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
+import { createDocument as makeDocument, inspectDocument, normalizeImportedGraph } from '../blueprint/documents'
+import { emptyGraph } from '../blueprint/nodes/graph'
+import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
+import { setSceneActors, setSceneCameras } from '../blueprint/sceneOptions'
 import { BlueprintStore } from '../blueprint/storage'
 import type {
-  ActorOption,
-  BlockingIssue,
   BlueprintDocument,
+  BlueprintGraph,
   BlueprintSummary,
+  BlockingIssue,
 } from '../blueprint/types'
 import { corona } from '../corona'
 
@@ -24,7 +27,8 @@ const savedAt = ref<number | null>(null)
 const canvasKey = ref(0)
 const confirmDelete = ref<string | null>(null)
 const knownActors = ref<Set<number>>(new Set())
-const canvas = ref<InstanceType<typeof BlueprintCanvas> | null>(null)
+const knownCameras = ref<Set<number>>(new Set())
+const canvas = ref<InstanceType<typeof NodeCanvas> | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
 
 let saveTimer: number | null = null
@@ -34,6 +38,16 @@ const backendLabel = computed(() => {
   if (store.backend === 'local') return '浏览器本地存储（引擎接口未接）'
   return '仅本次会话（localStorage 不可用）'
 })
+
+/** 节点库：按分类分组。 */
+const palette = computed(() =>
+  CATEGORY_ORDER.map((category) => ({
+    category,
+    label: CATEGORY_LABELS[category],
+    colour: CATEGORY_COLOURS[category],
+    nodes: NODE_DEFINITIONS.filter((definition) => definition.category === category),
+  })).filter((group) => group.nodes.length > 0),
+)
 
 function describe(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
@@ -51,33 +65,39 @@ function timeLabel(timestamp: number): string {
   }
 }
 
-/** 对象下拉的数据源：当前场景的 actor 与相机。 */
+function inspect(): void {
+  if (!current.value) return
+  issues.value = inspectDocument(current.value, {
+    actors: knownActors.value,
+    cameras: knownCameras.value,
+  })
+}
+
+/** 对象/相机下拉的数据源：当前场景里的对象与相机。 */
 function loadActors(): void {
   const scene = props.scene
   if (scene === null) {
-    setSceneSource('actor', () => [])
-    setSceneSource('camera', () => [])
+    setSceneActors([])
+    setSceneCameras([])
     knownActors.value = new Set()
+    knownCameras.value = new Set()
     return
   }
   try {
-    const actors: ActorOption[] = corona
-      .listActors(scene)
-      .map((actor) => ({ id: actor.id, name: actor.name }))
-    const cameras: ActorOption[] = corona.listCameras(scene).map((camera) => ({
-      id: camera.id,
-      name: `相机 #${camera.id}`,
-    }))
+    const actors = corona.listActors(scene).map((actor) => ({ id: actor.id, name: actor.name }))
+    const cameras = corona.listCameras(scene).map((camera) => ({ id: camera.id }))
+    setSceneActors(actors)
+    setSceneCameras(cameras)
     knownActors.value = new Set(actors.map((actor) => actor.id))
-    setSceneSource('actor', () => actors)
-    setSceneSource('camera', () => cameras)
+    knownCameras.value = new Set(cameras.map((camera) => camera.id))
   } catch {
     // 桥接未注入或场景刚被删除：下拉退回「没有对象」，不阻塞画布。
+    setSceneActors([])
+    setSceneCameras([])
     knownActors.value = new Set()
-    setSceneSource('actor', () => [])
-    setSceneSource('camera', () => [])
+    knownCameras.value = new Set()
   }
-  canvas.value?.refreshFields()
+  inspect()
 }
 
 function clearSaveTimer(): void {
@@ -96,11 +116,11 @@ function captureCanvas(): void {
   const instance = canvas.value
   if (!document || !instance) return
   try {
-    const blocks = instance.serialize()
-    if (JSON.stringify(blocks) === JSON.stringify(document.blocks)) return
-    document.blocks = blocks
+    const graph = instance.serialize()
+    if (JSON.stringify(graph) === JSON.stringify(document.graph)) return
+    document.graph = graph
     dirty.value = true
-    issues.value = inspectDocument(document, knownActors.value)
+    inspect()
   } catch {
     // 画布正在销毁时读不到内容，保留文档里已有的状态。
   }
@@ -112,7 +132,7 @@ function saveToScene(scene: number): void {
   clearSaveTimer()
   try {
     error.value = null
-    store.save(scene, document.id, { name: document.name, blocks: document.blocks })
+    store.save(scene, document.id, { name: document.name, graph: document.graph })
     document.updated_at = Date.now()
     savedAt.value = document.updated_at
     dirty.value = false
@@ -169,8 +189,8 @@ function selectDocument(id: string, options: { discard?: boolean } = {}): void {
   current.value = document
   dirty.value = false
   savedAt.value = document.updated_at
-  issues.value = inspectDocument(document, knownActors.value)
-  // 强制重建画布，把载入的积木画到新工作区上。
+  inspect()
+  // 强制重建画布，把载入的图放到新的工作区上。
   canvasKey.value += 1
 }
 
@@ -213,19 +233,19 @@ function createNew(): void {
   try {
     error.value = null
     const document = makeDocument(scene, documents.value)
-    store.save(scene, document.id, { name: document.name, blocks: document.blocks })
+    store.save(scene, document.id, { name: document.name, graph: document.graph })
     reload(document.id)
   } catch (reason) {
     error.value = describe(reason)
   }
 }
 
-function onCanvasChange(blocks: Record<string, unknown>): void {
+function onCanvasChange(graph: BlueprintGraph): void {
   const document = current.value
   if (!document) return
-  document.blocks = blocks
+  document.graph = graph
   dirty.value = true
-  issues.value = inspectDocument(document, knownActors.value)
+  inspect()
   scheduleSave()
 }
 
@@ -244,16 +264,15 @@ function reloadCurrent(): void {
 function clearCanvas(): void {
   const document = current.value
   if (!document) return
-  document.blocks = { blocks: { languageVersion: 0, blocks: [] } }
+  document.graph = emptyGraph()
   dirty.value = true
-  issues.value = inspectDocument(document, knownActors.value)
+  inspect()
   canvasKey.value += 1
   saveNow()
 }
 
 function runCheck(): void {
-  if (!current.value) return
-  issues.value = inspectDocument(current.value, knownActors.value)
+  inspect()
 }
 
 function requestDelete(id: string): void {
@@ -281,21 +300,17 @@ function exportJson(): void {
   const document = current.value
   if (!document) return
   const payload = {
-    format: 'corona.blueprint.v1',
+    format: 'corona.blueprint.v2',
     name: document.name,
-    blocks: document.blocks,
+    graph: document.graph,
   }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
-  const anchor = document_create('a')
+  const anchor = window.document.createElement('a')
   anchor.href = url
   anchor.download = `${document.name}.blueprint.json`
   anchor.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-function document_create(tag: string): HTMLAnchorElement {
-  return window.document.createElement(tag) as HTMLAnchorElement
 }
 
 function onImport(event: Event): void {
@@ -307,16 +322,16 @@ function onImport(event: Event): void {
     .text()
     .then((text) => {
       const parsed: unknown = JSON.parse(text)
+      const graph = normalizeImportedGraph(parsed)
+      if (!graph) throw new Error('文件里没有可用的节点图数据')
       const payload = isRecord(parsed) ? parsed : {}
-      const blocks = normalizeBlocks(isRecord(payload.blocks) ? payload.blocks : parsed)
-      if (!blocks) throw new Error('文件里没有可用的积木数据')
       const baseName = typeof payload.name === 'string' && payload.name.length > 0
         ? `${payload.name}（导入）`
         : undefined
       captureCanvas()
       flush()
       const document = makeDocument(scene, documents.value)
-      store.save(scene, document.id, { name: baseName ?? document.name, blocks })
+      store.save(scene, document.id, { name: baseName ?? document.name, graph })
       reload(document.id)
     })
     .catch((reason) => {
@@ -325,6 +340,17 @@ function onImport(event: Event): void {
     .finally(() => {
       input.value = ''
     })
+}
+
+function onPaletteDragStart(event: DragEvent, type: string): void {
+  if (!event.dataTransfer) return
+  event.dataTransfer.setData('application/corona-node', type)
+  event.dataTransfer.setData('text/plain', type)
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
+function addPaletteNode(type: string): void {
+  canvas.value?.addNodeAtCenter(type)
 }
 
 onMounted(() => reload())
@@ -368,6 +394,26 @@ watch(
           {{ scene === null ? '先在左侧选择一个场景' : '这个场景还没有蓝图' }}
         </p>
       </div>
+
+      <div class="blueprint-palette">
+        <h3>节点库</h3>
+        <div v-for="group in palette" :key="group.category" class="palette-group">
+          <p class="palette-title" :style="{ color: group.colour }">{{ group.label }}</p>
+          <button
+            v-for="node in group.nodes"
+            :key="node.type"
+            class="palette-item"
+            :title="node.tooltip ?? node.label"
+            draggable="true"
+            @dragstart="onPaletteDragStart($event, node.type)"
+            @click="addPaletteNode(node.type)"
+          >
+            <span class="palette-dot" :style="{ background: group.colour }"></span>
+            {{ node.label }}
+          </button>
+        </div>
+      </div>
+
       <p class="blueprint-backend muted">存储：{{ backendLabel }}</p>
     </aside>
 
@@ -383,6 +429,7 @@ watch(
           <button class="primary" :disabled="!dirty" @click="saveNow">保存</button>
           <button @click="reloadCurrent">重新载入</button>
           <button @click="clearCanvas">清空</button>
+          <button @click="canvas?.resetView()">整理视图</button>
           <button @click="exportJson">导出</button>
           <button @click="importInput?.click()">导入</button>
           <span class="muted blueprint-state">
@@ -402,10 +449,10 @@ watch(
       </div>
 
       <div v-if="current" class="blueprint-canvas">
-        <BlueprintCanvas
+        <NodeCanvas
           ref="canvas"
           :key="canvasKey"
-          :blocks="current.blocks"
+          :graph="current.graph"
           @change="onCanvasChange"
         />
       </div>
@@ -436,7 +483,15 @@ watch(
       <section class="blueprint-section">
         <h3>对象列表</h3>
         <button class="small" @click="loadActors">刷新对象</button>
-        <p class="muted">动作积木的对象下拉来自当前场景；场景里新增对象后点一次刷新。</p>
+        <p class="muted">节点里的对象/相机下拉来自当前场景；场景里新增对象后点一次刷新。</p>
+      </section>
+
+      <section class="blueprint-section">
+        <h3>操作提示</h3>
+        <p class="muted">
+          从左侧拖入节点；拖动节点右/左侧圆点拉线。白色线是执行流，彩色线传数据。
+          Delete 删除选中节点；滚轮缩放，拖动空白处平移。
+        </p>
       </section>
 
       <p v-if="error" class="blueprint-error">{{ error }}</p>

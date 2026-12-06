@@ -11,7 +11,10 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "blockly": "13.5.0",
+    "@vue-flow/background": "^1.3.0",
+    "@vue-flow/controls": "^1.1.0",
+    "@vue-flow/core": "^1.48.0",
+    "@vue-flow/minimap": "^1.5.0",
     "vue": "^3.5.0"
   },
   "devDependencies": {

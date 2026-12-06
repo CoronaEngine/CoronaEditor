@@ -316,9 +316,60 @@ input[type='number'] {
 }
 
 .blueprint-list {
-  flex: 1;
+  flex: 0 0 auto;
+  max-height: 36%;
   overflow: auto;
   padding: 6px;
+}
+
+/* 节点库：按分类列出可拖入的节点。 */
+.blueprint-palette {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.blueprint-palette h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.palette-group {
+  margin-bottom: 8px;
+}
+
+.palette-title {
+  margin: 6px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 2px 0;
+  padding: 3px 6px;
+  text-align: left;
+  font-size: 12px;
+  background: #262a30;
+}
+
+.palette-item:hover {
+  border-color: var(--accent);
+}
+
+.palette-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
 }
 
 .blueprint-row {
@@ -392,9 +443,243 @@ input[type='number'] {
   min-height: 0;
 }
 
-.blockly-host {
+/* ---- 节点图画布 ------------------------------------------------------- */
+.node-canvas {
   position: absolute;
   inset: 0;
+}
+
+.node-canvas .vue-flow {
+  background: #1e2126;
+}
+
+.node-canvas-hint {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: #4a2b2b;
+  color: #ffc9c9;
+  font-size: 12px;
+}
+
+.node-canvas-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  pointer-events: none;
+}
+
+/* Vue Flow 自带控件换成深色。 */
+.node-canvas .vue-flow__controls {
+  box-shadow: none;
+}
+
+.node-canvas .vue-flow__controls-button {
+  background: #23262b;
+  border-bottom: 1px solid #33373d;
+  fill: #d7dae0;
+}
+
+.node-canvas .vue-flow__controls-button:hover {
+  background: #2c3138;
+}
+
+.node-canvas .vue-flow__minimap {
+  background: #1b1d21;
+  border: 1px solid #33373d;
+}
+
+.node-canvas .vue-flow__minimap-mask {
+  fill: rgba(27, 29, 33, 0.55);
+}
+
+.node-canvas .vue-flow__edge.selected .vue-flow__edge-path {
+  stroke: #4c8dff !important;
+}
+
+.node-canvas .vue-flow__attribution {
+  display: none;
+}
+
+/* ---- 节点外观 --------------------------------------------------------- */
+.bp-node {
+  min-width: 190px;
+  border: 1px solid #3a3f47;
+  border-radius: 6px;
+  background: #23262b;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.bp-node.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 4px 16px rgba(76, 141, 255, 0.25);
+}
+
+.bp-node-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #33373d;
+  border-radius: 6px 6px 0 0;
+  background: color-mix(in srgb, var(--bp-colour) 24%, #23262b);
+}
+
+.bp-node-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bp-colour);
+}
+
+.bp-node-title {
+  font-weight: 600;
+}
+
+.bp-node-body {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.bp-node-column {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bp-node-inputs {
+  flex: 1;
+}
+
+.bp-node-outputs {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.bp-port {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 10px;
+  --port-colour: #a3a3a3;
+}
+
+.bp-node-outputs .bp-port {
+  justify-content: flex-end;
+}
+
+.bp-port-exec {
+  --port-colour: #e5e7eb;
+}
+
+.bp-port-number {
+  --port-colour: #22d3ee;
+}
+
+.bp-port-text {
+  --port-colour: #f472b6;
+}
+
+.bp-port-boolean {
+  --port-colour: #a3e635;
+}
+
+.bp-port-exec .bp-port-label {
+  font-weight: 600;
+}
+
+.bp-port-label {
+  color: #b9bec7;
+  white-space: nowrap;
+}
+
+.bp-node-outputs .bp-port-label {
+  color: var(--text);
+}
+
+.bp-literal {
+  width: 62px;
+  padding: 1px 4px;
+  border: 1px solid #3a3f47;
+  border-radius: 3px;
+  background: #1b1d21;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.bp-node-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid #33373d;
+}
+
+.bp-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bp-field-label {
+  min-width: 32px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.bp-field select,
+.bp-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid #3a3f47;
+  border-radius: 3px;
+  background: #1b1d21;
+  color: var(--text);
+  font-size: 11px;
+}
+
+/* 端口圆点：按类型着色，执行口是方块。 */
+.bp-node .bp-port .vue-flow__handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 1px solid #14161a;
+  background: var(--port-colour);
+}
+
+.bp-node .bp-port-exec .vue-flow__handle {
+  border-radius: 2px;
+}
+
+.bp-node .bp-port:not(.bp-port-exec) .vue-flow__handle {
+  border-radius: 50%;
+}
+
+.bp-node .bp-port .vue-flow__handle-left {
+  left: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.bp-node .bp-port .vue-flow__handle-right {
+  right: -5px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .blueprint-empty {
