@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NodeCanvas from './NodeCanvas.vue'
+import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
+import { compileGraph } from '../blueprint/compiler/codegen'
+import type { CompiledScript } from '../blueprint/compiler/types'
 import { createDocument as makeDocument, inspectDocument, normalizeImportedGraph } from '../blueprint/documents'
 import { emptyGraph } from '../blueprint/nodes/graph'
 import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
@@ -30,6 +33,8 @@ const knownActors = ref<Set<number>>(new Set())
 const knownCameras = ref<Set<number>>(new Set())
 const canvas = ref<InstanceType<typeof NodeCanvas> | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
+const compiled = ref<CompiledScript | null>(null)
+const compiledStale = ref(false)
 
 let saveTimer: number | null = null
 
@@ -37,6 +42,14 @@ const backendLabel = computed(() => {
   if (store.backend === 'bridge') return '引擎桥接（blueprint.*）'
   if (store.backend === 'local') return '浏览器本地存储（引擎接口未接）'
   return '仅本次会话（localStorage 不可用）'
+})
+
+const compileSummary = computed(() => {
+  if (!compiled.value) return '未编译'
+  const errors = compiled.value.diagnostics.filter((item) => item.severity === 'error').length
+  if (errors > 0) return `${errors} 个错误`
+  const warnings = compiled.value.diagnostics.filter((item) => item.severity === 'warning').length
+  return warnings > 0 ? `通过（${warnings} 个警告）` : '通过'
 })
 
 /** 节点库：按分类分组。 */
@@ -189,6 +202,8 @@ function selectDocument(id: string, options: { discard?: boolean } = {}): void {
   current.value = document
   dirty.value = false
   savedAt.value = document.updated_at
+  compiled.value = null
+  compiledStale.value = false
   inspect()
   // 强制重建画布，把载入的图放到新的工作区上。
   canvasKey.value += 1
@@ -245,6 +260,7 @@ function onCanvasChange(graph: BlueprintGraph): void {
   if (!document) return
   document.graph = graph
   dirty.value = true
+  if (compiled.value) compiledStale.value = true
   inspect()
   scheduleSave()
 }
@@ -252,7 +268,26 @@ function onCanvasChange(graph: BlueprintGraph): void {
 function renameCurrent(): void {
   if (!current.value) return
   dirty.value = true
+  if (compiled.value) compiledStale.value = true
   scheduleSave()
+}
+
+function compilePreview(): void {
+  const document = current.value
+  if (!document) return
+  try {
+    error.value = null
+    compiled.value = compileGraph(document.graph, { id: document.id, name: document.name })
+    compiledStale.value = false
+  } catch (reason) {
+    error.value = `编译失败：${describe(reason)}`
+  }
+}
+
+function focusNode(nodeId: string): void {
+  // 诊断跳转后收起代码面板，让用户直接看到被定位的节点。
+  compiled.value = null
+  canvas.value?.focusNode(nodeId)
 }
 
 function reloadCurrent(): void {
@@ -266,6 +301,7 @@ function clearCanvas(): void {
   if (!document) return
   document.graph = emptyGraph()
   dirty.value = true
+  if (compiled.value) compiledStale.value = true
   inspect()
   canvasKey.value += 1
   saveNow()
@@ -430,6 +466,7 @@ watch(
           <button @click="reloadCurrent">重新载入</button>
           <button @click="clearCanvas">清空</button>
           <button @click="canvas?.resetView()">整理视图</button>
+          <button @click="compilePreview">编译预览</button>
           <button @click="exportJson">导出</button>
           <button @click="importInput?.click()">导入</button>
           <span class="muted blueprint-state">
@@ -457,6 +494,15 @@ watch(
         />
       </div>
       <div v-else class="blueprint-empty muted">选择或新建一份蓝图</div>
+
+      <CodePreview
+        v-if="compiled"
+        :compiled="compiled"
+        :title="current?.name ?? 'blueprint'"
+        :stale="compiledStale"
+        @close="compiled = null"
+        @focus-node="focusNode"
+      />
     </main>
 
     <aside class="blueprint-rail blueprint-rail-right">
@@ -467,6 +513,15 @@ watch(
           <button @click="confirmDelete = null">取消</button>
         </div>
       </div>
+
+      <section class="blueprint-section">
+        <h3>生成脚本</h3>
+        <button class="small" :disabled="!current" @click="compilePreview">编译预览</button>
+        <p v-if="compiled" class="muted">
+          Python：{{ compileSummary }} · {{ compiled.handlerCount }} 个处理函数
+        </p>
+        <p v-else class="muted">编译后可以查看生成的 Python；错误会标到具体节点。</p>
+      </section>
 
       <section class="blueprint-section">
         <h3>结构检查</h3>

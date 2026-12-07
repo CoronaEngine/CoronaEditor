@@ -88,11 +88,19 @@ export function sanitizeGraph(raw: unknown): BlueprintGraph | null {
   for (const item of raw.edges) {
     const edge = sanitizeEdge(item, byId)
     if (!edge || edgeIds.has(edge.id)) continue
-    // 同一个输入端口只保留一条数据线；执行输入同理。
+    // 同一个输入端口只保留一条线；执行输出也只能接一条线。
     const occupied = edges.some(
       (existing) => existing.target === edge.target && existing.targetPort === edge.targetPort,
     )
     if (occupied) continue
+    const sourceNode = byId.get(edge.source)
+    const sourcePort = sourceNode ? nodePort(sourceNode.type, edge.sourcePort, 'output') : null
+    if (sourcePort?.type === 'exec') {
+      const exits = edges.some(
+        (existing) => existing.source === edge.source && existing.sourcePort === edge.sourcePort,
+      )
+      if (exits) continue
+    }
     edges.push(edge)
     edgeIds.add(edge.id)
   }

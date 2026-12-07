@@ -107,6 +107,10 @@ export function canConnect(
     if (from.type !== 'exec' || to.type !== 'exec') {
       return { ok: false, reason: '执行端口只能接执行端口' }
     }
+    const exits = graph.edges.some(
+      (edge) => edge.source === source.nodeId && edge.sourcePort === source.portId,
+    )
+    if (exits) return { ok: false, reason: '执行输出只能接一条线，先断开原来的' }
     return { ok: true }
   }
 

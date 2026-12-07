@@ -74,6 +74,16 @@ describe('canConnect', () => {
     const linked = makeGraph(graph.nodes, [edge('e1', 'c', 'value', 'e', 'A')])
     expect(canConnect(linked, { nodeId: 'c', portId: 'value' }, { nodeId: 'e', portId: 'A' }).ok).toBe(false)
   })
+  it('rejects a second edge from the same exec output', () => {
+    const linked = makeGraph(
+      [makeNode('on_start', 'a'), makeNode('log', 'b'), makeNode('log', 'c')],
+      [edge('e1', 'a', 'then', 'b', 'exec')],
+    )
+    expect(canConnect(linked, { nodeId: 'a', portId: 'then' }, { nodeId: 'c', portId: 'exec' })).toEqual({
+      ok: false,
+      reason: expect.stringContaining('一条线'),
+    })
+  })
 })
 
 describe('edgeInto', () => {

@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   color-scheme: dark;
   --bg: #1b1d21;
   --panel: #23262b;
@@ -273,7 +273,8 @@ input[type='number'] {
 /* ---- 蓝图模式 --------------------------------------------------------- */
 .blueprint {
   position: fixed;
-  inset: 36px 0 0;
+  /* 顶栏 36px + 项目条 30px；蓝图模式与场景模式同一条分界线。 */
+  inset: 66px 0 0;
   z-index: 2;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr) 268px;
@@ -409,6 +410,7 @@ input[type='number'] {
 }
 
 .blueprint-main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -768,5 +770,124 @@ button.danger {
   color: #ffd7d7;
   background: #7f2b2b;
   border-color: #a33a3a;
+}
+
+/* ---- 生成代码预览 ----------------------------------------------------- */
+.code-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: #1b1d21;
+}
+
+.code-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.code-preview-title {
+  font-weight: 600;
+}
+
+.code-preview-stale {
+  color: #f0c46a;
+  font-size: 12px;
+}
+
+.code-preview-spacer {
+  margin-left: auto;
+}
+
+.code-preview-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  min-height: 0;
+}
+
+.code-preview-code {
+  overflow: auto;
+  padding: 8px 0;
+  background: #141619;
+}
+
+.code-preview-code ol {
+  margin: 0;
+  padding: 0 12px 0 60px;
+  counter-reset: line;
+  list-style: none;
+}
+
+.code-preview-code li {
+  position: relative;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  color: #d7dae0;
+}
+
+.code-preview-code li::before {
+  counter-increment: line;
+  content: counter(line);
+  position: absolute;
+  left: -48px;
+  width: 40px;
+  text-align: right;
+  color: #5b616b;
+}
+
+.code-preview-issues {
+  overflow: auto;
+  padding: 10px 12px;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.code-preview-issues h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.code-issue {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.code-issue:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.code-issue:disabled {
+  cursor: default;
+}
+
+.code-issue-level {
+  margin-right: 4px;
+  font-weight: 600;
+}
+
+.issue-error .code-issue-level {
+  color: #ff9b9b;
+}
+
+.issue-warning .code-issue-level {
+  color: #f0c46a;
 }
 
