@@ -1,264 +1,507 @@
-<script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { useDockStore } from '@/stores/dockStore.js';
-import NativeDockLayout from '@/components/dock/NativeDockLayout.vue';
-import CabbageGuidanceOverlay from '@/components/ui/CabbageGuidanceOverlay.vue';
-import { editorApi } from '@/api/editorApi.js';
-import { appService } from '@/services/appService.js';
-import { getWebMessages } from '@/api/webMessages.js';
-import { getWebDocumentIdentity } from '@/api/webDocument.js';
-import { WINDOW_SESSION_POLICY_EVENT } from '@/services/windowSessionState.js';
-import { LAUNCHER_ROUTES, normalizeProjectPath, editorUiAllowed, worldModeService, worldModeState } from '@/services/worldModeService.js';
-import lanchat from '@/stores/lanchat.js';
-import { cancelPendingProjectOpen } from '@/services/projectLauncherService.js';
-import { notifyWorldError } from '@/services/worldSessionLifecycle.js';
-import { coronaEventBus } from '@/utils/eventBus.js';
-import { subscribeProjectChanged } from '@/services/projectMessages.js';
-import { createViewLifetime } from '@/utils/viewLifetime.js';
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import AssetPanel from './components/AssetPanel.vue'
+import CameraPanel from './components/CameraPanel.vue'
+import MaterialPanel from './components/MaterialPanel.vue'
+import ProjectBar from './components/ProjectBar.vue'
+import PropertiesPanel from './components/PropertiesPanel.vue'
+import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 
-const route = useRoute();
-const router = useRouter();
-const dockStore = useDockStore();
+// 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
+const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
 
-// DockLayout 只在编辑器主页面显示，StartScreen / launcher 等不显示
-const isEditorRoute = computed(() => route.path === '/' && editorUiAllowed());
-const isLauncherRoute = computed(() => LAUNCHER_ROUTES.has(route.path));
-const preparedRevision = ref(-1);
-const windowPolicyRevision = ref(0);
-const worldReady = computed(() => worldModeState.status === 'ready'
-  && preparedRevision.value === worldModeState.revision);
-const mayRenderRoute = computed(() => isLauncherRoute.value || (worldReady.value
-  && (route.path === '/' || editorUiAllowed())));
-const documentIdentity = getWebDocumentIdentity();
-const isStandalonePanel = computed(() => documentIdentity.role === 'peer');
-function returnToLauncher() {
-  if (isEditorRoute.value && !isStandalonePanel.value) void router.replace('/StartScreen');
-}
-function closeNativePanel() { void appService.closeThisTab('').catch(error => console.error('[NativeDock] close failed', error)); }
+// ---- 模式切换 -------------------------------------------------------------
+// 模式写进 hash，file:// 下刷新或重新打开页面可以回到上次的界面。
+type ViewMode = 'scene' | 'blueprint'
+const mode = ref<ViewMode>(window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene')
 
-const viewLifetime = createViewLifetime();
-let observedProjectSession = '';
-let refreshRevision = 0;
-let preparationRevision = 0;
-let lastReadyProjectKey = '';
-
-// Only the main surface controls native windows. Standalone pages independently
-// resolve the same native metadata before mounting their panel component.
-watch(() => [worldModeState.status, worldModeState.revision, route.path, route.matched.length, windowPolicyRevision.value], async () => {
-  if (!viewLifetime.current() || !route.matched.length) return;
-  const preparation = ++preparationRevision;
-  const revision = worldModeState.revision;
-  const opening = worldModeService.opening;
-  const projectKey = normalizeProjectPath(worldModeState.projectPath);
-  const refreshingCurrentProject = worldModeState.status === 'loading'
-    && Boolean(lastReadyProjectKey) && projectKey === lastReadyProjectKey
-    && !isLauncherRoute.value;
-  if (worldModeState.status === 'ready') lastReadyProjectKey = projectKey;
-  preparedRevision.value = -1;
+function setMode(next: ViewMode) {
+  if (mode.value === next) return
+  mode.value = next
+  pressed.clear()
+  dragMode = null
   try {
-    if (!isStandalonePanel.value && typeof window.corona?.window?.suspendCameraViews === 'function') {
-      const enabled = editorUiAllowed() && !isLauncherRoute.value;
-      if (!enabled && !refreshingCurrentProject) dockStore.clearSession();
-      await appService.setEditorUiEnabled(enabled);
-    } else if (isStandalonePanel.value && typeof window.corona?.window?.suspendCameraViews === 'function') {
-      const policy = await appService.readEditorUiPolicy();
-      if (!viewLifetime.current() || preparation !== preparationRevision || revision !== worldModeState.revision) return;
-      if (!policy?.enabled) { await appService.closeThisTab(''); return; }
-    }
-    if (preparation !== preparationRevision || revision !== worldModeState.revision || !viewLifetime.current()) return;
-    if (worldModeState.status !== 'ready') return;
-    if (preparation === preparationRevision && revision === worldModeState.revision && viewLifetime.current()) preparedRevision.value = revision;
-  } catch (error) {
-    if (preparation !== preparationRevision || revision !== worldModeState.revision || !viewLifetime.current()) return;
-    if (opening) return; // The opening caller owns the failure and its single notification.
-    if (isStandalonePanel.value) { await appService.closeThisTab('').catch(() => {}); return; }
-    await router.replace('/StartScreen');
-    notifyWorldError(error, '世界界面初始化失败');
+    window.history.replaceState(null, '', `#${next}`)
+  } catch {
+    // file:// 下个别宿主禁止 replaceState，退回直接改 hash。
+    window.location.hash = next
   }
-}, { immediate: true });
+}
 
-async function refreshWorldMode(projectPath = '', force = false) {
-  if (!viewLifetime.current() || worldModeService.opening) return;
-  if (!force && worldModeState.status === 'ready' && projectPath
-    && normalizeProjectPath(projectPath) === normalizeProjectPath(worldModeState.projectPath)) return;
-  const request = ++refreshRevision;
+const scenes = ref<SceneInfo[]>([])
+const actors = ref<ActorSummary[]>([])
+const selectedScene = ref<number | null>(null)
+const selectedActor = ref<number | null>(null)
+const error = ref<string | null>(null)
+
+const selectedSceneName = computed(() => {
+  const scene = scenes.value.find((item) => item.id === selectedScene.value)
+  return scene ? scene.name : '未选择场景'
+})
+
+// ---- 相机视角 -------------------------------------------------------------
+// 相机自身旋转（原地 360° 看四周），不绕场景原点公转。
+// 右键拖动 = 转头，中键拖动 = 平移相机，滚轮 = 前后推拉，F = 聚焦选中对象。
+type Vec3 = [number, number, number]
+
+const view = {
+  position: [2.5, 1.5, -3.5] as Vec3,
+  yaw: -0.4636, // atan2(forward.x, forward.z)，与默认朝向 (-0.5, -0.25, 1) 对齐
+  pitch: -0.22,
+  fov: 60,
+}
+type DragMode = 'look' | null
+let dragMode: DragMode = null
+let lastX = 0
+let lastY = 0
+let applyPending = false
+
+// WASD 前后左右、QE 上下（按键状态由 rAF 循环消费）。
+const pressed = new Set<string>()
+const MOVE_SPEED = 3.5 // 单位/秒
+let moveFrame = 0
+let lastMoveTime = 0
+
+function activeCameraId(scene: number): number | null {
+  const cameras = corona.listCameras(scene)
+  const active = cameras.find((camera) => camera.active) ?? cameras[0]
+  return active ? active.id : null
+}
+
+function viewDirection(): Vec3 {
+  const cp = Math.cos(view.pitch)
+  return [cp * Math.sin(view.yaw), Math.sin(view.pitch), cp * Math.cos(view.yaw)]
+}
+
+function viewBasis(): { forward: Vec3; right: Vec3; up: Vec3 } {
+  const forward = viewDirection()
+  // right = forward × worldUp
+  const right: Vec3 = [-forward[2], 0, forward[0]]
+  const rightLength = Math.hypot(right[0], right[1], right[2]) || 1
+  right[0] /= rightLength
+  right[2] /= rightLength
+  // up = right × forward
+  const up: Vec3 = [
+    right[1] * forward[2] - right[2] * forward[1],
+    right[2] * forward[0] - right[0] * forward[2],
+    right[0] * forward[1] - right[1] * forward[0],
+  ]
+  return { forward, right, up }
+}
+
+function applyView() {
+  if (selectedScene.value === null) return
   try {
-    await worldModeService.resolve(projectPath, { force });
-  } catch (error) {
-    if (request !== refreshRevision || !viewLifetime.current()) return;
-    if (isStandalonePanel.value) {
-      await appService.closeThisTab('').catch(() => {});
-      return;
+    const scene = selectedScene.value
+    let camera = activeCameraId(scene)
+    if (camera === null) {
+      camera = corona.createCamera(scene, { view: { open: true, width: 1280, height: 720 } })
+      corona.setActiveCamera(scene, camera)
     }
-    await router.replace('/StartScreen');
-    notifyWorldError(error, '读取项目失败');
+    corona.setCameraPose(scene, camera, {
+      position: view.position,
+      forward: viewDirection(),
+      world_up: [0, 1, 0],
+      fov: view.fov,
+    })
+  } catch {
+    // 交互期间的瞬时错误（例如相机刚被删除）直接忽略。
   }
 }
-let gcTimer = null;
-let stopNativeCloseRequested;
-let stopProjectChanged;
-let stopWindowPolicyChanged;
 
-function isEscapeKey(event) {
-  const modifierKeys = new Set([
-    'Shift', 'Control', 'Alt', 'Meta',
-    'ShiftLeft', 'ShiftRight',
-    'ControlLeft', 'ControlRight',
-    'AltLeft', 'AltRight',
-    'MetaLeft', 'MetaRight',
-  ]);
-  if (modifierKeys.has(event.key) || modifierKeys.has(event.code)) return false;
-  return event.key === 'Escape' && (event.code === 'Escape' || event.keyCode === 27 || event.which === 27);
+function scheduleApply() {
+  if (applyPending) return
+  applyPending = true
+  requestAnimationFrame(() => {
+    applyPending = false
+    applyView()
+  })
 }
 
-function isEditableTarget(target) {
-  const tag = target?.tagName;
-  return Boolean(
-    target?.isContentEditable ||
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      tag === 'SELECT'
-  );
-}
-
-
-function isGameplayKey(event) {
-  if (event.ctrlKey || event.metaKey || event.altKey) return false;
-  const code = event.code || '';
-  return code === 'Space'
-    || code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD'
-    || code === 'ArrowUp' || code === 'ArrowDown'
-    || code === 'ArrowLeft' || code === 'ArrowRight';
-}
-
-function consumeNativeGameplayDomEvent(event) {
-  if (!window.__coronaEditorInputLocks?.has('node_graph') || isEditableTarget(event.target) || !isGameplayKey(event)) return;
-  // The native SDL event still reaches Scratch. Suppress only the mirrored DOM
-  // event so Space cannot click the still-focused run button and WASD does
-  // not trigger editor/browser shortcuts while a game is running.
-  event.preventDefault();
-  event.stopPropagation();
-}
-
-function onGlobalKeyDown(event) {
-  // F11 toggles borderless fullscreen regardless of world/editor state.
-  if ((event.key === 'F11' || event.code === 'F11') && !event.repeat) {
-    event.preventDefault();
-    appService.toggleMainWindowBorderless().catch(() => {});
-    return;
-  }
-  // The route may not be mounted yet while native mode/window preparation waits.
-  if (isEscapeKey(event) && !isStandalonePanel.value
-    && (worldModeService.opening || (!isLauncherRoute.value && !worldReady.value))) {
-    event.preventDefault();
-    event.stopPropagation();
-    cancelPendingProjectOpen();
-    void router.replace('/StartScreen');
-    return;
-  }
-  if (isLauncherRoute.value || !editorUiAllowed() || !worldReady.value) return;
-  consumeNativeGameplayDomEvent(event);
-  if (event.defaultPrevented) return;
-  if (!isEscapeKey(event)) return;
-  if (isStandalonePanel.value && route.path === '/SetUp') {
-    event.preventDefault();
-    closeNativePanel();
-    return;
-  }
-  if (!isEditorRoute.value) return;
-
-  const settingsOpen = Boolean(dockStore.panels.EditorSettings?.open);
-  if (isEditableTarget(event.target) && !settingsOpen) return;
-
-  event.preventDefault();
-  event.stopPropagation();
-  dockStore.togglePanel('EditorSettings');
-}
-
-function onGlobalKeyUp(event) {
-  if (isLauncherRoute.value || !editorUiAllowed() || !worldReady.value) return;
-  consumeNativeGameplayDomEvent(event);
-}
-
-function onLanChatEvent(payload) {
-  if (editorUiAllowed()) lanchat.handleEvent(payload);
-}
-
-async function registerLanChatEvent() {
+/** 从当前活动相机读回位姿，避免第一次拖动时视角跳变。 */
+function syncViewFromCamera(scene: number) {
   try {
-    await viewLifetime.subscribe(
-      callback => editorApi.events.onLanChatEvent(callback), onLanChatEvent, token => editorApi.off(token));
-  } catch (error) {
-    if (viewLifetime.current()) {
-      console.warn('[App] failed to subscribe to LANChat events', error);
+    const cameras = corona.listCameras(scene)
+    const active = cameras.find((camera) => camera.active) ?? cameras[0]
+    if (!active) return
+    const position = active.pose.position
+    if (position) view.position = [position[0], position[1], position[2]]
+    const forward = active.pose.forward
+    if (forward) {
+      const length = Math.hypot(forward[0], forward[1], forward[2]) || 1
+      view.yaw = Math.atan2(forward[0] / length, forward[2] / length)
+      view.pitch = Math.asin(Math.max(-1, Math.min(1, forward[1] / length)))
+    }
+    if (typeof active.pose.fov === 'number') view.fov = active.pose.fov
+  } catch {
+    // 读不到就保持当前状态。
+  }
+}
+
+/** 聚焦：把相机放到选中 actor 前方并看向它（没有选中就回到原点方向）。 */
+/** 按 pitch/yaw/roll（弧度，Rz·Ry·Rx）旋转一个向量。 */
+function rotateVec(value: Vec3, rotation: { pitch?: number; yaw?: number; roll?: number }): Vec3 {
+  const pitch = rotation.pitch ?? 0
+  const yaw = rotation.yaw ?? 0
+  const roll = rotation.roll ?? 0
+  const cx = Math.cos(pitch)
+  const sx = Math.sin(pitch)
+  const cy = Math.cos(yaw)
+  const sy = Math.sin(yaw)
+  const cz = Math.cos(roll)
+  const sz = Math.sin(roll)
+  // 先绕 X（pitch），再绕 Y（yaw），最后绕 Z（roll）。
+  const y1 = value[1] * cx - value[2] * sx
+  const z1 = value[1] * sx + value[2] * cx
+  const x2 = value[0] * cy + z1 * sy
+  const z2 = -value[0] * sy + z1 * cy
+  return [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2]
+}
+
+function focusSelection() {
+  if (selectedScene.value === null) return
+  // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
+  syncViewFromCamera(selectedScene.value)
+  let center: Vec3 = [0, 0, 0]
+  let radius = 2
+  try {
+    if (selectedActor.value !== null) {
+      const info = corona.actorInfo(selectedScene.value, selectedActor.value)
+      const position = (info.transform.position ?? [0, 0, 0]) as Vec3
+      const scale = (info.transform.scale ?? [1, 1, 1]) as Vec3
+      const rotation = info.transform.rotation ?? {}
+      const bounds = info.bounds
+      // actor.bounds 是模型空间的 AABB，必须叠加 actor 的平移/旋转/缩放，
+      // 否则聚焦会跑到原点（模型放在别处时尤其明显）。
+      if (bounds) {
+        const { min, max } = bounds
+        const half: Vec3 = [
+          ((max[0] - min[0]) * Math.abs(scale[0])) / 2,
+          ((max[1] - min[1]) * Math.abs(scale[1])) / 2,
+          ((max[2] - min[2]) * Math.abs(scale[2])) / 2,
+        ]
+        const localCenter: Vec3 = [
+          ((min[0] + max[0]) / 2) * scale[0],
+          ((min[1] + max[1]) / 2) * scale[1],
+          ((min[2] + max[2]) / 2) * scale[2],
+        ]
+        const rotated = rotateVec(localCenter, rotation)
+        center = [position[0] + rotated[0], position[1] + rotated[1], position[2] + rotated[2]]
+        const extent = Math.hypot(half[0] * 2, half[1] * 2, half[2] * 2)
+        if (extent > 1e-4) radius = Math.max(0.5, extent / 2)
+        else radius = 1
+      } else {
+        center = position
+        radius = 1
+      }
+    }
+  } catch {
+    // 对象刚被删除时退回原点。
+  }
+  const direction = viewDirection()
+  const distance = Math.max(1, radius * 3)
+  // 相机放在 actor 的"来向"一侧并沿用当前视线方向，actor 才会正对镜头。
+  view.position = [
+    center[0] - direction[0] * distance,
+    center[1] - direction[1] * distance,
+    center[2] - direction[2] * distance,
+  ]
+  applyView()
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (event.button !== 2) return
+  // 右键默认会触发菜单，必须拦掉。
+  event.preventDefault()
+  dragMode = 'look'
+  lastX = event.clientX
+  lastY = event.clientY
+  ;(event.target as Element).setPointerCapture?.(event.pointerId)
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (dragMode === null) return
+  const dx = event.clientX - lastX
+  const dy = event.clientY - lastY
+  lastX = event.clientX
+  lastY = event.clientY
+  // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°，上下方向与上一版相反。
+  view.yaw += dx * 0.01
+  view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
+  scheduleApply()
+}
+
+function onPointerUp() {
+  dragMode = null
+}
+
+function onWheel(event: WheelEvent) {
+  const { forward } = viewBasis()
+  const step = event.deltaY > 0 ? -0.5 : 0.5
+  view.position[0] += forward[0] * step
+  view.position[1] += forward[1] * step
+  view.position[2] += forward[2] * step
+  scheduleApply()
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  return element !== null && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  // 蓝图模式下的按键属于画布，不移动相机。
+  if (mode.value !== 'scene') return
+  if (isTypingTarget(event.target)) return
+  const key = event.key.toLowerCase()
+  if (key.length !== 1 || !'wasdqe'.includes(key)) return
+  // WASD/QE 默认可能触发页面滚动，拦掉。
+  event.preventDefault()
+  pressed.add(key)
+}
+
+function onKeyUp(event: KeyboardEvent) {
+  pressed.delete(event.key.toLowerCase())
+}
+
+/** 每帧根据按住的键移动相机：W/S 前后、A/D 左右、E/Q 上下。 */
+function tickMovement(now: number) {
+  const dt = lastMoveTime ? Math.min(0.1, (now - lastMoveTime) / 1000) : 0
+  lastMoveTime = now
+  if (mode.value === 'scene' && pressed.size > 0 && selectedScene.value !== null) {
+    const { forward, right } = viewBasis()
+    let ahead = 0
+    let aside = 0
+    let lift = 0
+    if (pressed.has('w')) ahead += 1
+    if (pressed.has('s')) ahead -= 1
+    // 屏幕方向与引擎 right/world-up 的符号相反：D 向右、A 向左，E 向上、Q 向下。
+    if (pressed.has('d')) aside -= 1
+    if (pressed.has('a')) aside += 1
+    if (pressed.has('e')) lift -= 1
+    if (pressed.has('q')) lift += 1
+    if (ahead !== 0 || aside !== 0 || lift !== 0) {
+      const distance = MOVE_SPEED * dt
+      view.position[0] += (forward[0] * ahead + right[0] * aside) * distance
+      view.position[1] += (forward[1] * ahead + right[1] * aside + lift) * distance
+      view.position[2] += (forward[2] * ahead + right[2] * aside) * distance
+      applyView()
     }
   }
+  moveFrame = requestAnimationFrame(tickMovement)
+}
+
+
+function withErrors(action: () => void) {
+  try {
+    error.value = null
+    action()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+function refreshScenes() {
+  scenes.value = corona.listScenes()
+  // A scene created or destroyed outside the UI (for example through MCP) may not be the one the
+  // panel still points at; drop a dead selection instead of keeping stale actor ids.
+  if (selectedScene.value !== null && !scenes.value.some((scene) => scene.id === selectedScene.value)) {
+    selectedScene.value = null
+    selectedActor.value = null
+    actors.value = []
+  }
+  if (selectedScene.value === null && scenes.value.length > 0) {
+    selectScene(scenes.value[0].id)
+  }
+}
+
+// 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
+function onProjectOpened(scene: number) {
+  refreshScenes()
+  selectScene(scene)
+}
+
+function ensureCamera(scene: number) {  if (corona.listCameras(scene).length > 0) return
+  // 环境参数由引擎默认值决定，前端不覆盖也不提供修改入口。
+  // 新建场景没有相机：给一个能看见原点的默认视角，否则引擎不渲染任何画面。
+  const id = corona.createCamera(scene, {
+    pose: { position: [2.5, 1.5, -3.5], forward: [-0.5, -0.25, 1], world_up: [0, 1, 0], fov: 60 },
+    view: { open: true, width: 1280, height: 720 },
+  })
+  corona.setActiveCamera(scene, id)
+}
+
+function selectScene(id: number) {
+  withErrors(() => {
+    selectedScene.value = id
+    selectedActor.value = null
+    ensureCamera(id)
+    syncViewFromCamera(id)
+    actors.value = corona.listActors(id)
+  })
+}
+
+function refreshActors() {
+  if (selectedScene.value === null) return
+  withErrors(() => {
+    actors.value = corona.listActors(selectedScene.value as number)
+  })
+}
+
+function createScene() {
+  withErrors(() => {
+    const id = corona.createScene('scene')
+    refreshScenes()
+    selectScene(id)
+  })
+}
+
+function createActor() {
+  if (selectedScene.value === null) return
+  withErrors(() => {
+    const id = corona.createActor(selectedScene.value as number, {
+      name: 'actor',
+      transform: { position: [0, 0, 0] },
+    })
+    refreshActors()
+    selectedActor.value = id
+  })
+}
+
+function selectActor(id: number) {
+  selectedActor.value = id
+}
+
+/** 双击 actor 标签：选中并把相机放到它前面看向它。 */
+function focusActor(id: number) {
+  selectedActor.value = id
+  withErrors(() => focusSelection())
 }
 
 onMounted(() => {
-  if (window.corona) stopNativeCloseRequested = appService.onWindowCloseRequested(closeNativePanel);
-  coronaEventBus.on('creative-return-to-launcher', returnToLauncher);
-  stopProjectChanged = subscribeProjectChanged(({ projectPath }) => void refreshWorldMode(projectPath));
-  stopWindowPolicyChanged = getWebMessages().on(WINDOW_SESSION_POLICY_EVENT, () => {
-    if (isStandalonePanel.value) windowPolicyRevision.value++;
-  });
-  void viewLifetime.subscribe(callback => editorApi.scene.observe('project', callback), (payload) => {
-    const reopened = Boolean(observedProjectSession) && observedProjectSession !== payload.archive_session;
-    observedProjectSession = payload.archive_session;
-    void refreshWorldMode(payload.path, reopened);
-  }, token => editorApi.off(token)).catch((error) => console.warn('[App] project mode subscription failed', error));
-  if (!isStandalonePanel.value) {
-    void registerLanChatEvent();
-  }
-
-  gcTimer = setInterval(() => {
-    if (typeof window.gc === 'function') {
-      try {
-        window.gc();
-      } catch {}
-    }
-  }, 60000);
-
-  document.addEventListener('keydown', onGlobalKeyDown, true);
-  document.addEventListener('keyup', onGlobalKeyUp, true);
-});
-
-onUnmounted(() => {
-  viewLifetime.dispose();
-  stopNativeCloseRequested?.();
-  coronaEventBus.off('creative-return-to-launcher', returnToLauncher);
-  ++refreshRevision;
-  stopProjectChanged?.();
-  stopProjectChanged = null;
-  stopWindowPolicyChanged?.();
-  stopWindowPolicyChanged = null;
-
-  if (gcTimer) {
-    clearInterval(gcTimer);
-    gcTimer = null;
-  }
-  document.removeEventListener('keydown', onGlobalKeyDown, true);
-  document.removeEventListener('keyup', onGlobalKeyUp, true);
-});
+  if (!bridgeAvailable) return
+  withErrors(refreshScenes)
+  // 引擎推送的场景变更事件：场景/actor 增删改后自动刷新列表。
+  on('scene.changed', () => withErrors(() => {
+    refreshScenes()
+    refreshActors()
+  }))
+  // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', () => pressed.clear())
+  moveFrame = requestAnimationFrame(tickMovement)
+  // 右键用于轨道旋转，屏蔽浏览器右键菜单。
+  window.addEventListener('contextmenu', (event) => event.preventDefault())
+})
 </script>
 
 <template>
-  <CabbageGuidanceOverlay v-if="worldReady && editorUiAllowed() && !isLauncherRoute" :key="worldModeState.projectPath" />
-  <NativeDockLayout v-if="isEditorRoute && worldReady" :key="worldModeState.projectPath" />
-  <div v-else-if="mayRenderRoute" :key="isLauncherRoute ? route.path : worldModeState.projectPath" :class="isStandalonePanel ? 'standalone-route-shell' : null">
-    <router-view />
+  <div v-if="!bridgeAvailable" class="banner">
+    coronaNative 未注入：这需要在 CoronaEngine 宿主里运行（不是普通浏览器）。
   </div>
+  <div v-else-if="error" class="banner">{{ error }}</div>
+
+  <header class="topbar">
+    <span class="topbar-title">Corona 编辑器</span>
+    <div class="topbar-modes">
+      <button :class="{ active: mode === 'scene' }" @click="setMode('scene')">场景</button>
+      <button :class="{ active: mode === 'blueprint' }" @click="setMode('blueprint')">蓝图</button>
+    </div>
+    <span class="topbar-scene muted">{{ selectedSceneName }}</span>
+  </header>
+
+  <ProjectBar @opened="onProjectOpened" @closed="refreshScenes" />
+
+
+  <!-- 透明交互层：面板之外的地方拖动 = 轨道旋转，滚轮 = 缩放。只在场景模式存在。 -->
+  <div
+    v-if="mode === 'scene'"
+    class="viewport"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerUp"
+    @wheel.prevent="onWheel"
+    @contextmenu.prevent
+  ></div>
+
+  <div v-if="mode === 'scene'" class="layout">
+    <aside class="rail rail-left">
+      <section class="panel">
+        <h2>场景</h2>
+        <div class="toolbar">
+          <button class="primary" @click="createScene">新建场景</button>
+          <button @click="refreshScenes">刷新</button>
+        </div>
+        <div class="list">
+          <div
+            v-for="scene in scenes"
+            :key="scene.id"
+            class="row"
+            :class="{ selected: scene.id === selectedScene }"
+            @click="selectScene(scene.id)"
+          >
+            <span>{{ scene.name }}</span>
+            <span class="tag">#{{ scene.id }}</span>
+          </div>
+          <p v-if="scenes.length === 0" class="muted">还没有场景</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Actor</h2>
+        <div class="toolbar">
+          <button :disabled="selectedScene === null" @click="createActor">新建 Actor</button>
+          <button :disabled="selectedScene === null" @click="refreshActors">刷新</button>
+        </div>
+        <div class="list">
+          <div
+            v-for="actor in actors"
+            :key="actor.id"
+            class="row"
+            :class="{ selected: actor.id === selectedActor }"
+            @click="selectActor(actor.id)"
+            @dblclick="focusActor(actor.id)"
+          >
+            <span>{{ actor.name }}</span>
+            <span class="tag">{{ actor.asset }}</span>
+          </div>
+          <p v-if="actors.length === 0" class="muted">场景里还没有 actor</p>
+        </div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <p v-if="selectedScene === null" class="stage-hint">新建或选择一个场景</p>
+    </main>
+
+    <aside class="rail rail-right">
+      <div class="card">
+        <CameraPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
+      </div>
+      <div class="card">
+        <AssetPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
+      </div>
+      <div class="card">
+        <PropertiesPanel
+          v-if="selectedScene !== null && selectedActor !== null"
+          :scene="selectedScene"
+          :actor="selectedActor"
+          @changed="refreshActors"
+        />
+        <p v-else class="muted">选中一个 actor 查看属性</p>
+      </div>
+      <div v-if="selectedScene !== null && selectedActor !== null" class="card">
+        <MaterialPanel
+          :scene="selectedScene"
+          :actor="selectedActor"
+          @changed="refreshActors"
+        />
+      </div>
+    </aside>
+  </div>
+
+  <!-- 蓝图模式：画布盖住 3D 视口；节点图代码按需加载。 -->
+  <BlueprintPanel v-else :scene="selectedScene" />
 </template>
-
-<style>
-.standalone-route-shell {
-  position: relative;
-  width: 100vw;
-  height: 100vh;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-</style>

@@ -1,0 +1,138 @@
+import { createId } from './ids'
+import { emptyGraph, inspectGraph } from './nodes/graph'
+import { nodeDefinition, nodePort } from './nodes/definitions'
+import type {
+  BlueprintDocument,
+  BlueprintEdge,
+  BlueprintGraph,
+  BlueprintNode,
+  BlueprintSummary,
+  BlockingIssue,
+} from './types'
+
+export { inspectGraph }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** 取第一个没被占用的「蓝图 N」。 */
+export function nextName(existing: BlueprintSummary[]): string {
+  const used = new Set(existing.map((document) => document.name))
+  for (let index = 1; ; index += 1) {
+    const name = `蓝图 ${index}`
+    if (!used.has(name)) return name
+  }
+}
+
+export function createDocument(scene: number, existing: BlueprintSummary[] = []): BlueprintDocument {
+  return {
+    id: createId('bp'),
+    name: nextName(existing),
+    scene,
+    updated_at: Date.now(),
+    graph: emptyGraph(),
+  }
+}
+
+function sanitizeNode(raw: unknown): BlueprintNode | null {
+  if (!isRecord(raw)) return null
+  const { id, type, position, fields } = raw
+  if (typeof id !== 'string' || id.length === 0) return null
+  if (typeof type !== 'string' || !nodeDefinition(type)) return null
+  if (!isRecord(position) || !isFiniteNumber(position.x) || !isFiniteNumber(position.y)) return null
+  const cleanFields: Record<string, string | number> = {}
+  if (isRecord(fields)) {
+    for (const [key, value] of Object.entries(fields)) {
+      if (typeof value === 'string' || isFiniteNumber(value)) cleanFields[key] = value
+    }
+  }
+  return { id, type, position: { x: position.x, y: position.y }, fields: cleanFields }
+}
+
+function sanitizeEdge(raw: unknown, nodes: Map<string, BlueprintNode>): BlueprintEdge | null {
+  if (!isRecord(raw)) return null
+  const { id, source, sourcePort, target, targetPort } = raw
+  if (typeof id !== 'string' || id.length === 0) return null
+  if (typeof source !== 'string' || typeof target !== 'string') return null
+  if (typeof sourcePort !== 'string' || typeof targetPort !== 'string') return null
+  const sourceNode = nodes.get(source)
+  const targetNode = nodes.get(target)
+  if (!sourceNode || !targetNode) return null
+  // 端口必须还在节点定义里，否则连线无法渲染也无法编译。
+  if (!nodePort(sourceNode.type, sourcePort, 'output')) return null
+  if (!nodePort(targetNode.type, targetPort, 'input')) return null
+  return { id, source, sourcePort, target, targetPort }
+}
+
+/** 校验一段外部数据是不是合法的节点图；脏数据返回 null，由调用方丢弃。 */
+export function sanitizeGraph(raw: unknown): BlueprintGraph | null {
+  if (!isRecord(raw)) return null
+  if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) return null
+
+  const nodes: BlueprintNode[] = []
+  const byId = new Map<string, BlueprintNode>()
+  for (const item of raw.nodes) {
+    const node = sanitizeNode(item)
+    if (!node || byId.has(node.id)) continue
+    nodes.push(node)
+    byId.set(node.id, node)
+  }
+
+  const edges: BlueprintEdge[] = []
+  const edgeIds = new Set<string>()
+  for (const item of raw.edges) {
+    const edge = sanitizeEdge(item, byId)
+    if (!edge || edgeIds.has(edge.id)) continue
+    // 同一个输入端口只保留一条数据线；执行输入同理。
+    const occupied = edges.some(
+      (existing) => existing.target === edge.target && existing.targetPort === edge.targetPort,
+    )
+    if (occupied) continue
+    edges.push(edge)
+    edgeIds.add(edge.id)
+  }
+
+  const version = isFiniteNumber(raw.version) ? raw.version : 1
+  return { version, nodes, edges }
+}
+
+/** 导入文件：接受导出的 `{ graph }` 或裸节点图。 */
+export function normalizeImportedGraph(raw: unknown): BlueprintGraph | null {
+  if (!isRecord(raw)) return null
+  return sanitizeGraph(isRecord(raw.graph) ? raw.graph : raw)
+}
+
+/** 校验一条外部数据是不是蓝图文档；脏数据返回 null，由调用方丢弃。 */
+export function sanitizeDocument(raw: unknown): BlueprintDocument | null {
+  if (!isRecord(raw)) return null
+  const { id, name, scene, updated_at: updatedAt } = raw
+  if (typeof id !== 'string' || id.length === 0) return null
+  if (typeof name !== 'string' || name.length === 0) return null
+  if (typeof scene !== 'number' || !Number.isInteger(scene) || scene < 0) return null
+  if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null
+  const graph = sanitizeGraph(raw.graph)
+  if (!graph) return null
+  return { id, name, scene, updated_at: updatedAt, graph }
+}
+
+export function sanitizeSummary(raw: unknown): BlueprintSummary | null {
+  if (!isRecord(raw)) return null
+  const { id, name, updated_at: updatedAt } = raw
+  if (typeof id !== 'string' || id.length === 0) return null
+  if (typeof name !== 'string' || name.length === 0) return null
+  if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null
+  return { id, name, updated_at: updatedAt }
+}
+
+/** 结构检查：事件是否齐、执行流是否可达、对象引用是否还有效。 */
+export function inspectDocument(
+  document: BlueprintDocument,
+  known?: { actors?: Set<number>; cameras?: Set<number> },
+): BlockingIssue[] {
+  return inspectGraph(document.graph, known)
+}
