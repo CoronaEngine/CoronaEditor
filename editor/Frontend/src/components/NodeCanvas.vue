@@ -201,7 +201,12 @@ function resetView(): void {
   fitView({ padding: 0.2, maxZoom: 1.1 })
 }
 
-defineExpose({ serialize, addNodeAtCenter, resetView })
+/** 把视角对准某个节点（编译诊断跳转用）。 */
+function focusNode(nodeId: string): void {
+  fitView({ nodes: [nodeId], padding: 0.8, maxZoom: 1.4, duration: 250 })
+}
+
+defineExpose({ serialize, addNodeAtCenter, resetView, focusNode })
 </script>
 
 <template>

@@ -105,6 +105,19 @@ describe('sanitizeGraph', () => {
     expect(value?.edges.map((item) => item.id)).toEqual(['e2', 'e3'])
   })
 
+  it('keeps only one edge from an exec output', () => {
+    const value = sanitizeGraph(
+      graph(
+        [node('a'), node('b', 'log'), node('c', 'log')],
+        [
+          { id: 'e1', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' },
+          { id: 'e2', source: 'a', sourcePort: 'then', target: 'c', targetPort: 'exec' },
+        ],
+      ),
+    )
+    expect(value?.edges.map((item) => item.id)).toEqual(['e1'])
+  })
+
   it('keeps only the first node when ids repeat', () => {
     const value = sanitizeGraph(graph([node('a'), node('a', 'log')]))
     expect(value?.nodes).toHaveLength(1)
