@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest'
+import {
+  createDocument,
+  inspectDocument,
+  nextName,
+  normalizeImportedGraph,
+  sanitizeDocument,
+  sanitizeGraph,
+} from './documents'
+import { createId } from './ids'
+import type { BlueprintDocument, BlueprintGraph, BlueprintSummary } from './types'
+
+function summary(name: string, id = name): BlueprintSummary {
+  return { id, name, updated_at: 0 }
+}
+
+const node = (id: string, type = 'on_start') => ({
+  id,
+  type,
+  position: { x: 10, y: 20 },
+  fields: {},
+})
+
+function graph(nodes: unknown[], edges: unknown[] = []): BlueprintGraph {
+  return { version: 1, nodes: nodes as BlueprintGraph['nodes'], edges: edges as BlueprintGraph['edges'] }
+}
+
+function documentWith(value: BlueprintGraph): BlueprintDocument {
+  return { id: 'doc', name: '蓝图 1', scene: 1, updated_at: 0, graph: value }
+}
+
+describe('createId', () => {
+  it('uses the prefix-time-random shape', () => {
+    expect(createId('bp', 1, () => 0)).toBe('bp-1-000000')
+    expect(createId('n')).toMatch(/^n-[0-9a-z]+-[0-9a-z]{6}$/)
+  })
+})
+
+describe('nextName', () => {
+  it('starts at 蓝图 1 and skips occupied names', () => {
+    expect(nextName([])).toBe('蓝图 1')
+    expect(nextName([summary('蓝图 1')])).toBe('蓝图 2')
+    expect(nextName([summary('蓝图 1'), summary('蓝图 3')])).toBe('蓝图 2')
+  })
+})
+
+describe('createDocument', () => {
+  it('creates an empty graph document bound to the scene', () => {
+    const document = createDocument(7, [summary('蓝图 1')])
+    expect(document.scene).toBe(7)
+    expect(document.name).toBe('蓝图 2')
+    expect(document.graph).toEqual({ version: 1, nodes: [], edges: [] })
+  })
+})
+
+describe('sanitizeDocument', () => {
+  it('accepts a well-formed document', () => {
+    const document = documentWith(graph([node('a')]))
+    expect(sanitizeDocument(document)).toEqual(document)
+  })
+
+  it('rejects garbage instead of throwing', () => {
+    expect(sanitizeDocument(null)).toBeNull()
+    expect(sanitizeDocument('text')).toBeNull()
+    expect(sanitizeDocument([])).toBeNull()
+    expect(sanitizeDocument({ ...documentWith(graph([])), id: '' })).toBeNull()
+    expect(sanitizeDocument({ ...documentWith(graph([])), scene: -1 })).toBeNull()
+    expect(sanitizeDocument({ ...documentWith(graph([])), updated_at: 'now' })).toBeNull()
+    expect(sanitizeDocument({ id: 'a', name: 'n', scene: 1, updated_at: 0 })).toBeNull()
+  })
+})
+
+describe('sanitizeGraph', () => {
+  it('drops unknown node types, bad positions and edges to missing nodes', () => {
+    const value = sanitizeGraph(
+      graph(
+        [
+          node('a'),
+          { id: 'b', type: 'no_such_type', position: { x: 0, y: 0 }, fields: {} },
+          { id: 'c', type: 'on_start', position: { x: 'no', y: 0 }, fields: {} },
+          node('d', 'log'),
+        ],
+        [
+          { id: 'e1', source: 'a', sourcePort: 'then', target: 'd', targetPort: 'exec' },
+          { id: 'e2', source: 'a', sourcePort: 'then', target: 'missing', targetPort: 'exec' },
+        ],
+      ),
+    )
+    expect(value?.nodes.map((item) => item.id)).toEqual(['a', 'd'])
+    expect(value?.edges.map((item) => item.id)).toEqual(['e1'])
+  })
+
+  it('drops edges with unknown ports and duplicate input connections', () => {
+    const value = sanitizeGraph(
+      graph(
+        [node('a'), node('b', 'log'), node('c', 'number')],
+        [
+          { id: 'e1', source: 'a', sourcePort: 'nope', target: 'b', targetPort: 'exec' },
+          { id: 'e2', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' },
+          { id: 'e3', source: 'c', sourcePort: 'value', target: 'b', targetPort: 'TEXT' },
+          { id: 'e4', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'TEXT' },
+        ],
+      ),
+    )
+    expect(value?.edges.map((item) => item.id)).toEqual(['e2', 'e3'])
+  })
+
+  it('keeps only the first node when ids repeat', () => {
+    const value = sanitizeGraph(graph([node('a'), node('a', 'log')]))
+    expect(value?.nodes).toHaveLength(1)
+    expect(value?.nodes[0].type).toBe('on_start')
+  })
+
+  it('rejects payloads without node/edge arrays', () => {
+    expect(sanitizeGraph(null)).toBeNull()
+    expect(sanitizeGraph({ nodes: [] })).toBeNull()
+    expect(sanitizeGraph([1, 2])).toBeNull()
+  })
+})
+
+describe('normalizeImportedGraph', () => {
+  it('accepts the exported wrapper and a bare graph', () => {
+    const exported = { format: 'corona.blueprint.v2', name: 'x', graph: graph([node('a')]) }
+    expect(normalizeImportedGraph(exported)?.nodes).toHaveLength(1)
+    expect(normalizeImportedGraph(graph([node('a'), node('b')]))?.nodes).toHaveLength(2)
+  })
+
+  it('rejects unknown shapes', () => {
+    expect(normalizeImportedGraph(null)).toBeNull()
+    expect(normalizeImportedGraph({ blocks: [] })).toBeNull()
+  })
+})
+
+describe('inspectDocument', () => {
+  it('delegates to the graph inspection with scene references', () => {
+    const document = documentWith(
+      graph(
+        [node('a'), { id: 'b', type: 'destroy_actor', position: { x: 0, y: 0 }, fields: { ACTOR: '9' } }],
+        [{ id: 'e1', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' }],
+      ),
+    )
+    const issues = inspectDocument(document, { actors: new Set([1]) })
+    expect(issues).toEqual([expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('#9') })])
+  })
+})

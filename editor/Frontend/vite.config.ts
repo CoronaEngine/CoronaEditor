@@ -1,0 +1,14 @@
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+// The page is served from file:// by CEF, so assets must be relative.
+export default defineConfig({
+  base: './',
+  plugins: [vue()],
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    // Vue Flow 单独成块（约 300KB），按需加载。
+    chunkSizeWarningLimit: 1000,
+  },
+})
