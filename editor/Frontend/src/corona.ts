@@ -218,8 +218,13 @@ function collectSettled(): SignalResult[] {
   return settledResults
 }
 
-/** Poll until the runtime settles `id`, then return its payload. */
-export async function waitForSignal(id: number, timeoutMs = 30_000): Promise<SignalResult> {
+/** Poll until the runtime settles `id`, then return its payload.
+ *
+ * An import is one blocking call: the scene SDK creates actors one per DAG frame, so a scene with
+ * several hundred actors legitimately runs for minutes. The deadline only has to catch a runtime
+ * that never settles at all, which is why it is generous.
+ */
+export async function waitForSignal(id: number, timeoutMs = 900_000): Promise<SignalResult> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const at = collectSettled().findIndex((entry) => entry.id === id)
