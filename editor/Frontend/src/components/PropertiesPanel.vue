@@ -25,20 +25,10 @@ const mechanics = reactive<MechanicsState>({
 })
 const footBone = ref('')
 const foot = reactive({ chain: 3, damping: 0.88, decay: 0.8 })
+const aliasDraft = ref('')
 
 const RAD_TO_DEG = 180 / Math.PI
 const DEG_TO_RAD = Math.PI / 180
-
-const ASSET_LABELS: Record<string, string> = {
-  queued: '排队导入中',
-  loading: '正在加载',
-  ready: '已就绪',
-  failed: '加载失败',
-}
-
-function assetLabel(value: string): string {
-  return ASSET_LABELS[value] ?? value
-}
 
 function copy(value: Vec3Json | undefined, fallback: number) {
   return { x: value?.[0] ?? fallback, y: value?.[1] ?? fallback, z: value?.[2] ?? fallback }
@@ -49,6 +39,7 @@ function load() {
     error.value = null
     const actor = corona.actorInfo(props.scene, props.actor)
     info.value = actor
+    aliasDraft.value = actor.name
     Object.assign(position, copy(actor.transform.position, 0))
     Object.assign(scale, copy(actor.transform.scale, 1))
     const euler = actor.transform.rotation
@@ -80,15 +71,8 @@ function applyTransform() {
   }
 }
 
-function toggleVisible() {
-  try {
-    error.value = null
-    corona.setVisible(props.scene, props.actor, !info.value?.visible)
-    emit('changed')
-    load()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
-  }
+function commitAlias() {
+  rename(aliasDraft.value)
 }
 
 function rename(name: string) {
@@ -141,27 +125,32 @@ function clearFootPlant() {
   }
 }
 
+function saveObject() {
+  applyTransform()
+  applyMechanics()
+}
+
 onMounted(load)
 </script>
 
 <template>
   <div>
-    <h2>Actor #{{ actor }}</h2>
     <p v-if="error" class="banner">{{ error }}</p>
 
     <template v-if="info">
+      <header class="object-heading">
+        <div>
+          <span class="object-type">model</span>
+          <h2>{{ info.name }}</h2>
+        </div>
+        <button @click="saveObject">保存对象</button>
+      </header>
+
       <h3>模型</h3>
       <div class="field">
         <label>名称</label>
-        <input type="text" :value="info.name" @change="rename(($event.target as HTMLInputElement).value)" />
-      </div>
-      <div class="field">
-        <label>可见</label>
-        <button @click="toggleVisible">{{ info.visible ? '隐藏' : '显示' }}</button>
-      </div>
-      <div class="field">
-        <label>资产状态</label>
-        <span class="muted">{{ assetLabel(info.asset) }}</span>
+        <input v-model="aliasDraft" type="text" @keydown.enter.prevent="commitAlias" />
+        <button @click="commitAlias">应用</button>
       </div>
 
       <h3>变换</h3>
@@ -196,10 +185,6 @@ onMounted(load)
       <div class="field">
         <label>阻尼</label>
         <input v-model.number="foot.damping" type="number" step="0.01" />
-      </div>
-      <div class="field">
-        <label>回弹衰减</label>
-        <input v-model.number="foot.decay" type="number" step="0.05" />
       </div>
       <div class="toolbar">
         <button @click="applyFootPlant">应用</button>
@@ -242,11 +227,6 @@ onMounted(load)
       </div>
       <div class="toolbar">
         <button @click="applyMechanics">应用刚体</button>
-      </div>
-
-      <div class="toolbar">
-        <button class="primary" @click="applyTransform">应用变换</button>
-        <button @click="load">重新读取</button>
       </div>
     </template>
   </div>
