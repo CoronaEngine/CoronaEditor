@@ -4,7 +4,6 @@ import {
   corona,
   type ActorInfo,
   type MechanicsState,
-  type MoveState,
   type Vec3Json,
 } from '../corona'
 
@@ -24,15 +23,22 @@ const mechanics = reactive<MechanicsState>({
   lock_linear: [false, false, false],
   lock_angular: [false, false, false],
 })
-const move = reactive({ x: 0, z: 0, jump: false })
-const moveState = ref<MoveState | null>(null)
-const moving = ref(false)
 const footBone = ref('')
 const foot = reactive({ chain: 3, damping: 0.88, decay: 0.8 })
-const characterStatus = ref<string | null>(null)
 
 const RAD_TO_DEG = 180 / Math.PI
 const DEG_TO_RAD = Math.PI / 180
+
+const ASSET_LABELS: Record<string, string> = {
+  queued: '排队导入中',
+  loading: '正在加载',
+  ready: '已就绪',
+  failed: '加载失败',
+}
+
+function assetLabel(value: string): string {
+  return ASSET_LABELS[value] ?? value
+}
 
 function copy(value: Vec3Json | undefined, fallback: number) {
   return { x: value?.[0] ?? fallback, y: value?.[1] ?? fallback, z: value?.[2] ?? fallback }
@@ -49,8 +55,6 @@ function load() {
     rotation.pitch = (euler?.pitch ?? 0) * RAD_TO_DEG
     rotation.yaw = (euler?.yaw ?? 0) * RAD_TO_DEG
     rotation.roll = (euler?.roll ?? 0) * RAD_TO_DEG
-    // No body still answers with defaults; applying the section returns NotFound and shows the
-    // banner, so the panel can stay visible without a separate "has body" query.
     Object.assign(mechanics, corona.actorMechanics(props.scene, props.actor))
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -101,53 +105,20 @@ function rename(name: string) {
 function applyMechanics() {
   try {
     error.value = null
-    characterStatus.value = null
     corona.setActorMechanics(props.scene, props.actor, {
       ...mechanics,
       lock_linear: [...mechanics.lock_linear] as [boolean, boolean, boolean],
       lock_angular: [...mechanics.lock_angular] as [boolean, boolean, boolean],
     })
-    characterStatus.value = '刚体参数已提交'
     load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
-async function doMove() {
-  if (moving.value) return
-  moving.value = true
-  moveState.value = null
-  characterStatus.value = '移动中…'
-  try {
-    error.value = null
-    corona.moveActor(props.scene, props.actor, {
-      velocity: [move.x, 0, move.z],
-      jump: move.jump,
-      dt: 1 / 60,
-    })
-    const deadline = Date.now() + 2000
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      const state = corona.actorMoveState(props.scene, props.actor)
-      moveState.value = state
-      if (state.status !== 'NotReady') break
-    }
-    characterStatus.value = moveState.value
-      ? `移动：${moveState.value.status}`
-      : '移动未在 2s 内完成'
-  } catch (e) {
-    characterStatus.value = null
-    error.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    moving.value = false
-  }
-}
-
 function applyFootPlant() {
   try {
     error.value = null
-    characterStatus.value = null
     corona.setFootPlant(
       props.scene,
       props.actor,
@@ -156,7 +127,6 @@ function applyFootPlant() {
       foot.damping,
       foot.decay,
     )
-    characterStatus.value = `FootPlant 已提交：${footBone.value}`
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -165,9 +135,7 @@ function applyFootPlant() {
 function clearFootPlant() {
   try {
     error.value = null
-    characterStatus.value = null
     corona.clearFootPlant(props.scene, props.actor, footBone.value)
-    characterStatus.value = `FootPlant 已清除：${footBone.value}`
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -179,29 +147,36 @@ onMounted(load)
 <template>
   <div>
     <h2>Actor #{{ actor }}</h2>
-
     <p v-if="error" class="banner">{{ error }}</p>
 
     <template v-if="info">
+      <h3>模型</h3>
       <div class="field">
         <label>名称</label>
         <input type="text" :value="info.name" @change="rename(($event.target as HTMLInputElement).value)" />
       </div>
+      <div class="field">
+        <label>可见</label>
+        <button @click="toggleVisible">{{ info.visible ? '隐藏' : '显示' }}</button>
+      </div>
+      <div class="field">
+        <label>资产状态</label>
+        <span class="muted">{{ assetLabel(info.asset) }}</span>
+      </div>
 
+      <h3>变换</h3>
       <div class="field">
         <label>位置</label>
         <input v-model.number="position.x" type="number" step="0.1" />
         <input v-model.number="position.y" type="number" step="0.1" />
         <input v-model.number="position.z" type="number" step="0.1" />
       </div>
-
       <div class="field">
         <label>旋转°</label>
         <input v-model.number="rotation.pitch" type="number" step="1" />
         <input v-model.number="rotation.yaw" type="number" step="1" />
         <input v-model.number="rotation.roll" type="number" step="1" />
       </div>
-
       <div class="field">
         <label>缩放</label>
         <input v-model.number="scale.x" type="number" step="0.1" />
@@ -209,68 +184,64 @@ onMounted(load)
         <input v-model.number="scale.z" type="number" step="0.1" />
       </div>
 
+      <h3>IK 测试</h3>
       <div class="field">
-        <label>可见</label>
-        <button @click="toggleVisible">{{ info.visible ? '隐藏' : '显示' }}</button>
+        <label>末端骨骼</label>
+        <input v-model="footBone" type="text" />
       </div>
-
       <div class="field">
-        <label>资产</label>
-        <span class="muted">{{ info.asset }}</span>
+        <label>链长</label>
+        <input v-model.number="foot.chain" type="number" min="2" max="64" />
+      </div>
+      <div class="field">
+        <label>阻尼</label>
+        <input v-model.number="foot.damping" type="number" step="0.01" />
+      </div>
+      <div class="field">
+        <label>回弹衰减</label>
+        <input v-model.number="foot.decay" type="number" step="0.05" />
+      </div>
+      <div class="toolbar">
+        <button @click="applyFootPlant">应用</button>
+        <button @click="clearFootPlant">清除</button>
       </div>
 
       <h3>物理</h3>
       <div class="field">
-        <label>刚体</label>
+        <label>物体类型</label>
         <select v-model="mechanics.body">
-          <option value="static">static</option>
-          <option value="dynamic">dynamic</option>
-          <option value="kinematic">kinematic</option>
-          <option value="phantom">phantom</option>
+          <option value="dynamic">动态</option>
+          <option value="kinematic">运动学</option>
+          <option value="static">静态</option>
+          <option value="phantom">幽灵</option>
         </select>
+      </div>
+      <div class="field">
+        <label>质量</label>
         <input v-model.number="mechanics.mass" type="number" step="0.1" />
+      </div>
+      <div class="field">
+        <label>弹性</label>
         <input v-model.number="mechanics.restitution" type="number" step="0.05" />
       </div>
       <div class="field">
         <label>阻尼</label>
         <input v-model.number="mechanics.damping" type="number" step="0.01" />
+      </div>
+      <div class="field">
+        <label>锁定移动</label>
+        <label class="muted"><input v-model="mechanics.lock_linear[0]" type="checkbox" /> X</label>
+        <label class="muted"><input v-model="mechanics.lock_linear[1]" type="checkbox" /> Y</label>
+        <label class="muted"><input v-model="mechanics.lock_linear[2]" type="checkbox" /> Z</label>
+      </div>
+      <div class="field">
+        <label>锁定旋转</label>
+        <label class="muted"><input v-model="mechanics.lock_angular[0]" type="checkbox" /> X</label>
+        <label class="muted"><input v-model="mechanics.lock_angular[1]" type="checkbox" /> Y</label>
+        <label class="muted"><input v-model="mechanics.lock_angular[2]" type="checkbox" /> Z</label>
+      </div>
+      <div class="toolbar">
         <button @click="applyMechanics">应用刚体</button>
-      </div>
-      <div class="field">
-        <label>轴锁</label>
-        <label class="muted"><input v-model="mechanics.lock_linear[0]" type="checkbox" /> Lx</label>
-        <label class="muted"><input v-model="mechanics.lock_linear[1]" type="checkbox" /> Ly</label>
-        <label class="muted"><input v-model="mechanics.lock_linear[2]" type="checkbox" /> Lz</label>
-      </div>
-      <div class="field">
-        <label>角锁</label>
-        <label class="muted"><input v-model="mechanics.lock_angular[0]" type="checkbox" /> Ax</label>
-        <label class="muted"><input v-model="mechanics.lock_angular[1]" type="checkbox" /> Ay</label>
-        <label class="muted"><input v-model="mechanics.lock_angular[2]" type="checkbox" /> Az</label>
-      </div>
-
-      <h3>角色</h3>
-      <div class="field">
-        <label>移动</label>
-        <input v-model.number="move.x" type="number" step="0.1" />
-        <input v-model.number="move.z" type="number" step="0.1" />
-        <button :disabled="moving" @click="doMove">移动</button>
-      </div>
-      <div class="field">
-        <label>跳跃</label>
-        <input v-model="move.jump" type="checkbox" style="width: auto; justify-self: start" />
-      </div>
-      <div class="field">
-        <label>脚 IK</label>
-        <input v-model="footBone" type="text" />
-        <input v-model.number="foot.chain" type="number" min="2" max="64" />
-        <button @click="applyFootPlant">设置</button>
-      </div>
-      <div class="field">
-        <label>脚参数</label>
-        <input v-model.number="foot.damping" type="number" step="0.01" />
-        <input v-model.number="foot.decay" type="number" step="0.05" />
-        <button @click="clearFootPlant">清除</button>
       </div>
 
       <div class="toolbar">
@@ -280,4 +251,3 @@ onMounted(load)
     </template>
   </div>
 </template>
-
