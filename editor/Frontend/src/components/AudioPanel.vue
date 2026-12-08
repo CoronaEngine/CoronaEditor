@@ -60,27 +60,33 @@ refreshCount()
 
 <template>
   <div>
-    <h2>音频</h2>
     <p v-if="error" class="banner">{{ error }}</p>
 
-    <div class="field">
-      <label>路径</label>
-      <input v-model="path" type="text" placeholder="assets/sound.wav" />
-    </div>
-    <div class="field">
-      <label>音量</label>
-      <input v-model.number="volume" type="number" min="0" max="8" step="0.1" />
-      <label class="muted"><input v-model="loop" type="checkbox" /> 循环</label>
-      <label class="muted">
-        <input v-model="spatial" type="checkbox" :disabled="actor === null" /> 空间
-      </label>
-    </div>
-
-    <div class="toolbar">
-      <button class="primary" @click="play">播放</button>
-      <button :disabled="sound === null" @click="stop">停止</button>
-      <button @click="refreshCount">刷新 ({{ count }})</button>
-    </div>
-    <p v-if="status" class="muted">{{ status }}</p>
+    <section class="section">
+      <div class="section__title">音频</div>
+      <div class="field field--single">
+        <span class="field__label">路径</span>
+        <input class="input" v-model="path" type="text" placeholder="assets/sound.wav" />
+      </div>
+      <div class="field">
+        <span class="field__label">音量</span>
+        <input class="input" v-model.number="volume" type="number" min="0" max="8" step="0.1" />
+        <label class="check">
+          <input v-model="loop" type="checkbox" />
+          循环
+        </label>
+        <label class="check">
+          <input v-model="spatial" type="checkbox" :disabled="actor === null" />
+          空间
+        </label>
+      </div>
+      <div class="actions">
+        <button class="btn btn--primary" @click="play">播放</button>
+        <button class="btn" :disabled="sound === null" @click="stop">停止</button>
+        <button class="btn" @click="refreshCount">刷新（{{ count }}）</button>
+      </div>
+      <p v-if="status" class="hint">{{ status }}</p>
+    </section>
   </div>
 </template>
+

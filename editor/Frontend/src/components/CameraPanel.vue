@@ -138,72 +138,111 @@ onMounted(load)
 </script>
 
 <template>
-  <div style="margin-bottom: 16px">
-    <h2>相机</h2>
+  <div>
     <p v-if="error" class="banner">{{ error }}</p>
 
-    <div class="list" style="max-height: 120px; margin-bottom: 8px">
-      <div
-        v-for="camera in cameras"
-        :key="camera.id"
-        class="row"
-        :class="{ selected: camera.id === selected }"
-        @click="pick(camera.id)"
-      >
-        <span>camera #{{ camera.id }}</span>
-        <button v-if="!camera.active" @click.stop="activate(camera.id)">设为活动</button>
-        <span v-else class="tag">active</span>
+    <section class="section">
+      <div class="section__title">相机</div>
+      <div class="list">
+        <div
+          v-for="camera in cameras"
+          :key="camera.id"
+          class="row"
+          :class="{ 'row--selected': camera.id === selected }"
+          @click="pick(camera.id)"
+        >
+          <span class="row__name">camera #{{ camera.id }}</span>
+          <button
+            v-if="!camera.active"
+            class="icon-btn icon-btn--text"
+            @click.stop="activate(camera.id)"
+          >设为活动</button>
+          <span v-else class="badge">active</span>
+        </div>
+        <p v-if="cameras.length === 0" class="empty">还没有相机</p>
       </div>
-      <p v-if="cameras.length === 0" class="muted">还没有相机</p>
-    </div>
+    </section>
 
-    <div class="field">
-      <label>位置</label>
-      <input v-model.number="pose.x" type="number" step="0.1" />
-      <input v-model.number="pose.y" type="number" step="0.1" />
-      <input v-model.number="pose.z" type="number" step="0.1" />
-    </div>
-    <div class="field">
-      <label>FOV</label>
-      <input v-model.number="pose.fov" type="number" step="1" />
-      <input v-model.number="view.width" type="number" step="16" />
-      <input v-model.number="view.height" type="number" step="16" />
-    </div>
+    <section class="section">
+      <div class="section__title">变换</div>
+      <div class="field">
+        <span class="field__label">位置</span>
+        <label class="axis">
+          <i class="axis__key">X</i>
+          <input v-model.number="pose.x" type="number" step="0.1" />
+        </label>
+        <label class="axis">
+          <i class="axis__key">Y</i>
+          <input v-model.number="pose.y" type="number" step="0.1" />
+        </label>
+        <label class="axis">
+          <i class="axis__key">Z</i>
+          <input v-model.number="pose.z" type="number" step="0.1" />
+        </label>
+      </div>
+      <div class="field">
+        <span class="field__label">视图</span>
+        <label class="axis">
+          <i class="axis__key">FOV</i>
+          <input v-model.number="pose.fov" type="number" step="1" />
+        </label>
+        <label class="axis">
+          <i class="axis__key">W</i>
+          <input v-model.number="view.width" type="number" step="16" />
+        </label>
+        <label class="axis">
+          <i class="axis__key">H</i>
+          <input v-model.number="view.height" type="number" step="16" />
+        </label>
+      </div>
+    </section>
 
-    <div class="field">
-      <label>渲染</label>
-      <select v-model="vision.render_mode">
-        <option value="path_tracing">path tracing</option>
-        <option value="restir">ReSTIR</option>
-        <option value="ssat">SSAT</option>
-        <option value="svgf">SVGF</option>
-        <option value="progressive_path_tracing">progressive PT</option>
-      </select>
-      <select v-model="vision.denoiser">
-        <option value="scene">scene</option>
-        <option value="svgf">svgf</option>
-        <option value="reblur">ReBLUR</option>
-        <option value="relax">ReLAX</option>
-      </select>
-      <button @click="applyVision">应用</button>
-    </div>
+    <section class="section">
+      <div class="section__title">渲染</div>
+      <div class="field field--wide">
+        <span class="field__label">模式</span>
+        <select class="select" v-model="vision.render_mode">
+          <option value="path_tracing">path tracing</option>
+          <option value="restir">ReSTIR</option>
+          <option value="ssat">SSAT</option>
+          <option value="svgf">SVGF</option>
+          <option value="progressive_path_tracing">progressive PT</option>
+        </select>
+        <select class="select" v-model="vision.denoiser">
+          <option value="scene">scene</option>
+          <option value="svgf">svgf</option>
+          <option value="reblur">ReBLUR</option>
+          <option value="relax">ReLAX</option>
+        </select>
+      </div>
+      <div class="actions">
+        <label class="check">
+          <input v-model="vision.denoise" type="checkbox" />
+          降噪
+        </label>
+        <button class="btn" @click="applyVision">应用</button>
+      </div>
+    </section>
 
-    <div class="field">
-      <label>降噪</label>
-      <input v-model="vision.denoise" type="checkbox" style="width: auto; justify-self: start" />
-    </div>
+    <section class="section">
+      <div class="section__title">截图</div>
+      <div class="field field--single">
+        <span class="field__label">路径</span>
+        <input class="input" v-model="screenshotPath" type="text" />
+      </div>
+      <div class="actions">
+        <button class="btn" :disabled="selected === null || capturing" @click="captureScreenshot">
+          截图
+        </button>
+        <span v-if="screenshotStatus" class="hint">{{ screenshotStatus }}</span>
+      </div>
+    </section>
 
-    <div class="field">
-      <label>截图</label>
-      <input v-model="screenshotPath" type="text" />
-      <button :disabled="selected === null || capturing" @click="captureScreenshot">截图</button>
-    </div>
-    <p v-if="screenshotStatus" class="muted">{{ screenshotStatus }}</p>
-
-    <div class="toolbar">
-      <button class="primary" @click="createCamera">新建相机</button>
-      <button :disabled="selected === null" @click="applyPose">应用</button>
-      <button @click="load">刷新</button>
+    <div class="actions">
+      <button class="btn btn--primary" @click="createCamera">新建相机</button>
+      <button class="btn" :disabled="selected === null" @click="applyPose">应用</button>
+      <button class="btn" @click="load">刷新</button>
     </div>
   </div>
 </template>
+

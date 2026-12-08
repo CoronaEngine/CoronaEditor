@@ -29,18 +29,22 @@ async function importAndCreate() {
 </script>
 
 <template>
-  <div style="margin-bottom: 16px">
-    <h2>资产</h2>
-    <div class="field">
-      <label>模型路径</label>
-      <input v-model="path" type="text" style="grid-column: span 3" />
-    </div>
-    <div class="toolbar">
-      <button class="primary" :disabled="busy" @click="importAndCreate">
-        {{ busy ? '处理中…' : '导入模型并创建 Actor' }}
-      </button>
-      <span v-if="status" class="muted">{{ status }}</span>
-    </div>
+  <div>
     <p v-if="error" class="banner">{{ error }}</p>
+
+    <section class="section">
+      <div class="section__title">资产</div>
+      <div class="field field--single">
+        <span class="field__label">模型</span>
+        <input class="input" v-model="path" type="text" />
+      </div>
+      <div class="actions">
+        <button class="btn btn--primary" :disabled="busy" @click="importAndCreate">
+          {{ busy ? '处理中…' : '导入模型并创建 Actor' }}
+        </button>
+        <span v-if="status" class="hint">{{ status }}</span>
+      </div>
+    </section>
   </div>
 </template>
+
