@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -592,7 +592,70 @@ onMounted(() => {
       </main>
 
       <aside class="dock dock--right">
-        <div class="dock__body"></div>
+        <div class="inspector">
+          <nav class="tabs">
+            <button
+              class="tabs__item"
+              :class="{ 'is-active': propertyTab === 'camera' }"
+              data-action="tab-camera"
+              @click="propertyTab = 'camera'"
+            >相机</button>
+            <button
+              class="tabs__item"
+              :class="{ 'is-active': propertyTab === 'audio' }"
+              data-action="tab-audio"
+              @click="propertyTab = 'audio'"
+            >音频</button>
+            <button
+              class="tabs__item"
+              :class="{ 'is-active': propertyTab === 'assets' }"
+              data-action="tab-assets"
+              @click="propertyTab = 'assets'"
+            >资产</button>
+            <button
+              class="tabs__item"
+              :class="{ 'is-active': propertyTab === 'actor' }"
+              data-action="tab-actor"
+              @click="propertyTab = 'actor'"
+            >Actor</button>
+          </nav>
+          <div class="inspector__body">
+            <CameraPanel
+              v-if="propertyTab === 'camera' && selectedScene !== null"
+              :scene="selectedScene"
+              @changed="refreshActors"
+            />
+            <AudioPanel
+              v-else-if="propertyTab === 'audio' && selectedScene !== null"
+              :scene="selectedScene"
+              :actor="selectedActor"
+            />
+            <AssetPanel
+              v-else-if="propertyTab === 'assets' && selectedScene !== null"
+              :scene="selectedScene"
+              @changed="refreshActors"
+            />
+            <template
+              v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
+            >
+              <PropertiesPanel
+                :scene="selectedScene"
+                :actor="selectedActor"
+                @changed="refreshActors"
+              />
+              <MaterialPanel
+                :scene="selectedScene"
+                :actor="selectedActor"
+                @changed="refreshActors"
+              />
+            </template>
+            <p v-if="selectedScene === null" class="empty">新建或选择一个场景</p>
+            <p
+              v-else-if="propertyTab === 'actor' && selectedActor === null"
+              class="empty"
+            >在层级里选中一个 Actor</p>
+          </div>
+        </div>
       </aside>
     </div>
 
@@ -613,3 +676,4 @@ onMounted(() => {
     </footer>
   </div>
 </template>
+

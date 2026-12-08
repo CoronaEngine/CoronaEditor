@@ -390,6 +390,22 @@ const bridge: Record<string, Handler> = {
   },
 }
 
+/** 等某个元素出现再点它：启动页挂载、蓝图文档载入都有先后，硬编码延时不可靠。 */
+function clickWhenReady(
+  find: () => HTMLElement | null,
+  done?: () => void,
+  attempt = 0,
+): void {
+  const target = find()
+  if (target) {
+    target.click()
+    done?.()
+    return
+  }
+  if (attempt > 40) return
+  window.setTimeout(() => clickWhenReady(find, done, attempt + 1), 100)
+}
+
 function install(): void {
   ;(window as unknown as { coronaNative?: Record<string, Handler> }).coronaNative = bridge
   if (params.get('mock') !== null) seedBlueprints()
@@ -397,17 +413,23 @@ function install(): void {
     window.location.hash = '#blueprint'
   }
   if (params.get('auto') === null) return
-  window.setTimeout(() => {
-    const target =
-      (document.querySelector('[data-action="start-create"]') as HTMLElement | null) ??
-      (document.querySelector('.start-page button.primary') as HTMLElement | null) ??
-      (document.querySelector('.start .btn-primary') as HTMLElement | null)
-    target?.click()
-    if (params.get('mode') !== 'blueprint' || params.get('compile') === null) return
-    window.setTimeout(() => {
-      ;(document.querySelector('[data-action="compile"]') as HTMLElement | null)?.click()
-    }, 700)
-  }, 300)
+
+  const startButton = () =>
+    (document.querySelector('[data-action="start-create"]') as HTMLElement | null) ??
+    (document.querySelector('.start-page button.primary') as HTMLElement | null) ??
+    (document.querySelector('.start .btn-primary') as HTMLElement | null)
+
+  const tab = params.get('tab')
+  const wantCompile = params.get('mode') === 'blueprint' && params.get('compile') !== null
+
+  clickWhenReady(startButton, () => {
+    if (tab) {
+      clickWhenReady(() => document.querySelector(`[data-action="tab-${tab}"]`))
+      return
+    }
+    if (!wantCompile) return
+    clickWhenReady(() => document.querySelector('[data-action="compile"]'))
+  })
 }
 
 install()
