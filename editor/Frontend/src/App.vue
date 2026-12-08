@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -7,10 +7,11 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
-import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, type ActorSummary, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 import { describeError } from './ui/errors'
 import { assetStateLabel } from './ui/labels'
+import { pruneSelection } from './ui/lists'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
@@ -419,6 +420,8 @@ function refreshActors() {
   if (selectedScene.value === null) return
   withErrors(() => {
     actors.value = corona.listActors(selectedScene.value as number)
+    // Actor 可能在引擎侧被删掉：列表里没有的选中项必须作废，否则后面的写入会打到死 id。
+    selectedActor.value = pruneSelection(actors.value, selectedActor.value)
   })
 }
 
@@ -526,7 +529,7 @@ onMounted(() => {
         >蓝图</button>
       </nav>
       <span class="topbar__scene">{{ selectedSceneName }}</span>
-      <div class="topbar__menu-wrap">
+      <div v-if="nativePanelsAvailable" class="topbar__menu-wrap">
         <button class="topbar__menu" title="面板" data-action="panel-menu" @click.stop="menuOpen = !menuOpen">☰</button>
         <div v-if="menuOpen" class="topbar__menu-pop" @click.stop>
           <button

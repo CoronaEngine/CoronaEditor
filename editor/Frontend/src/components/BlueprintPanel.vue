@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NodeCanvas from './NodeCanvas.vue'
 import CodePreview from './CodePreview.vue'
@@ -275,6 +275,8 @@ function renameCurrent(): void {
 function compilePreview(): void {
   const document = current.value
   if (!document) return
+  // 代码面板会改变画布高度：先记住视图中心，展开后把画面放回原处。
+  canvas.value?.captureCenter()
   try {
     error.value = null
     compiled.value = compileGraph(document.graph, { id: document.id, name: document.name })
@@ -282,11 +284,20 @@ function compilePreview(): void {
   } catch (reason) {
     error.value = `编译失败：${describe(reason)}`
   }
+  void canvas.value?.restoreCenter()
 }
 
-function focusNode(nodeId: string): void {
-  // 诊断跳转后收起代码面板，让用户直接看到被定位的节点。
+function closeCompiled(): void {
+  canvas.value?.captureCenter()
   compiled.value = null
+  void canvas.value?.restoreCenter()
+}
+
+async function focusNode(nodeId: string): Promise<void> {
+  // 诊断跳转后收起代码面板，让用户直接看到被定位的节点。
+  canvas.value?.captureCenter()
+  compiled.value = null
+  await canvas.value?.restoreCenter()
   canvas.value?.focusNode(nodeId)
 }
 
@@ -503,7 +514,7 @@ watch(
         :compiled="compiled"
         :title="current?.name ?? 'blueprint'"
         :stale="compiledStale"
-        @close="compiled = null"
+        @close="closeCompiled"
         @focus-node="focusNode"
       />
     </main>

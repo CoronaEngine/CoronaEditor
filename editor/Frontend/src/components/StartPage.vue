@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { bridgeAvailable, pickPath, project, type RecentProject } from '../corona'
 import { describeError } from '../ui/errors'

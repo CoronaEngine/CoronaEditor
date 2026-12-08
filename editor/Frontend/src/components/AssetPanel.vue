@@ -35,7 +35,7 @@ async function importAndCreate() {
     <section class="section">
       <div class="section__title">资产</div>
       <div class="field field--single">
-        <span class="field__label">模型</span>
+        <span class="field__label">模型路径</span>
         <input class="input" v-model="path" type="text" />
       </div>
       <div class="actions">
@@ -47,4 +47,5 @@ async function importAndCreate() {
     </section>
   </div>
 </template>
+
 

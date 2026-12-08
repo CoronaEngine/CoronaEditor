@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AssetPanel from './AssetPanel.vue'
 import AudioPanel from './AudioPanel.vue'

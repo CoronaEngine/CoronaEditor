@@ -200,7 +200,7 @@ onMounted(load)
     <section class="section">
       <div class="section__title">渲染</div>
       <div class="field field--wide">
-        <span class="field__label">模式</span>
+        <span class="field__label">渲染</span>
         <select class="select" v-model="vision.render_mode">
           <option value="path_tracing">path tracing</option>
           <option value="restir">ReSTIR</option>
@@ -245,4 +245,5 @@ onMounted(load)
     </div>
   </div>
 </template>
+
 
