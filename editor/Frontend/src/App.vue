@@ -18,7 +18,7 @@ const BlueprintPanel = defineAsyncComponent(() => import('./components/Blueprint
 type ViewMode = 'scene' | 'blueprint'
 const mode = ref<ViewMode>(window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene')
 
-type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor' | 'material'
+type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor'
 const propertyTab = ref<PropertyTab>('camera')
 
 function setMode(next: ViewMode) {
@@ -338,13 +338,19 @@ function openDockPanels(): void {
   if (dockMode.value || !nativePanelsAvailable) return
   try {
     corona.createPanel('outliner')
-    for (const kind of ['camera', 'audio', 'assets', 'actor', 'material']) {
-      corona.createPanel(kind)
-    }
+    corona.createPanel('actor')
     dockMode.value = true
   } catch {
     // Older hosts have no native dock API; keep the in-page properties fallback.
     dockMode.value = false
+  }
+}
+
+function openPanel(kind: string): void {
+  try {
+    corona.createPanel(kind)
+  } catch {
+    // The fallback UI remains available if a panel cannot be created.
   }
 }
 
@@ -473,6 +479,13 @@ onMounted(() => {
       <button :class="{ active: mode === 'scene' }" @click="setMode('scene')">场景</button>
       <button :class="{ active: mode === 'blueprint' }" @click="setMode('blueprint')">蓝图</button>
     </div>
+    <div v-if="dockMode" class="topbar-panels">
+      <button @click="openPanel('outliner')">大纲</button>
+      <button @click="openPanel('actor')">Actor</button>
+      <button @click="openPanel('camera')">相机</button>
+      <button @click="openPanel('audio')">音频</button>
+      <button @click="openPanel('assets')">资产</button>
+    </div>
     <span class="topbar-scene muted">{{ selectedSceneName }}</span>
   </header>
 
@@ -581,21 +594,23 @@ onMounted(() => {
             :scene="selectedScene"
             @changed="refreshActors"
           />
-          <PropertiesPanel
+          <template
             v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
-            :scene="selectedScene"
-            :actor="selectedActor"
-            @changed="refreshActors"
-          />
-          <MaterialPanel
-            v-else-if="propertyTab === 'material' && selectedScene !== null && selectedActor !== null"
-            :scene="selectedScene"
-            :actor="selectedActor"
-            @changed="refreshActors"
-          />
+          >
+            <PropertiesPanel
+              :scene="selectedScene"
+              :actor="selectedActor"
+              @changed="refreshActors"
+            />
+            <MaterialPanel
+              :scene="selectedScene"
+              :actor="selectedActor"
+              @changed="refreshActors"
+            />
+          </template>
           <p v-if="selectedScene === null" class="empty-hint">新建或选择一个场景</p>
           <p
-            v-else-if="(propertyTab === 'actor' || propertyTab === 'material') && selectedActor === null"
+            v-else-if="propertyTab === 'actor' && selectedActor === null"
             class="empty-hint"
           >
             在大纲里选中一个 actor
@@ -614,9 +629,6 @@ onMounted(() => {
           </button>
           <button :class="{ active: propertyTab === 'actor' }" @click="propertyTab = 'actor'">
             Actor
-          </button>
-          <button :class="{ active: propertyTab === 'material' }" @click="propertyTab = 'material'">
-            材质
           </button>
         </nav>
       </section>
