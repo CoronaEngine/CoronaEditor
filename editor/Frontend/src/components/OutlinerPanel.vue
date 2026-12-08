@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { corona, on, type ActorSummary, type SceneInfo } from '../corona'
+import { corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from '../corona'
 import { publishSelection, readSelection, subscribeSelection, type Selection } from '../selection'
 
 const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
 const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
+const busy = ref(false)
+const status = ref<string | null>(null)
 const error = ref<string | null>(null)
 let syncing = false
 let unsubscribeSelection: (() => void) | null = null
@@ -69,16 +71,24 @@ function createScene(): void {
   })
 }
 
-function createActor(): void {
-  if (selectedScene.value === null) return
-  guard(() => {
-    const id = corona.createActor(selectedScene.value as number, {
-      name: 'actor',
-      transform: { position: [0, 0, 0] },
-    })
+async function importActorFile(): Promise<void> {
+  if (selectedScene.value === null || busy.value) return
+  const chosen = await pickPath('选择模型并创建 Actor', '*.fbx,*.glb,*.gltf,*.obj', false)
+  if (!chosen) return
+  busy.value = true
+  error.value = null
+  status.value = '导入中…'
+  try {
+    const id = await importModelAndCreateActor(selectedScene.value, chosen)
     loadActors()
     chooseActor(id)
-  })
+    status.value = '完成'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : String(reason)
+    status.value = null
+  } finally {
+    busy.value = false
+  }
 }
 
 function refresh(): void {
@@ -133,9 +143,9 @@ onBeforeUnmount(() => {
         <span class="outliner-actions">
           <button
             class="tiny"
-            title="新建 Actor"
-            :disabled="selectedScene === null"
-            @click="createActor"
+            title="选择模型并创建 Actor"
+            :disabled="selectedScene === null || busy"
+            @click="importActorFile"
           >
             ＋
           </button>
@@ -144,6 +154,7 @@ onBeforeUnmount(() => {
           </button>
         </span>
       </div>
+      <p v-if="status || busy" class="muted outliner-status">{{ busy ? '导入中…' : status }}</p>
       <div class="outliner-list">
         <div
           v-for="actor in actors"
@@ -174,6 +185,11 @@ onBeforeUnmount(() => {
 
 .outliner-page .outliner-block + .outliner-block {
   margin-top: 12px;
+}
+
+.outliner-status {
+  margin: 0 4px 6px;
+  font-size: 11px;
 }
 
 .panel-error {

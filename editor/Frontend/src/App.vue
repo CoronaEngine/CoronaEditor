@@ -480,7 +480,7 @@ onMounted(() => {
       <button :class="{ active: mode === 'blueprint' }" @click="setMode('blueprint')">蓝图</button>
     </div>
     <div v-if="dockMode" class="topbar-panels">
-      <button @click="openPanel('outliner')">大纲</button>
+      <button @click="openPanel('outliner')">场景树</button>
       <button @click="openPanel('actor')">Actor</button>
       <button @click="openPanel('camera')">相机</button>
       <button @click="openPanel('audio')">音频</button>

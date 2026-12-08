@@ -263,6 +263,20 @@ export async function waitForModel(
   }
 }
 
+/** Shared import path: import, wait for readiness, create the actor, release the temporary handle. */
+export async function importModelAndCreateActor(
+  scene: number,
+  path: string,
+): Promise<number> {
+  const model = corona.importModel(scene, path)
+  const state = await waitForModel(scene, model)
+  if (state !== 'ready') throw new Error(`模型导入失败：${state}`)
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
+  const actor = corona.createActor(scene, { name, geometry: { model_id: model } })
+  corona.releaseModel(scene, model)
+  return actor
+}
+
 // ---------------------------------------------------------------------------
 // Events: the engine pushes `scene.changed` / `model.state` through
 // window.__coronaEmit (see Corona::Systems::UI::publish_dynamic_event).
