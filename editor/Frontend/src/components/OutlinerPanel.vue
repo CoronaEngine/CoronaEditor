@@ -10,6 +10,17 @@ const selectedActor = ref<number | null>(null)
 const busy = ref(false)
 const status = ref<string | null>(null)
 const error = ref<string | null>(null)
+
+const ASSET_LABELS: Record<string, string> = {
+  queued: '排队中',
+  loading: '加载中',
+  ready: '已就绪',
+  failed: '加载失败',
+}
+
+function assetLabel(value: string): string {
+  return ASSET_LABELS[value] ?? value
+}
 let syncing = false
 let unsubscribeSelection: (() => void) | null = null
 let unsubscribeScene: (() => void) | null = null
@@ -73,7 +84,7 @@ function createScene(): void {
 
 async function importActorFile(): Promise<void> {
   if (selectedScene.value === null || busy.value) return
-  const chosen = await pickPath('选择模型并创建 Actor', '*.fbx,*.glb,*.gltf,*.obj', false)
+  const chosen = await pickPath('选择模型并创建对象', '*.fbx,*.glb,*.gltf,*.obj', false)
   if (!chosen) return
   busy.value = true
   error.value = null
@@ -139,11 +150,11 @@ onBeforeUnmount(() => {
 
     <div class="outliner-block">
       <div class="outliner-head">
-        <span>Actor</span>
+        <span>对象</span>
         <span class="outliner-actions">
           <button
             class="tiny"
-            title="选择模型并创建 Actor"
+            title="选择模型并创建对象"
             :disabled="selectedScene === null || busy"
             @click="importActorFile"
           >
@@ -165,9 +176,9 @@ onBeforeUnmount(() => {
           @dblclick="chooseActor(actor.id)"
         >
           <span>{{ actor.name }}</span>
-          <span class="tag">{{ actor.asset }}</span>
+          <span class="tag">{{ assetLabel(actor.asset) }}</span>
         </div>
-        <p v-if="actors.length === 0" class="muted">场景里还没有 actor</p>
+        <p v-if="actors.length === 0" class="muted">场景里还没有对象</p>
       </div>
     </div>
   </main>
