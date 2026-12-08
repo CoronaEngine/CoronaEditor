@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { bridgeAvailable, project } from '../corona'
 
 const emit = defineEmits<{ (event: 'opened', scene: number): void }>()
 
+const LAST_PROJECT_KEY = 'corona.lastProject'
 const baseDir = ref('CoronaProjects')
 const projectName = ref('MyProject')
 const openPath = ref('')
+const recentPath = ref('')
+const recentName = ref('')
 const busy = ref(false)
 const error = ref<string | null>(null)
 
@@ -17,15 +20,50 @@ function describe(reason: unknown): string {
   return String(reason)
 }
 
+function remember(path: string): void {
+  try {
+    localStorage.setItem(LAST_PROJECT_KEY, path)
+  } catch {
+    // file:// profiles may forbid storage; the recent-project scan still works.
+  }
+}
+
+async function loadRecent(): Promise<void> {
+  try {
+    const saved = localStorage.getItem(LAST_PROJECT_KEY)
+    if (saved) openPath.value = saved
+  } catch {
+    // no storage in this profile
+  }
+  try {
+    const recent = (await project.recent(baseDir.value)) as {
+      path?: string
+      name?: string
+    } | null
+    if (recent?.path) {
+      recentPath.value = recent.path
+      recentName.value = recent.name ?? recent.path
+      if (!openPath.value) openPath.value = recent.path
+    }
+  } catch {
+    // first run: no base directory yet
+  }
+}
+
+onMounted(() => {
+  void loadRecent()
+})
+
 async function run(action: () => Promise<unknown>): Promise<void> {
   if (busy.value) return
   busy.value = true
   error.value = null
   try {
-    const result = (await action()) as { scene?: number }
+    const result = (await action()) as { scene?: number; project_path?: string }
     if (typeof result?.scene !== 'number') {
       throw new Error('项目已创建，但没有返回场景句柄')
     }
+    if (result.project_path) remember(result.project_path)
     emit('opened', result.scene)
   } catch (reason) {
     error.value = describe(reason)
@@ -45,11 +83,12 @@ function createAndEnter(): void {
 }
 
 function openExisting(): void {
-  const path = openPath.value.trim()
+  const path = openPath.value.trim() || recentPath.value
   if (!path) {
-    error.value = '请填写项目目录'
+    error.value = '没有可复用的项目，请填写项目目录'
     return
   }
+  openPath.value = path
   void run(() => project.open(path))
 }
 </script>
@@ -102,6 +141,7 @@ function openExisting(): void {
           <button :disabled="busy || !bridgeAvailable" @click="openExisting">
             {{ busy ? '打开中…' : '打开并进入' }}
           </button>
+          <p v-if="recentName" class="hint">上次项目：{{ recentName }}</p>
           <p class="hint">打开包含 scene.ini 的项目目录。</p>
         </section>
       </div>
