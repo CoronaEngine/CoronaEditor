@@ -419,17 +419,30 @@ function install(): void {
     (document.querySelector('.start-page button.primary') as HTMLElement | null) ??
     (document.querySelector('.start .btn-primary') as HTMLElement | null)
 
+  const actorName = params.get('actor')
   const tab = params.get('tab')
   const wantCompile = params.get('mode') === 'blueprint' && params.get('compile') !== null
 
-  clickWhenReady(startButton, () => {
-    if (tab) {
-      clickWhenReady(() => document.querySelector(`[data-action="tab-${tab}"]`))
-      return
-    }
-    if (!wantCompile) return
-    clickWhenReady(() => document.querySelector('[data-action="compile"]'))
-  })
+  const steps: Array<() => HTMLElement | null> = []
+  if (actorName) {
+    steps.push(() => {
+      const rows = Array.from(document.querySelectorAll('.dock--left .row')) as HTMLElement[]
+      return (
+        rows.find(
+          (row) => (row.querySelector('.row__name')?.textContent ?? '').trim() === actorName,
+        ) ?? null
+      )
+    })
+  }
+  if (tab) steps.push(() => document.querySelector(`[data-action="tab-${tab}"]`))
+  if (wantCompile) steps.push(() => document.querySelector('[data-action="compile"]'))
+
+  const runSteps = (index = 0): void => {
+    if (index >= steps.length) return
+    clickWhenReady(steps[index], () => runSteps(index + 1))
+  }
+
+  clickWhenReady(startButton, () => runSteps())
 }
 
 install()

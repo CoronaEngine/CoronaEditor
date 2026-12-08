@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import {
   corona,
@@ -138,112 +138,175 @@ onMounted(load)
     <p v-if="error" class="banner">{{ error }}</p>
 
     <template v-if="info">
-      <header class="object-heading">
-        <div>
-          <span class="object-type">模型</span>
-          <h2>{{ info.name }}</h2>
-        </div>
+      <header class="object-head">
+        <span class="object-head__type">模型</span>
+        <span class="object-head__name">{{ info.name }}</span>
       </header>
 
-      <h3>模型</h3>
-      <div class="field">
-        <label>名称</label>
-        <input v-model="aliasDraft" type="text" @change="commitAlias" @keydown.enter.prevent="commitAlias" />
-      </div>
+      <section class="section">
+        <div class="section__title">模型</div>
+        <div class="field field--single">
+          <span class="field__label">名称</span>
+          <input
+            class="input"
+            v-model="aliasDraft"
+            type="text"
+            @change="commitAlias"
+            @keydown.enter.prevent="commitAlias"
+          />
+        </div>
+      </section>
 
-      <h3>变换</h3>
-      <div class="field">
-        <label>位置</label>
-        <span class="axis"><b>X</b><input v-model.number="position.x" type="number" step="0.1" @change="applyTransform" /></span>
-        <span class="axis"><b>Y</b><input v-model.number="position.y" type="number" step="0.1" @change="applyTransform" /></span>
-        <span class="axis"><b>Z</b><input v-model.number="position.z" type="number" step="0.1" @change="applyTransform" /></span>
-      </div>
-      <div class="field">
-        <label>旋转°</label>
-        <span class="axis"><b>X</b><input v-model.number="rotation.pitch" type="number" step="1" @change="applyTransform" /></span>
-        <span class="axis"><b>Y</b><input v-model.number="rotation.yaw" type="number" step="1" @change="applyTransform" /></span>
-        <span class="axis"><b>Z</b><input v-model.number="rotation.roll" type="number" step="1" @change="applyTransform" /></span>
-      </div>
-      <div class="field">
-        <label>缩放</label>
-        <span class="axis"><b>X</b><input v-model.number="scale.x" type="number" step="0.1" @change="applyTransform" /></span>
-        <span class="axis"><b>Y</b><input v-model.number="scale.y" type="number" step="0.1" @change="applyTransform" /></span>
-        <span class="axis"><b>Z</b><input v-model.number="scale.z" type="number" step="0.1" @change="applyTransform" /></span>
-      </div>
+      <section class="section">
+        <div class="section__title">变换</div>
+        <div class="field">
+          <span class="field__label">位置</span>
+          <label class="axis">
+            <i class="axis__key">X</i>
+            <input v-model.number="position.x" type="number" step="0.1" @change="applyTransform" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">Y</i>
+            <input v-model.number="position.y" type="number" step="0.1" @change="applyTransform" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">Z</i>
+            <input v-model.number="position.z" type="number" step="0.1" @change="applyTransform" />
+          </label>
+        </div>
+        <div class="field">
+          <span class="field__label">旋转°</span>
+          <label class="axis">
+            <i class="axis__key">X</i>
+            <input v-model.number="rotation.pitch" type="number" step="1" @change="applyTransform" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">Y</i>
+            <input v-model.number="rotation.yaw" type="number" step="1" @change="applyTransform" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">Z</i>
+            <input v-model.number="rotation.roll" type="number" step="1" @change="applyTransform" />
+          </label>
+        </div>
+        <div class="field">
+          <span class="field__label">缩放</span>
+          <label class="axis">
+            <i class="axis__key">X</i>
+            <input v-model.number="scale.x" type="number" step="0.1" @change="applyTransform" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">Y</i>
+            <input v-model.number="scale.y" type="number" step="0.1" @change="applyTransform" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">Z</i>
+            <input v-model.number="scale.z" type="number" step="0.1" @change="applyTransform" />
+          </label>
+        </div>
+      </section>
 
-      <h3>脚部 IK</h3>
-      <div class="field">
-        <label>末端效应器</label>
-        <input v-model="footBone" type="text" @change="applyFootPlant" />
-      </div>
-      <div class="field">
-        <label>骨骼链长度</label>
-        <input v-model.number="foot.chain" type="number" min="2" max="64" @change="applyFootPlant" />
-      </div>
-      <div class="field">
-        <label>阻尼系数</label>
-        <input v-model.number="foot.damping" type="number" step="0.01" @change="applyFootPlant" />
-      </div>
-      <div class="toolbar">
-        <button @click="clearFootPlant">清除</button>
-      </div>
+      <section class="section">
+        <div class="section__title">脚部 IK</div>
+        <div class="field field--single">
+          <span class="field__label">末端骨</span>
+          <input class="input" v-model="footBone" type="text" @change="applyFootPlant" />
+        </div>
+        <div class="field field--pair">
+          <span class="field__label">链长度</span>
+          <input
+            class="input"
+            v-model.number="foot.chain"
+            type="number"
+            min="2"
+            max="64"
+            @change="applyFootPlant"
+          />
+          <span class="field__label">阻尼</span>
+          <input
+            class="input"
+            v-model.number="foot.damping"
+            type="number"
+            step="0.01"
+            @change="applyFootPlant"
+          />
+        </div>
+        <div class="actions">
+          <button class="btn" @click="clearFootPlant">清除</button>
+        </div>
+      </section>
 
-      <h3>物理</h3>
-      <div class="field">
-        <label>刚体类型</label>
-        <select v-model="mechanics.body" @change="applyMechanics">
-          <option value="dynamic">动态</option>
-          <option value="kinematic">运动学</option>
-          <option value="static">静态</option>
-          <option value="phantom">幽灵</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>质量（kg）</label>
-        <input v-model.number="mechanics.mass" type="number" step="0.1" @change="applyMechanics" />
-      </div>
-      <div class="field">
-        <label>恢复系数</label>
-        <input v-model.number="mechanics.restitution" type="number" step="0.05" @change="applyMechanics" />
-      </div>
-      <div class="field">
-        <label>阻尼系数</label>
-        <input v-model.number="mechanics.damping" type="number" step="0.01" @change="applyMechanics" />
-      </div>
-      <div class="field">
-        <label>线性锁定</label>
-        <label class="muted"><input v-model="mechanics.lock_linear[0]" type="checkbox" @change="applyMechanics" /> X</label>
-        <label class="muted"><input v-model="mechanics.lock_linear[1]" type="checkbox" @change="applyMechanics" /> Y</label>
-        <label class="muted"><input v-model="mechanics.lock_linear[2]" type="checkbox" @change="applyMechanics" /> Z</label>
-      </div>
-      <div class="field">
-        <label>角度锁定</label>
-        <label class="muted"><input v-model="mechanics.lock_angular[0]" type="checkbox" @change="applyMechanics" /> X</label>
-        <label class="muted"><input v-model="mechanics.lock_angular[1]" type="checkbox" @change="applyMechanics" /> Y</label>
-        <label class="muted"><input v-model="mechanics.lock_angular[2]" type="checkbox" @change="applyMechanics" /> Z</label>
-      </div>
+      <section class="section">
+        <div class="section__title">物理</div>
+        <div class="field field--single">
+          <span class="field__label">刚体</span>
+          <select class="select" v-model="mechanics.body" @change="applyMechanics">
+            <option value="dynamic">动态</option>
+            <option value="kinematic">运动学</option>
+            <option value="static">静态</option>
+            <option value="phantom">幽灵</option>
+          </select>
+        </div>
+        <div class="field field--pair">
+          <span class="field__label">质量</span>
+          <input
+            class="input"
+            v-model.number="mechanics.mass"
+            type="number"
+            step="0.1"
+            @change="applyMechanics"
+          />
+          <span class="field__label">恢复</span>
+          <input
+            class="input"
+            v-model.number="mechanics.restitution"
+            type="number"
+            step="0.05"
+            @change="applyMechanics"
+          />
+        </div>
+        <div class="field field--single">
+          <span class="field__label">阻尼</span>
+          <input
+            class="input"
+            v-model.number="mechanics.damping"
+            type="number"
+            step="0.01"
+            @change="applyMechanics"
+          />
+        </div>
+        <div class="field">
+          <span class="field__label">线性锁定</span>
+          <label class="check">
+            <input v-model="mechanics.lock_linear[0]" type="checkbox" @change="applyMechanics" />
+            X
+          </label>
+          <label class="check">
+            <input v-model="mechanics.lock_linear[1]" type="checkbox" @change="applyMechanics" />
+            Y
+          </label>
+          <label class="check">
+            <input v-model="mechanics.lock_linear[2]" type="checkbox" @change="applyMechanics" />
+            Z
+          </label>
+        </div>
+        <div class="field">
+          <span class="field__label">角度锁定</span>
+          <label class="check">
+            <input v-model="mechanics.lock_angular[0]" type="checkbox" @change="applyMechanics" />
+            X
+          </label>
+          <label class="check">
+            <input v-model="mechanics.lock_angular[1]" type="checkbox" @change="applyMechanics" />
+            Y
+          </label>
+          <label class="check">
+            <input v-model="mechanics.lock_angular[2]" type="checkbox" @change="applyMechanics" />
+            Z
+          </label>
+        </div>
+      </section>
     </template>
   </div>
 </template>
 
-<style scoped>
-.axis {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.axis b {
-  flex: 0 0 10px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.axis input {
-  flex: 1;
-  min-width: 0;
-}
-</style>
