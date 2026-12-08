@@ -6,7 +6,6 @@ import { project, pickPath } from '../corona'
 // the archive and the engine builds the scene. This bar only shows the outcome.
 const emit = defineEmits<{ (event: 'opened', scene: number): void; (event: 'closed'): void }>()
 
-const path = ref('')
 const busy = ref(false)
 const status = ref('')
 const error = ref<string | null>(null)
@@ -58,18 +57,18 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
   }
 }
 
-const openProject = () => run('打开项目', () => project.open(path.value.trim()))
-const importScene = () => run('导入场景', () => project.importScene(path.value.trim()))
-
-// 原生对话框选中的是文件：项目档选 scene.ini，外部场景选 .xml / .pbrt。按扩展名决定走哪条。
-async function browse(): Promise<void> {
-  const chosen = await pickPath('打开场景', 'scene.ini,*.xml,*.pbrt,*.snapshot.json')
+const openProject = async (): Promise<void> => {
+  const chosen = await pickPath('打开项目文件夹', '', true)
   if (!chosen) return
-  path.value = chosen
-  if (/\.(xml|pbrt|snapshot\.json)$/i.test(chosen)) {
-    await importScene()
-  }
+  await run('打开项目', () => project.open(chosen))
 }
+
+const importScene = async (): Promise<void> => {
+  const chosen = await pickPath('导入场景', '*.xml,*.pbrt,*.snapshot.json')
+  if (!chosen) return
+  await run('导入场景', () => project.importScene(chosen))
+}
+
 const saveProject = () => run('保存', () => project.save())
 const closeProject = () =>
   run('关闭', async () => {
@@ -83,18 +82,8 @@ const closeProject = () =>
 
 <template>
   <div class="project-bar">
-    <input
-      v-model="path"
-      class="path"
-      type="text"
-      spellcheck="false"
-      placeholder="项目目录，或 .xml / .pbrt / .snapshot.json 路径"
-      :disabled="busy"
-      @keydown.enter="openProject"
-    />
-    <button :disabled="!canAct" @click="browse">浏览…</button>
-    <button :disabled="!canAct || !path.trim()" @click="openProject">打开项目</button>
-    <button :disabled="!canAct || !path.trim()" @click="importScene">导入场景</button>
+    <button :disabled="!canAct" @click="openProject">打开项目…</button>
+    <button :disabled="!canAct" @click="importScene">导入场景…</button>
     <button :disabled="!canAct || !openedName" @click="saveProject">保存</button>
     <button :disabled="!canAct || !openedName" @click="closeProject">关闭</button>
     <span v-if="openedName" class="name">{{ openedName }}</span>
@@ -124,23 +113,6 @@ const closeProject = () =>
   background: rgba(20, 23, 38, 0.96);
   border-bottom: 2px solid #2b3350;
   font-size: 12px;
-}
-
-.path {
-  flex: 1 1 320px;
-  min-width: 180px;
-  padding: 4px 10px;
-  border: 2px solid #3d476b;
-  border-radius: 10px;
-  background: #151a2b;
-  color: inherit;
-  font: inherit;
-  outline: none;
-}
-
-.path:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.2);
 }
 
 .name {
