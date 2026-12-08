@@ -70,9 +70,9 @@ onMounted(load)
 
       <div class="field">
         <label>基础颜色（Base Color）</label>
-        <input v-model.number="m.base_color[0]" type="number" step="0.05" />
-        <input v-model.number="m.base_color[1]" type="number" step="0.05" />
-        <input v-model.number="m.base_color[2]" type="number" step="0.05" />
+        <input v-model.number="m.base_color[0]" type="number" step="0.05" @change="apply" />
+        <input v-model.number="m.base_color[1]" type="number" step="0.05" @change="apply" />
+        <input v-model.number="m.base_color[2]" type="number" step="0.05" @change="apply" />
       </div>
 
       <div class="field">
@@ -82,6 +82,7 @@ onMounted(load)
           type="number"
           step="0.05"
           style="grid-column: span 3"
+          @change="apply"
         />
       </div>
 
@@ -92,13 +93,13 @@ onMounted(load)
           type="number"
           step="0.05"
           style="grid-column: span 3"
+          @change="apply"
         />
       </div>
     </div>
 
     <div class="toolbar">
-      <button class="primary" :disabled="materials.length === 0" @click="apply">应用材质</button>
-      <button @click="load">放弃修改并重新读取</button>
+      <button @click="load">重新读取</button>
     </div>
   </div>
 </template>
