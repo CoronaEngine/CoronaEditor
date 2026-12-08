@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -7,7 +7,7 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
-import { bridgeAvailable, corona, nativePanelsAvailable, on, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
@@ -40,7 +40,8 @@ const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
 const started = ref(false)
-const dockMode = ref(false)
+const statusText = ref('')
+const statusTone = ref<'info' | 'success' | 'error'>('info')
 let applyingRemoteSelection = false
 
 const selectedSceneName = computed(() => {
@@ -330,27 +331,20 @@ function onProjectOpened(scene: number) {
   refreshScenes()
   selectScene(scene)
   publishSelection({ scene, actor: null })
-  openDockPanels()
 }
 
-/** Open the native ImGui-docked panels once the editor has a project. */
-function openDockPanels(): void {
-  if (dockMode.value || !nativePanelsAvailable) return
-  try {
-    corona.createPanel('outliner')
-    corona.createPanel('actor')
-    dockMode.value = true
-  } catch {
-    // Older hosts have no native dock API; keep the in-page properties fallback.
-    dockMode.value = false
-  }
+/** 顶栏的瞬时状态（打开/导入/保存/关闭）统一落在底栏，内容由 ProjectBar 提供。 */
+function onStatus(payload: { tone: 'info' | 'success' | 'error'; text: string }): void {
+  statusTone.value = payload.tone
+  statusText.value = payload.text
 }
 
+/** Open one native dock panel on demand (the ☰ menu owns the entry points). */
 function openPanel(kind: string): void {
   try {
     corona.createPanel(kind)
   } catch {
-    // The fallback UI remains available if a panel cannot be created.
+    // Older hosts have no native panel API; the in-page layout keeps working.
   }
 }
 
@@ -466,184 +460,70 @@ onMounted(() => {
 <template>
   <StartPage v-if="!started" @opened="enterProject" />
 
-  <template v-else>
-  <div v-if="!bridgeAvailable" class="banner">
-    coronaNative 未注入：这需要在 CoronaEngine 宿主里运行（不是普通浏览器）。
-  </div>
-  <div v-else-if="error" class="banner">{{ error }}</div>
-
-  <header class="topbar">
-    <span class="topbar-mark">C</span>
-    <span class="topbar-title">Corona</span>
-    <div class="topbar-modes">
-      <button :class="{ active: mode === 'scene' }" @click="setMode('scene')">场景</button>
-      <button :class="{ active: mode === 'blueprint' }" @click="setMode('blueprint')">蓝图</button>
+  <div v-else class="app-shell">
+    <div v-if="!bridgeAvailable" class="banner banner--top">
+      coronaNative 未注入：这需要在 CoronaEngine 宿主里运行（不是普通浏览器）。
     </div>
-    <div v-if="dockMode" class="topbar-panels">
-      <button @click="openPanel('outliner')">场景树</button>
-      <button @click="openPanel('actor')">Actor</button>
-      <button @click="openPanel('camera')">相机</button>
-      <button @click="openPanel('audio')">音频</button>
-      <button @click="openPanel('assets')">资产</button>
+    <div v-else-if="error" class="banner banner--top">{{ error }}</div>
+
+    <header class="topbar">
+      <span class="topbar__brand">C</span>
+      <span class="topbar__title">Corona</span>
+      <ProjectBar @opened="onProjectOpened" @closed="refreshScenes" @status="onStatus" />
+      <nav class="topbar__modes">
+        <button
+          :class="{ 'is-active': mode === 'scene' }"
+          data-action="mode-scene"
+          @click="setMode('scene')"
+        >场景</button>
+        <button
+          :class="{ 'is-active': mode === 'blueprint' }"
+          data-action="mode-blueprint"
+          @click="setMode('blueprint')"
+        >蓝图</button>
+      </nav>
+      <span class="topbar__scene">{{ selectedSceneName }}</span>
+      <button class="topbar__menu" title="面板">☰</button>
+    </header>
+
+    <div v-if="mode === 'scene'" class="workspace">
+      <aside class="dock dock--left">
+        <div class="dock__head">层级</div>
+        <div class="dock__body"></div>
+      </aside>
+
+      <main
+        class="viewport"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+        @wheel.prevent="onWheel"
+        @contextmenu.prevent
+      >
+        <span v-if="selectedScene !== null" class="viewport__chip">场景 · 透视</span>
+        <p v-else class="viewport__hint">新建或选择一个场景</p>
+      </main>
+
+      <aside class="dock dock--right">
+        <div class="dock__body"></div>
+      </aside>
     </div>
-    <span class="topbar-scene muted">{{ selectedSceneName }}</span>
-  </header>
 
-  <ProjectBar @opened="onProjectOpened" @closed="refreshScenes" />
+    <BlueprintPanel v-else :scene="selectedScene" />
 
-
-  <!-- 透明交互层：面板之外的地方拖动 = 轨道旋转，滚轮 = 缩放。只在场景模式存在。 -->
-  <div
-    v-if="mode === 'scene'"
-    class="viewport"
-    @pointerdown="onPointerDown"
-    @pointermove="onPointerMove"
-    @pointerup="onPointerUp"
-    @pointercancel="onPointerUp"
-    @wheel.prevent="onWheel"
-    @contextmenu.prevent
-  ></div>
-
-  <div v-if="mode === 'scene'" class="workspace" :class="{ 'dock-mode': dockMode }">
-    <main class="stage">
-      <p v-if="selectedScene === null" class="stage-hint">新建或选择一个场景</p>
-      <span v-else class="viewport-label">场景 · 透视</span>
-    </main>
-
-    <aside v-if="!dockMode" class="right-dock">
-      <section class="panel outliner">
-        <h2>大纲</h2>
-        <div class="outliner-body">
-          <div class="outliner-block">
-            <div class="outliner-head">
-              <span>场景</span>
-              <span class="outliner-actions">
-                <button class="tiny" title="新建场景" @click="createScene">＋</button>
-                <button class="tiny" title="刷新" @click="refreshScenes">↻</button>
-              </span>
-            </div>
-            <div class="outliner-list">
-              <div
-                v-for="scene in scenes"
-                :key="scene.id"
-                class="row"
-                :class="{ selected: scene.id === selectedScene }"
-                @click="selectScene(scene.id)"
-              >
-                <span>{{ scene.name }}</span>
-                <span class="tag">#{{ scene.id }}</span>
-              </div>
-              <p v-if="scenes.length === 0" class="muted">还没有场景</p>
-            </div>
-          </div>
-
-          <div class="outliner-block">
-            <div class="outliner-head">
-              <span>Actor</span>
-              <span class="outliner-actions">
-                <button
-                  class="tiny"
-                  title="新建 Actor"
-                  :disabled="selectedScene === null"
-                  @click="createActor"
-                >
-                  ＋
-                </button>
-                <button
-                  class="tiny"
-                  title="刷新"
-                  :disabled="selectedScene === null"
-                  @click="refreshActors"
-                >
-                  ↻
-                </button>
-              </span>
-            </div>
-            <div class="outliner-list">
-              <div
-                v-for="actor in actors"
-                :key="actor.id"
-                class="row"
-                :class="{ selected: actor.id === selectedActor }"
-                @click="selectActor(actor.id)"
-                @dblclick="focusActor(actor.id)"
-              >
-                <span>{{ actor.name }}</span>
-                <span class="tag">{{ actor.asset }}</span>
-              </div>
-              <p v-if="actors.length === 0" class="muted">场景里还没有 Actor</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section v-if="!dockMode" class="panel properties">
-        <div class="property-body">
-          <CameraPanel
-            v-if="propertyTab === 'camera' && selectedScene !== null"
-            :scene="selectedScene"
-            @changed="refreshActors"
-          />
-          <AudioPanel
-            v-else-if="propertyTab === 'audio' && selectedScene !== null"
-            :scene="selectedScene"
-            :actor="selectedActor"
-          />
-          <AssetPanel
-            v-else-if="propertyTab === 'assets' && selectedScene !== null"
-            :scene="selectedScene"
-            @changed="refreshActors"
-          />
-          <template
-            v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
-          >
-            <PropertiesPanel
-              :scene="selectedScene"
-              :actor="selectedActor"
-              @changed="refreshActors"
-            />
-            <MaterialPanel
-              :scene="selectedScene"
-              :actor="selectedActor"
-              @changed="refreshActors"
-            />
-          </template>
-          <p v-if="selectedScene === null" class="empty-hint">新建或选择一个场景</p>
-          <p
-            v-else-if="propertyTab === 'actor' && selectedActor === null"
-            class="empty-hint"
-          >
-            在场景树里选中一个 Actor
-          </p>
-        </div>
-
-        <nav class="property-tabs">
-          <button :class="{ active: propertyTab === 'camera' }" @click="propertyTab = 'camera'">
-            相机
-          </button>
-          <button :class="{ active: propertyTab === 'audio' }" @click="propertyTab = 'audio'">
-            音频
-          </button>
-          <button :class="{ active: propertyTab === 'assets' }" @click="propertyTab = 'assets'">
-            资产
-          </button>
-          <button :class="{ active: propertyTab === 'actor' }" @click="propertyTab = 'actor'">
-            Actor
-          </button>
-        </nav>
-      </section>
-    </aside>
+    <footer class="statusbar">
+      <span>{{ selectedSceneName }}</span>
+      <span>{{ actors.length }} 个 Actor</span>
+      <span v-if="selectedActor !== null">Actor #{{ selectedActor }}</span>
+      <span
+        v-if="statusText"
+        class="statusbar__status"
+        :class="`statusbar__status--${statusTone}`"
+      >{{ statusText }}</span>
+      <span class="statusbar__spacer"></span>
+      <span class="statusbar__hint">右键转头 · WASD/QE 移动 · 滚轮推拉 · 双击聚焦</span>
+      <span>{{ mode === 'scene' ? '场景' : '蓝图' }}</span>
+    </footer>
   </div>
-
-  <!-- 蓝图模式：画布盖住 3D 视口；节点图代码按需加载。 -->
-  <BlueprintPanel v-else :scene="selectedScene" />
-
-  <footer class="statusbar">
-    <span class="statusbar-item">{{ selectedSceneName }}</span>
-    <span class="statusbar-item">{{ actors.length }} 个 Actor</span>
-    <span v-if="selectedActor !== null" class="statusbar-item">Actor #{{ selectedActor }}</span>
-    <span class="statusbar-spacer"></span>
-    <span class="statusbar-item">{{ mode === 'scene' ? '场景' : '蓝图' }}</span>
-  </footer>
-  </template>
 </template>
