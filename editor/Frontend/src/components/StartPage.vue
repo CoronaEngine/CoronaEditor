@@ -190,6 +190,8 @@ function openRecent(entry: RecentProject): void {
 
 .start-card {
   width: min(1120px, 94vw);
+  max-height: calc(100vh - 56px);
+  overflow: auto;
   padding: 40px 44px 36px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 20px;
@@ -332,9 +334,27 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 260px;
-  overflow: auto;
+  max-height: clamp(160px, 30vh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #3b4350 transparent;
+}
+
+.recent-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.recent-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #3b4350;
+  background-clip: padding-box;
+}
+
+.recent-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .recent-row {
