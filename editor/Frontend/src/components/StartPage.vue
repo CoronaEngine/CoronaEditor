@@ -128,45 +128,47 @@ function openRecent(entry: RecentProject): void {
       <p v-else-if="error" class="start-error">{{ error }}</p>
 
       <div class="columns">
-        <section class="start-section">
-          <h2>新建项目</h2>
-          <label>
-            项目目录
-            <input v-model="baseDir" type="text" spellcheck="false" placeholder="CoronaProjects" />
-          </label>
-          <label>
-            项目名
-            <input v-model="projectName" type="text" spellcheck="false" placeholder="MyProject" />
-          </label>
-          <button class="primary wide" :disabled="busy || !bridgeAvailable" @click="createAndEnter">
-            {{ busy ? '创建中…' : '创建并进入' }}
-          </button>
-          <p class="hint">目录相对于引擎工作目录；会自动创建项目目录、默认场景和相机。</p>
-        </section>
+        <div class="left-column">
+          <section class="start-section">
+            <h2>新建项目</h2>
+            <label>
+              项目目录
+              <input v-model="baseDir" type="text" spellcheck="false" placeholder="CoronaProjects" />
+            </label>
+            <label>
+              项目名
+              <input v-model="projectName" type="text" spellcheck="false" placeholder="MyProject" />
+            </label>
+            <button class="primary wide" :disabled="busy || !bridgeAvailable" @click="createAndEnter">
+              {{ busy ? '创建中…' : '创建并进入' }}
+            </button>
+            <p class="hint">目录相对于引擎工作目录；会自动创建项目目录、默认场景和相机。</p>
+          </section>
 
-        <section class="start-section">
-          <h2>打开项目</h2>
-          <button class="primary wide" :disabled="busy || !bridgeAvailable" @click="browseAndOpen">
-            {{ busy ? '打开中…' : '浏览项目文件夹…' }}
-          </button>
-          <p class="hint">弹出文件管理器，选择包含 scene.ini 的项目文件夹。</p>
+          <section class="start-section">
+            <h2>打开项目</h2>
+            <button class="primary wide" :disabled="busy || !bridgeAvailable" @click="browseAndOpen">
+              {{ busy ? '打开中…' : '浏览项目文件夹…' }}
+            </button>
+            <p class="hint">弹出文件管理器，选择包含 scene.ini 的项目文件夹。</p>
+          </section>
+        </div>
 
-          <template v-if="recent.length">
-            <h3>最近项目</h3>
-            <div class="recent-list">
-              <button
-                v-for="entry in recent"
-                :key="entry.path"
-                class="recent-row"
-                :disabled="busy"
-                @click="openRecent(entry)"
-              >
-                <span class="recent-name">{{ entry.name }}</span>
-                <span class="recent-path">{{ entry.path }}</span>
-              </button>
-            </div>
-          </template>
-          <p v-else class="hint empty">还没有最近项目。</p>
+        <section class="recent-panel">
+          <h2>最近项目</h2>
+          <div v-if="recent.length" class="recent-list">
+            <button
+              v-for="entry in recent"
+              :key="entry.path"
+              class="recent-row"
+              :disabled="busy"
+              @click="openRecent(entry)"
+            >
+              <span class="recent-name">{{ entry.name }}</span>
+              <span class="recent-path">{{ entry.path }}</span>
+            </button>
+          </div>
+          <p v-else class="recent-empty">还没有最近项目。</p>
         </section>
       </div>
     </section>
@@ -255,8 +257,16 @@ h3 {
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 44px;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 40px;
+  align-items: stretch;
+}
+
+.left-column {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
 }
 
 .start-section {
@@ -264,6 +274,21 @@ h3 {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+.recent-panel {
+  display: flex;
+  flex-direction: column;
+  height: 430px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.recent-panel h2 {
+  margin-bottom: 12px;
 }
 
 label {
@@ -333,13 +358,23 @@ button:disabled {
 .recent-list {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   gap: 8px;
-  max-height: clamp(160px, 30vh, 260px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 4px;
   scrollbar-width: thin;
   scrollbar-color: #3b4350 transparent;
+}
+
+.recent-empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #8b9098);
 }
 
 .recent-list::-webkit-scrollbar {
@@ -360,6 +395,7 @@ button:disabled {
 .recent-row {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   align-items: flex-start;
   gap: 4px;
   width: 100%;
@@ -419,6 +455,10 @@ button:disabled {
   .columns {
     grid-template-columns: 1fr;
     gap: 28px;
+  }
+
+  .recent-panel {
+    height: 300px;
   }
 }
 </style>
