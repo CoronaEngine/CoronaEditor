@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { corona, waitForModel } from '../corona'
+import { importModelAndCreateActor } from '../corona'
 
 const props = defineProps<{ scene: number }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
@@ -16,16 +16,7 @@ async function importAndCreate() {
   error.value = null
   status.value = '导入中…'
   try {
-    const model = corona.importModel(props.scene, path.value)
-    const state = await waitForModel(props.scene, model)
-    if (state !== 'ready') throw new Error(`模型导入失败：${state}`)
-
-    status.value = '创建 actor…'
-    corona.createActor(props.scene, {
-      name: path.value.split('/').pop() ?? 'model',
-      geometry: { model_id: model },
-    })
-    corona.releaseModel(props.scene, model)
+    await importModelAndCreateActor(props.scene, path.value)
     status.value = '完成'
     emit('changed')
   } catch (e) {
