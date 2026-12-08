@@ -435,6 +435,9 @@ function install(): void {
     })
   }
   if (tab) steps.push(() => document.querySelector(`[data-action="tab-${tab}"]`))
+  if (params.get('menu') !== null) {
+    steps.push(() => document.querySelector('[data-action="panel-menu"]'))
+  }
   if (wantCompile) steps.push(() => document.querySelector('[data-action="compile"]'))
 
   const runSteps = (index = 0): void => {

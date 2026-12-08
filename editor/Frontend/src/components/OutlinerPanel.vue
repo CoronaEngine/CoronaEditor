@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from '../corona'
 import { publishSelection, readSelection, subscribeSelection, type Selection } from '../selection'
@@ -113,94 +113,66 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="panel-page outliner-page">
-    <p v-if="error" class="panel-error">{{ error }}</p>
+  <main class="panel-page">
+    <p v-if="error" class="banner">{{ error }}</p>
 
-    <div class="outliner-block">
-      <div class="outliner-head">
+    <section class="dock__group">
+      <div class="dock__group-head">
         <span>场景</span>
-        <span class="outliner-actions">
-          <button class="tiny" title="新建场景" @click="createScene">＋</button>
-          <button class="tiny" title="刷新" @click="refresh">↻</button>
+        <span class="dock__actions">
+          <button class="icon-btn" title="新建场景" @click="createScene">＋</button>
+          <button class="icon-btn" title="刷新" @click="refresh">↻</button>
         </span>
       </div>
-      <div class="outliner-list">
+      <div class="dock__list">
         <div
           v-for="scene in scenes"
           :key="scene.id"
           class="row"
-          :class="{ selected: scene.id === selectedScene }"
+          :class="{ 'row--selected': scene.id === selectedScene }"
           @click="chooseScene(scene.id)"
         >
-          <span>{{ scene.name }}</span>
-          <span class="tag">#{{ scene.id }}</span>
+          <span class="row__name">{{ scene.name }}</span>
+          <span class="row__meta">#{{ scene.id }}</span>
         </div>
-        <p v-if="scenes.length === 0" class="muted">还没有场景</p>
+        <p v-if="scenes.length === 0" class="empty">还没有场景</p>
       </div>
-    </div>
+    </section>
 
-    <div class="outliner-block">
-      <div class="outliner-head">
+    <section class="dock__group">
+      <div class="dock__group-head">
         <span>Actor</span>
-        <span class="outliner-actions">
+        <span class="dock__actions">
           <button
-            class="tiny"
+            class="icon-btn icon-btn--text"
             title="选择模型并创建 Actor"
             :disabled="selectedScene === null || busy"
             @click="importActorFile"
-          >
-            ＋
-          </button>
-          <button class="tiny" title="刷新" :disabled="selectedScene === null" @click="loadActors">
-            ↻
-          </button>
+          >导入</button>
+          <button
+            class="icon-btn"
+            title="刷新"
+            :disabled="selectedScene === null"
+            @click="loadActors"
+          >↻</button>
         </span>
       </div>
-      <p v-if="status || busy" class="muted outliner-status">{{ busy ? '导入中…' : status }}</p>
-      <div class="outliner-list">
+      <p v-if="status || busy" class="hint dock__hint">{{ busy ? '导入中…' : status }}</p>
+      <div class="dock__list">
         <div
           v-for="actor in actors"
           :key="actor.id"
           class="row"
-          :class="{ selected: actor.id === selectedActor }"
+          :class="{ 'row--selected': actor.id === selectedActor }"
           @click="chooseActor(actor.id)"
           @dblclick="chooseActor(actor.id)"
         >
-          <span>{{ actor.name }}</span>
-          <span class="tag">{{ assetStateLabel(actor.asset) }}</span>
+          <span class="row__name">{{ actor.name }}</span>
+          <span class="row__meta">{{ assetStateLabel(actor.asset) }}</span>
         </div>
-        <p v-if="actors.length === 0" class="muted">场景里还没有 Actor</p>
+        <p v-if="actors.length === 0" class="empty">场景里还没有 Actor</p>
       </div>
-    </div>
+    </section>
   </main>
 </template>
 
-<style scoped>
-.outliner-page {
-  min-height: 100vh;
-  padding: 10px;
-  overflow: auto;
-  background: #1b2033;
-  color: var(--text, #f2f4ff);
-  font-family: var(--font-ui, 'Segoe UI Rounded', system-ui, sans-serif);
-}
-
-.outliner-page .outliner-block + .outliner-block {
-  margin-top: 12px;
-}
-
-.outliner-status {
-  margin: 0 4px 6px;
-  font-size: 11px;
-}
-
-.panel-error {
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border: 2px solid #7a3d55;
-  border-radius: 12px;
-  background: #5b2f45;
-  color: #ffe3ec;
-  font-weight: 600;
-}
-</style>

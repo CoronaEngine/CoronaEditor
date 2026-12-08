@@ -45,6 +45,15 @@ const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
 const importingActor = ref(false)
+const menuOpen = ref(false)
+/** 原生停靠面板的入口；dock 模式结构优化不在本次范围，只保留能力。 */
+const PANEL_ITEMS = [
+  { kind: 'outliner', label: '场景树' },
+  { kind: 'actor', label: 'Actor' },
+  { kind: 'camera', label: '相机' },
+  { kind: 'audio', label: '音频' },
+  { kind: 'assets', label: '资产' },
+] as const
 let applyingRemoteSelection = false
 
 const selectedSceneName = computed(() => {
@@ -351,6 +360,11 @@ function openPanel(kind: string): void {
   }
 }
 
+function choosePanel(kind: string): void {
+  menuOpen.value = false
+  openPanel(kind)
+}
+
 /** Selection lives in the native Outliner panel too; apply it without echoing it back. */
 function applyRemoteSelection(selection: Selection): void {
   if (selection.scene === selectedScene.value && selection.actor === selectedActor.value) return
@@ -473,6 +487,13 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', () => pressed.clear())
+  // ☰ 面板菜单：点空白处或按 Esc 收起。
+  window.addEventListener('click', () => {
+    menuOpen.value = false
+  })
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') menuOpen.value = false
+  })
   moveFrame = requestAnimationFrame(tickMovement)
   // 右键用于轨道旋转，屏蔽浏览器右键菜单。
   window.addEventListener('contextmenu', (event) => event.preventDefault())
@@ -505,7 +526,17 @@ onMounted(() => {
         >蓝图</button>
       </nav>
       <span class="topbar__scene">{{ selectedSceneName }}</span>
-      <button class="topbar__menu" title="面板">☰</button>
+      <div class="topbar__menu-wrap">
+        <button class="topbar__menu" title="面板" data-action="panel-menu" @click.stop="menuOpen = !menuOpen">☰</button>
+        <div v-if="menuOpen" class="topbar__menu-pop" @click.stop>
+          <button
+            v-for="item in PANEL_ITEMS"
+            :key="item.kind"
+            class="topbar__menu-item"
+            @click="choosePanel(item.kind)"
+          >{{ item.label }}</button>
+        </div>
+      </div>
     </header>
 
     <div v-if="mode === 'scene'" class="workspace">
@@ -676,4 +707,5 @@ onMounted(() => {
     </footer>
   </div>
 </template>
+
 
