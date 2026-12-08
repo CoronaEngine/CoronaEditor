@@ -1,0 +1,52 @@
+/*
+ * 设计令牌：颜色、尺寸、字体。只在 :root 定义一次，组件只用变量。
+ * 取值与 docs/editor-frontend-redesign-design.md 第 3 节一致。
+ */
+:root {
+  color-scheme: dark;
+
+  /* 底色 */
+  --c-app: #282828;
+  --c-panel: #303030;
+  --c-sunken: #1f1f1f;
+  --c-widget: #3a3a3a;
+  --c-hover: #333333;
+
+  /* 线条 */
+  --c-line: #1b1b1b;
+  --c-line-control: #4a4a4a;
+  --c-line-soft: #3a3a3a;
+
+  /* 文字 */
+  --c-text: #dcdcdc;
+  --c-text-dim: #c8c8c8;
+  --c-text-muted: #9c9c9c;
+  --c-heading: #b9b9b9;
+
+  /* 强调与语义 */
+  --c-accent: #4a86d8;
+  --c-accent-soft: rgba(74, 134, 216, 0.16);
+  --c-selected: #2c5d87;
+  --c-warn: #e0b464;
+  --c-error: #e07f8c;
+  --c-ok: #7fbf8a;
+
+  /* 圆角 */
+  --r-control: 3px;
+  --r-panel: 4px;
+
+  /* 尺寸 */
+  --h-topbar: 34px;
+  --h-status: 22px;
+  --h-panelhead: 26px;
+  --h-row: 22px;
+  --h-control: 22px;
+  --w-left: 248px;
+  --w-right: 300px;
+  --w-left-bp: 240px;
+  --w-right-bp: 290px;
+
+  /* 字体 */
+  --font-ui: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
+  --font-mono: Consolas, 'Cascadia Mono', monospace;
+}
