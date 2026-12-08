@@ -481,7 +481,7 @@ onMounted(() => {
     </div>
     <div v-if="dockMode" class="topbar-panels">
       <button @click="openPanel('outliner')">场景树</button>
-      <button @click="openPanel('actor')">对象</button>
+      <button @click="openPanel('actor')">Actor</button>
       <button @click="openPanel('camera')">相机</button>
       <button @click="openPanel('audio')">音频</button>
       <button @click="openPanel('assets')">资产</button>
@@ -539,11 +539,11 @@ onMounted(() => {
 
           <div class="outliner-block">
             <div class="outliner-head">
-              <span>对象</span>
+              <span>Actor</span>
               <span class="outliner-actions">
                 <button
                   class="tiny"
-                  title="新建对象"
+                  title="新建 Actor"
                   :disabled="selectedScene === null"
                   @click="createActor"
                 >
@@ -571,7 +571,7 @@ onMounted(() => {
                 <span>{{ actor.name }}</span>
                 <span class="tag">{{ actor.asset }}</span>
               </div>
-              <p v-if="actors.length === 0" class="muted">场景里还没有对象</p>
+              <p v-if="actors.length === 0" class="muted">场景里还没有 Actor</p>
             </div>
           </div>
         </div>
@@ -613,7 +613,7 @@ onMounted(() => {
             v-else-if="propertyTab === 'actor' && selectedActor === null"
             class="empty-hint"
           >
-            在场景树里选中一个对象
+            在场景树里选中一个 Actor
           </p>
         </div>
 
@@ -628,7 +628,7 @@ onMounted(() => {
             资产
           </button>
           <button :class="{ active: propertyTab === 'actor' }" @click="propertyTab = 'actor'">
-            对象
+            Actor
           </button>
         </nav>
       </section>
@@ -640,8 +640,8 @@ onMounted(() => {
 
   <footer class="statusbar">
     <span class="statusbar-item">{{ selectedSceneName }}</span>
-    <span class="statusbar-item">{{ actors.length }} 个对象</span>
-    <span v-if="selectedActor !== null" class="statusbar-item">对象 #{{ selectedActor }}</span>
+    <span class="statusbar-item">{{ actors.length }} 个 Actor</span>
+    <span v-if="selectedActor !== null" class="statusbar-item">Actor #{{ selectedActor }}</span>
     <span class="statusbar-spacer"></span>
     <span class="statusbar-item">{{ mode === 'scene' ? '场景' : '蓝图' }}</span>
   </footer>

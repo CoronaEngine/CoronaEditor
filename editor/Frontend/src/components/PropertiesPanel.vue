@@ -175,7 +175,7 @@ onMounted(load)
 
 <template>
   <div>
-    <h2>对象 #{{ actor }}</h2>
+    <h2>Actor #{{ actor }}</h2>
 
     <p v-if="error" class="banner">{{ error }}</p>
 
@@ -207,61 +207,61 @@ onMounted(load)
       </div>
 
       <div class="field">
-        <label>显示状态</label>
+        <label>可见性</label>
         <button @click="toggleVisible">{{ info.visible ? '隐藏' : '显示' }}</button>
       </div>
 
       <div class="field">
-        <label>模型状态</label>
+        <label>资产状态</label>
         <span class="muted">{{ assetLabel(info.asset) }}</span>
       </div>
 
-      <h3>物理（移动与碰撞）</h3>
+      <h3>物理 / Rigid Body</h3>
 
       <div class="field">
-        <label>物理类型</label>
+        <label>刚体类型</label>
         <select v-model="mechanics.body" style="grid-column: span 3">
-          <option value="static">静态（固定不动）</option>
-          <option value="dynamic">动态（受重力和碰撞）</option>
-          <option value="kinematic">运动学（由代码或动画驱动）</option>
-          <option value="phantom">幽灵（只检测碰撞，不阻挡）</option>
+          <option value="static">Static（静态）</option>
+          <option value="dynamic">Dynamic（动态）</option>
+          <option value="kinematic">Kinematic（运动学）</option>
+          <option value="phantom">Phantom（幽灵体）</option>
         </select>
       </div>
 
       <div class="field">
-        <label>质量（千克）</label>
+        <label>质量（kg）</label>
         <input v-model.number="mechanics.mass" type="number" step="0.1" style="grid-column: span 3" />
       </div>
 
       <div class="field">
-        <label>弹性（0–1）</label>
+        <label>恢复系数（0–1）</label>
         <input v-model.number="mechanics.restitution" type="number" step="0.05" style="grid-column: span 3" />
       </div>
 
       <div class="field">
-        <label>阻尼（0–1）</label>
+        <label>阻尼系数（0–1）</label>
         <input v-model.number="mechanics.damping" type="number" step="0.01" style="grid-column: span 3" />
       </div>
 
       <div class="field">
-        <label>位置锁定</label>
-        <label class="check"><input v-model="mechanics.lock_linear[0]" type="checkbox" /> X 轴</label>
-        <label class="check"><input v-model="mechanics.lock_linear[1]" type="checkbox" /> Y 轴</label>
-        <label class="check"><input v-model="mechanics.lock_linear[2]" type="checkbox" /> Z 轴</label>
+        <label>线性锁定</label>
+        <label class="check"><input v-model="mechanics.lock_linear[0]" type="checkbox" /> Lx</label>
+        <label class="check"><input v-model="mechanics.lock_linear[1]" type="checkbox" /> Ly</label>
+        <label class="check"><input v-model="mechanics.lock_linear[2]" type="checkbox" /> Lz</label>
       </div>
 
       <div class="field">
-        <label>旋转锁定</label>
-        <label class="check"><input v-model="mechanics.lock_angular[0]" type="checkbox" /> X 轴</label>
-        <label class="check"><input v-model="mechanics.lock_angular[1]" type="checkbox" /> Y 轴</label>
-        <label class="check"><input v-model="mechanics.lock_angular[2]" type="checkbox" /> Z 轴</label>
+        <label>角度锁定</label>
+        <label class="check"><input v-model="mechanics.lock_angular[0]" type="checkbox" /> Ax</label>
+        <label class="check"><input v-model="mechanics.lock_angular[1]" type="checkbox" /> Ay</label>
+        <label class="check"><input v-model="mechanics.lock_angular[2]" type="checkbox" /> Az</label>
       </div>
 
       <div class="toolbar">
-        <button @click="applyMechanics">应用物理设置</button>
+        <button @click="applyMechanics">应用刚体设置</button>
       </div>
 
-      <h3>角色控制</h3>
+      <h3>Character</h3>
 
       <div class="field">
         <label>水平移动</label>
@@ -278,21 +278,21 @@ onMounted(load)
       </div>
 
       <div class="field">
-        <label>脚部贴地</label>
+        <label>Foot IK</label>
         <input v-model="footBone" type="text" />
         <input v-model.number="foot.chain" type="number" min="2" max="64" />
-        <button @click="applyFootPlant">设置贴地</button>
+        <button @click="applyFootPlant">应用 IK</button>
       </div>
 
       <div class="field">
-        <label>贴地参数</label>
+        <label>IK 参数</label>
         <input v-model.number="foot.damping" type="number" step="0.01" />
         <input v-model.number="foot.decay" type="number" step="0.05" />
-        <button @click="clearFootPlant">取消贴地</button>
+        <button @click="clearFootPlant">清除 IK</button>
       </div>
       <div class="toolbar">
-        <button class="primary" @click="applyTransform">应用修改</button>
-        <button @click="load">放弃修改并重新读取</button>
+        <button class="primary" @click="applyTransform">应用变换</button>
+        <button @click="load">重新读取</button>
       </div>
     </template>
   </div>

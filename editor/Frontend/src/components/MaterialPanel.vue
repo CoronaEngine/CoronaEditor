@@ -59,24 +59,24 @@ onMounted(load)
 
 <template>
   <div style="margin-top: 16px">
-    <h2>材质</h2>
+    <h2>材质 / Material</h2>
     <p v-if="error" class="banner">{{ error }}</p>
     <p v-if="materials.length === 0" class="muted">
-      这个对象没有可以单独修改的材质，正在使用模型自带材质。
+      该 Actor 没有可覆盖的材质，使用模型自带材质。
     </p>
 
     <div v-for="(m, index) in materials" :key="index" style="margin-bottom: 16px">
       <h3>{{ m.name === '*' ? '默认材质' : m.name }}</h3>
 
       <div class="field">
-        <label>基础颜色</label>
+        <label>基础颜色（Base Color）</label>
         <input v-model.number="m.base_color[0]" type="number" step="0.05" />
         <input v-model.number="m.base_color[1]" type="number" step="0.05" />
         <input v-model.number="m.base_color[2]" type="number" step="0.05" />
       </div>
 
       <div class="field">
-        <label>粗糙度（0–1）</label>
+        <label>粗糙度（Roughness）</label>
         <input
           v-model.number="m.roughness"
           type="number"
@@ -86,7 +86,7 @@ onMounted(load)
       </div>
 
       <div class="field">
-        <label>金属度（0–1）</label>
+        <label>金属度（Metallic）</label>
         <input
           v-model.number="m.metallic"
           type="number"
