@@ -114,13 +114,13 @@ function openRecent(entry: RecentProject): void {
 <template>
   <main class="start-page">
     <section class="start-card">
-      <div class="brand">
+      <header class="brand">
         <span class="mark">C</span>
-        <div>
+        <div class="brand-copy">
           <h1>Corona Engine</h1>
           <p class="muted">创建项目，或打开已有项目</p>
         </div>
-      </div>
+      </header>
 
       <p v-if="!bridgeAvailable" class="banner">
         coronaNative 未注入：请从 CoronaEngine 宿主启动，而不是普通浏览器。
@@ -138,7 +138,7 @@ function openRecent(entry: RecentProject): void {
             项目名
             <input v-model="projectName" type="text" spellcheck="false" placeholder="MyProject" />
           </label>
-          <button class="primary" :disabled="busy || !bridgeAvailable" @click="createAndEnter">
+          <button class="primary wide" :disabled="busy || !bridgeAvailable" @click="createAndEnter">
             {{ busy ? '创建中…' : '创建并进入' }}
           </button>
           <p class="hint">目录相对于引擎工作目录；会自动创建项目目录、默认场景和相机。</p>
@@ -146,7 +146,7 @@ function openRecent(entry: RecentProject): void {
 
         <section class="start-section">
           <h2>打开项目</h2>
-          <button class="primary" :disabled="busy || !bridgeAvailable" @click="browseAndOpen">
+          <button class="primary wide" :disabled="busy || !bridgeAvailable" @click="browseAndOpen">
             {{ busy ? '打开中…' : '浏览项目文件夹…' }}
           </button>
           <p class="hint">弹出文件管理器，选择包含 scene.ini 的项目文件夹。</p>
@@ -166,7 +166,7 @@ function openRecent(entry: RecentProject): void {
               </button>
             </div>
           </template>
-          <p v-else class="hint">还没有最近项目。</p>
+          <p v-else class="hint empty">还没有最近项目。</p>
         </section>
       </div>
     </section>
@@ -179,104 +179,148 @@ function openRecent(entry: RecentProject): void {
   inset: 0;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 50% 20%, #243149 0%, #14171c 55%, #0d0f12 100%);
+  padding: 28px;
+  background:
+    radial-gradient(1100px 620px at 50% -12%, rgba(76, 141, 255, 0.22), transparent 62%),
+    radial-gradient(800px 520px at 100% 100%, rgba(76, 141, 255, 0.07), transparent 60%),
+    #0b0d11;
   color: var(--text, #d7dae0);
   z-index: 20;
 }
 
 .start-card {
-  width: min(760px, calc(100vw - 64px));
-  padding: 32px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 14px;
-  background: rgba(20, 23, 28, 0.92);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  width: min(1120px, 94vw);
+  padding: 40px 44px 36px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(29, 33, 40, 0.96), rgba(16, 19, 24, 0.98));
+  box-shadow:
+    0 30px 100px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 24px;
+  gap: 18px;
+  margin-bottom: 32px;
+  padding-bottom: 26px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .mark {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  background: var(--accent, #4c8dff);
+  width: 56px;
+  height: 56px;
+  border-radius: 15px;
+  background: linear-gradient(160deg, #6aa2ff, #3f7df0);
   color: #fff;
-  font-size: 22px;
+  font-size: 28px;
   font-weight: 700;
+  box-shadow: 0 10px 28px rgba(76, 141, 255, 0.35);
 }
 
-h1 {
+.brand-copy h1 {
   margin: 0;
-  font-size: 20px;
-  letter-spacing: 0.02em;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.brand-copy p {
+  margin: 4px 0 0;
+  font-size: 14px;
 }
 
 h2 {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   font-size: 13px;
+  font-weight: 600;
   color: var(--muted, #8b9098);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
 }
 
 h3 {
-  margin: 16px 0 8px;
-  font-size: 11px;
+  margin: 24px 0 10px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted, #8b9098);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
 }
 
 .columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 44px;
 }
 
 .start-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  min-width: 0;
 }
 
 label {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 12.5px;
   color: var(--muted, #8b9098);
 }
 
 input[type='text'] {
-  background: #1b1d21;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: #15181d;
   color: var(--text, #d7dae0);
-  border: 1px solid var(--border, #33373d);
-  border-radius: 6px;
-  padding: 7px 9px;
   font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+input[type='text']:focus {
+  border-color: rgba(76, 141, 255, 0.7);
+  box-shadow: 0 0 0 3px rgba(76, 141, 255, 0.12);
 }
 
 button {
   align-self: flex-start;
-  padding: 7px 14px;
-  border: 1px solid var(--border, #33373d);
-  border-radius: 6px;
-  background: #2c3138;
+  padding: 9px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: #262b33;
   color: var(--text, #d7dae0);
+  font: inherit;
+  font-size: 14px;
   cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #2f3540;
 }
 
 button.primary {
   border-color: transparent;
-  background: var(--accent, #4c8dff);
+  background: linear-gradient(160deg, #5b95ff, #3f7df0);
   color: #fff;
+  box-shadow: 0 8px 22px rgba(63, 125, 240, 0.28);
+}
+
+button.primary:hover:not(:disabled) {
+  background: linear-gradient(160deg, #6aa2ff, #4a86f5);
+}
+
+button.wide {
+  align-self: stretch;
+  justify-content: center;
+  padding: 11px 16px;
+  font-weight: 600;
 }
 
 button:disabled {
@@ -287,29 +331,33 @@ button:disabled {
 .recent-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 180px;
+  gap: 8px;
+  max-height: 260px;
   overflow: auto;
+  padding-right: 4px;
 }
 
 .recent-row {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 4px;
   width: 100%;
-  padding: 6px 8px;
-  border-color: transparent;
-  background: #23262b;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
   text-align: left;
 }
 
-.recent-row:hover {
-  background: #2c3138;
+.recent-row:hover:not(:disabled) {
+  border-color: rgba(76, 141, 255, 0.35);
+  background: rgba(76, 141, 255, 0.07);
 }
 
 .recent-name {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 550;
 }
 
 .recent-path {
@@ -317,32 +365,40 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted, #8b9098);
 }
 
 .hint {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--muted, #8b9098);
 }
 
-.start-error {
-  margin: 0 0 16px;
-  padding: 8px 10px;
-  border: 1px solid #6a3a3a;
-  border-radius: 6px;
-  background: #4a2b2b;
-  color: #ffc9c9;
+.hint.empty {
+  margin-top: 4px;
 }
 
+.start-error,
 .banner {
-  margin: 0 0 16px;
-  padding: 8px 10px;
+  margin: 0 0 20px;
+  padding: 10px 12px;
   border: 1px solid #6a3a3a;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #4a2b2b;
   color: #ffc9c9;
+  font-size: 13px;
+}
+
+@media (max-width: 860px) {
+  .start-card {
+    padding: 28px;
+  }
+
+  .columns {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
 }
 </style>
