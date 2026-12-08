@@ -84,7 +84,7 @@ function createScene(): void {
 
 async function importActorFile(): Promise<void> {
   if (selectedScene.value === null || busy.value) return
-  const chosen = await pickPath('选择模型并创建对象', '*.fbx,*.glb,*.gltf,*.obj', false)
+  const chosen = await pickPath('选择模型并创建 Actor', '*.fbx,*.glb,*.gltf,*.obj', false)
   if (!chosen) return
   busy.value = true
   error.value = null
@@ -150,11 +150,11 @@ onBeforeUnmount(() => {
 
     <div class="outliner-block">
       <div class="outliner-head">
-        <span>对象</span>
+        <span>Actor</span>
         <span class="outliner-actions">
           <button
             class="tiny"
-            title="选择模型并创建对象"
+            title="选择模型并创建 Actor"
             :disabled="selectedScene === null || busy"
             @click="importActorFile"
           >
@@ -178,7 +178,7 @@ onBeforeUnmount(() => {
           <span>{{ actor.name }}</span>
           <span class="tag">{{ assetLabel(actor.asset) }}</span>
         </div>
-        <p v-if="actors.length === 0" class="muted">场景里还没有对象</p>
+        <p v-if="actors.length === 0" class="muted">场景里还没有 Actor</p>
       </div>
     </div>
   </main>

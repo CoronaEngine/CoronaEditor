@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
         />
       </template>
       <p v-else-if="scene === null" class="panel-empty">还没有打开场景</p>
-      <p v-else class="panel-empty">在场景树里选中一个对象</p>
+      <p v-else class="panel-empty">在场景树里选中一个 Actor</p>
     </template>
 
     <p v-else class="panel-empty">未知面板：{{ kind }}</p>

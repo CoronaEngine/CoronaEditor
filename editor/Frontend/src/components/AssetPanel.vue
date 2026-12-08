@@ -37,7 +37,7 @@ async function importAndCreate() {
     </div>
     <div class="toolbar">
       <button class="primary" :disabled="busy" @click="importAndCreate">
-        {{ busy ? '处理中…' : '导入模型并创建对象' }}
+        {{ busy ? '处理中…' : '导入模型并创建 Actor' }}
       </button>
       <span v-if="status" class="muted">{{ status }}</span>
     </div>
