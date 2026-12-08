@@ -71,7 +71,7 @@ onMounted(load)
         <div class="section__title">{{ m.name === '*' ? '默认材质' : m.name }}</div>
 
         <div class="field">
-          <span class="field__label">基础色</span>
+          <span class="field__label">基础颜色</span>
           <label class="axis">
             <i class="axis__key">R</i>
             <input v-model.number="m.base_color[0]" type="number" step="0.05" @change="apply" />
@@ -87,7 +87,7 @@ onMounted(load)
         </div>
 
         <div class="field field--pair">
-          <span class="field__label">粗糙</span>
+          <span class="field__label">粗糙度</span>
           <input
             class="input"
             v-model.number="m.roughness"
@@ -95,7 +95,7 @@ onMounted(load)
             step="0.05"
             @change="apply"
           />
-          <span class="field__label">金属</span>
+          <span class="field__label">金属度</span>
           <input
             class="input"
             v-model.number="m.metallic"
@@ -112,3 +112,4 @@ onMounted(load)
     </section>
   </div>
 </template>
+

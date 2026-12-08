@@ -1,8 +1,9 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from '../corona'
 import { publishSelection, readSelection, subscribeSelection, type Selection } from '../selection'
 import { assetStateLabel } from '../ui/labels'
+import { pruneSelection } from '../ui/lists'
 
 const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
@@ -40,6 +41,12 @@ function loadScenes(): void {
 function loadActors(): void {
   guard(() => {
     actors.value = selectedScene.value === null ? [] : corona.listActors(selectedScene.value)
+    // 引擎侧可能删掉了当前选中的 Actor：清掉死 id，并同步给其它窗口。
+    const pruned = pruneSelection(actors.value, selectedActor.value)
+    if (pruned !== selectedActor.value) {
+      selectedActor.value = pruned
+      publishSelection({ scene: selectedScene.value, actor: pruned })
+    }
   })
 }
 

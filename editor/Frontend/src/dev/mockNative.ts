@@ -424,13 +424,6 @@ function install(): void {
   const wantCompile = params.get('mode') === 'blueprint' && params.get('compile') !== null
 
   const steps: Array<() => HTMLElement | null> = []
-  if (params.get('scenario') === 'drop') {
-    // 模拟引擎侧删掉一个 Actor：页面必须靠刷新收敛，不留下失效的选中 id。
-    steps.push(() => {
-      actorMap.delete(2)
-      return document.querySelector('[title="刷新 Actor 列表"]')
-    })
-  }
   if (actorName) {
     steps.push(() => {
       const rows = Array.from(document.querySelectorAll('.dock--left .row')) as HTMLElement[]
@@ -439,6 +432,14 @@ function install(): void {
           (row) => (row.querySelector('.row__name')?.textContent ?? '').trim() === actorName,
         ) ?? null
       )
+    })
+  }
+  if (params.get('scenario') === 'drop') {
+    // 模拟引擎侧删掉「当前选中的那个 Actor」：先选中（上一步），再删，然后点刷新。
+    // 页面必须收敛选中态，不留下失效的 id。
+    steps.push(() => {
+      actorMap.delete(1)
+      return document.querySelector('[title="刷新 Actor 列表"]')
     })
   }
   if (tab) steps.push(() => document.querySelector(`[data-action="tab-${tab}"]`))

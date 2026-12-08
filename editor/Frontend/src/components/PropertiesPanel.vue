@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import {
   corona,
@@ -209,11 +209,11 @@ onMounted(load)
       <section class="section">
         <div class="section__title">脚部 IK</div>
         <div class="field field--single">
-          <span class="field__label">末端骨</span>
+          <span class="field__label">末端效应器</span>
           <input class="input" v-model="footBone" type="text" @change="applyFootPlant" />
         </div>
         <div class="field field--pair">
-          <span class="field__label">链长度</span>
+          <span class="field__label">骨骼链长度</span>
           <input
             class="input"
             v-model.number="foot.chain"
@@ -222,7 +222,7 @@ onMounted(load)
             max="64"
             @change="applyFootPlant"
           />
-          <span class="field__label">阻尼</span>
+          <span class="field__label">阻尼系数</span>
           <input
             class="input"
             v-model.number="foot.damping"
@@ -239,7 +239,7 @@ onMounted(load)
       <section class="section">
         <div class="section__title">物理</div>
         <div class="field field--single">
-          <span class="field__label">刚体</span>
+          <span class="field__label">刚体类型</span>
           <select class="select" v-model="mechanics.body" @change="applyMechanics">
             <option value="dynamic">动态</option>
             <option value="kinematic">运动学</option>
@@ -248,7 +248,7 @@ onMounted(load)
           </select>
         </div>
         <div class="field field--pair">
-          <span class="field__label">质量</span>
+          <span class="field__label">质量（kg）</span>
           <input
             class="input"
             v-model.number="mechanics.mass"
@@ -256,7 +256,7 @@ onMounted(load)
             step="0.1"
             @change="applyMechanics"
           />
-          <span class="field__label">恢复</span>
+          <span class="field__label">恢复系数</span>
           <input
             class="input"
             v-model.number="mechanics.restitution"
@@ -266,7 +266,7 @@ onMounted(load)
           />
         </div>
         <div class="field field--single">
-          <span class="field__label">阻尼</span>
+          <span class="field__label">阻尼系数</span>
           <input
             class="input"
             v-model.number="mechanics.damping"
@@ -309,4 +309,5 @@ onMounted(load)
     </template>
   </div>
 </template>
+
 

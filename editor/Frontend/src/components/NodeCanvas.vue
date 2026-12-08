@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { markRaw, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ConnectionMode,
@@ -11,7 +11,6 @@ import {
   type EdgeChange,
   type NodeTypesObject,
 } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import '@vue-flow/core/dist/style.css'
@@ -22,6 +21,7 @@ import BlueprintNode from './nodes/BlueprintNode.vue'
 import { setGraphEditListener } from '../blueprint/editEvents'
 import { nodeDefinition } from '../blueprint/nodes/definitions'
 import { CATEGORY_COLOURS } from '../blueprint/catalog'
+import { keepCenterOffset } from '../ui/zoom'
 import {
   canConnect,
   createNode,
@@ -49,10 +49,12 @@ const canvas = ref<HTMLDivElement | null>(null)
 const ready = ref(false)
 const hint = ref<string | null>(null)
 
-const { fitView, screenToFlowCoordinate, onInit } = useVueFlow()
+const { fitView, screenToFlowCoordinate, onInit, getViewport, setViewport } = useVueFlow()
 
 let emitTimer: number | null = null
 let hintTimer: number | null = null
+/** 布局变化前记下的视图中心（流坐标）；变化后用来把画面放回原处。 */
+let pendingCenter: { x: number; y: number } | null = null
 
 function currentGraph(): BlueprintGraph {
   return fromCanvas(nodes.value as unknown as CanvasNode[], edges.value as unknown as CanvasEdge[])
@@ -206,7 +208,47 @@ function focusNode(nodeId: string): void {
   fitView({ nodes: [nodeId], padding: 0.8, maxZoom: 1.4, duration: 250 })
 }
 
-defineExpose({ serialize, addNodeAtCenter, resetView, focusNode })
+function centerOfCanvas(): { x: number; y: number } | null {
+  const rect = canvas.value?.getBoundingClientRect()
+  if (!rect) return null
+  return screenToFlowCoordinate({
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+  })
+}
+
+/**
+ * 画布容器尺寸即将变化（例如代码面板展开/收起）时调用：
+ * 记下当前视图中心对应的流坐标。
+ */
+function captureCenter(): void {
+  pendingCenter = centerOfCanvas()
+}
+
+/**
+ * 尺寸变化后调用：把同一个流坐标放回视图中心。
+ * 保留用户自己的缩放与平移，不整体 fitView。
+ */
+async function restoreCenter(): Promise<void> {
+  const previous = pendingCenter
+  pendingCenter = null
+  if (!previous) return
+  await nextTick()
+  const next = centerOfCanvas()
+  if (!next) return
+  const viewport = getViewport()
+  const offset = keepCenterOffset(previous, next, viewport.zoom)
+  setViewport({ ...viewport, x: viewport.x + offset.x, y: viewport.y + offset.y })
+}
+
+defineExpose({
+  serialize,
+  addNodeAtCenter,
+  resetView,
+  focusNode,
+  captureCenter,
+  restoreCenter,
+})
 </script>
 
 <template>
@@ -232,14 +274,14 @@ defineExpose({ serialize, addNodeAtCenter, resetView, focusNode })
         <BlueprintNode v-bind="nodeProps" />
       </template>
 
-      <Background :gap="20" :size="1" pattern-color="#33373d" />
       <MiniMap pannable zoomable :node-color="nodeColour" />
       <Controls />
     </VueFlow>
 
     <p v-if="hint" class="node-canvas-hint">{{ hint }}</p>
-    <p v-if="nodes.length === 0" class="node-canvas-empty muted">
+    <p v-if="nodes.length === 0" class="node-canvas-empty">
       从左侧节点库拖入或点击节点开始
     </p>
   </div>
 </template>
+
