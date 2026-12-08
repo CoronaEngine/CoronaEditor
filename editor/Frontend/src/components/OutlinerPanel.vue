@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from '../corona'
 import { publishSelection, readSelection, subscribeSelection, type Selection } from '../selection'
+import { assetStateLabel } from '../ui/labels'
 
 const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
@@ -11,16 +12,6 @@ const busy = ref(false)
 const status = ref<string | null>(null)
 const error = ref<string | null>(null)
 
-const ASSET_LABELS: Record<string, string> = {
-  queued: '排队中',
-  loading: '加载中',
-  ready: '已就绪',
-  failed: '加载失败',
-}
-
-function assetLabel(value: string): string {
-  return ASSET_LABELS[value] ?? value
-}
 let syncing = false
 let unsubscribeSelection: (() => void) | null = null
 let unsubscribeScene: (() => void) | null = null
@@ -176,7 +167,7 @@ onBeforeUnmount(() => {
           @dblclick="chooseActor(actor.id)"
         >
           <span>{{ actor.name }}</span>
-          <span class="tag">{{ assetLabel(actor.asset) }}</span>
+          <span class="tag">{{ assetStateLabel(actor.asset) }}</span>
         </div>
         <p v-if="actors.length === 0" class="muted">场景里还没有 Actor</p>
       </div>

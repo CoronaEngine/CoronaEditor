@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { bridgeAvailable, pickPath, project, type RecentProject } from '../corona'
+import { describeError } from '../ui/errors'
 
 const emit = defineEmits<{ (event: 'opened', scene: number): void }>()
 
@@ -10,13 +11,6 @@ const projectName = ref('MyProject')
 const recent = ref<RecentProject[]>([])
 const busy = ref(false)
 const error = ref<string | null>(null)
-
-function describe(reason: unknown): string {
-  if (reason && typeof reason === 'object' && 'message' in reason) {
-    return String((reason as { message: unknown }).message)
-  }
-  return String(reason)
-}
 
 function readHistory(): RecentProject[] {
   try {
@@ -82,7 +76,7 @@ async function run(action: () => Promise<unknown>): Promise<void> {
     if (result.project_path) remember(result.project_path, result.name)
     emit('opened', result.scene)
   } catch (reason) {
-    error.value = describe(reason)
+    error.value = describeError(reason)
   } finally {
     busy.value = false
   }
