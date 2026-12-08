@@ -1,0 +1,95 @@
+/*
+ * 左侧层级栏：分组（场景 / Actor）+ 行列表。
+ * 行高 22px，选中用主色块 + 左侧 2px 主色条，和 Unity 的 Hierarchy 一致。
+ */
+
+.dock__group {
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.dock__group:last-child {
+  border-bottom: 0;
+}
+
+.dock__group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px;
+  color: var(--c-heading);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.dock__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.dock__actions .icon-btn {
+  color: var(--c-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 文字按钮（导入）：宽度随内容，不按 18px 方形裁 */
+.dock__actions .icon-btn--text {
+  width: auto;
+  padding: 0 5px;
+}
+
+.dock__list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dock__hint {
+  padding: 0 8px 2px;
+}
+
+/* ---- 行 ---- */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--h-row);
+  padding: 0 8px;
+  color: var(--c-text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--c-hover);
+}
+
+.row--selected,
+.row--selected:hover {
+  background: var(--c-selected);
+  color: #fff;
+  box-shadow: inset 2px 0 0 var(--c-accent);
+}
+
+.row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row__meta {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--c-text-muted);
+  font-size: 9.5px;
+}
+
+.row--selected .row__meta {
+  color: #d6e6f8;
+}

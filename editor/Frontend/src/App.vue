@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -7,8 +7,10 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
-import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
+import { describeError } from './ui/errors'
+import { assetStateLabel } from './ui/labels'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
@@ -42,6 +44,7 @@ const error = ref<string | null>(null)
 const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
+const importingActor = ref(false)
 let applyingRemoteSelection = false
 
 const selectedSceneName = computed(() => {
@@ -438,6 +441,25 @@ function focusActor(id: number) {
   withErrors(() => focusSelection())
 }
 
+/** 层级栏的导入入口：选一个模型文件，等它就绪后创建 actor 并选中。 */
+async function importActorFile(): Promise<void> {
+  if (selectedScene.value === null || importingActor.value) return
+  const chosen = await pickPath('选择模型并创建 Actor', '*.fbx,*.glb,*.gltf,*.obj', false)
+  if (!chosen) return
+  importingActor.value = true
+  try {
+    error.value = null
+    const id = await importModelAndCreateActor(selectedScene.value, chosen)
+    refreshActors()
+    selectedActor.value = id
+    propertyTab.value = 'actor'
+  } catch (reason) {
+    error.value = describeError(reason)
+  } finally {
+    importingActor.value = false
+  }
+}
+
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
@@ -489,7 +511,71 @@ onMounted(() => {
     <div v-if="mode === 'scene'" class="workspace">
       <aside class="dock dock--left">
         <div class="dock__head">层级</div>
-        <div class="dock__body"></div>
+        <div class="dock__body">
+          <section class="dock__group">
+            <div class="dock__group-head">
+              <span>场景</span>
+              <span class="dock__actions">
+                <button class="icon-btn" title="新建场景" @click="createScene">＋</button>
+                <button class="icon-btn" title="刷新场景列表" @click="refreshScenes">↻</button>
+              </span>
+            </div>
+            <div class="dock__list">
+              <div
+                v-for="scene in scenes"
+                :key="scene.id"
+                class="row"
+                :class="{ 'row--selected': scene.id === selectedScene }"
+                @click="selectScene(scene.id)"
+              >
+                <span class="row__name">{{ scene.name }}</span>
+                <span class="row__meta">#{{ scene.id }}</span>
+              </div>
+              <p v-if="scenes.length === 0" class="empty">还没有场景</p>
+            </div>
+          </section>
+
+          <section class="dock__group">
+            <div class="dock__group-head">
+              <span>Actor</span>
+              <span class="dock__actions">
+                <button
+                  class="icon-btn"
+                  title="新建空 Actor"
+                  :disabled="selectedScene === null"
+                  @click="createActor"
+                >＋</button>
+                <button
+                  class="icon-btn icon-btn--text"
+                  title="导入模型并创建 Actor"
+                  :disabled="selectedScene === null || importingActor"
+                  @click="importActorFile"
+                >导入</button>
+                <button
+                  class="icon-btn"
+                  title="刷新 Actor 列表"
+                  :disabled="selectedScene === null"
+                  @click="refreshActors"
+                >↻</button>
+              </span>
+            </div>
+            <p v-if="importingActor" class="hint dock__hint">导入中…</p>
+            <div class="dock__list">
+              <div
+                v-for="actor in actors"
+                :key="actor.id"
+                class="row"
+                :class="{ 'row--selected': actor.id === selectedActor }"
+                @click="selectActor(actor.id)"
+                @dblclick="focusActor(actor.id)"
+              >
+                <span class="row__name">{{ actor.name }}</span>
+                <span class="row__meta">{{ assetStateLabel(actor.asset) }}</span>
+              </div>
+              <p v-if="actors.length === 0" class="empty">场景里还没有 Actor</p>
+            </div>
+          </section>
+        </div>
       </aside>
 
       <main
