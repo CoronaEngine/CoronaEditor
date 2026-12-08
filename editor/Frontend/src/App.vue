@@ -17,6 +17,9 @@ const BlueprintPanel = defineAsyncComponent(() => import('./components/Blueprint
 type ViewMode = 'scene' | 'blueprint'
 const mode = ref<ViewMode>(window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene')
 
+type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor' | 'material'
+const propertyTab = ref<PropertyTab>('camera')
+
 function setMode(next: ViewMode) {
   if (mode.value === next) return
   mode.value = next
@@ -345,6 +348,7 @@ function selectScene(id: number) {
   withErrors(() => {
     selectedScene.value = id
     selectedActor.value = null
+    propertyTab.value = 'camera'
     ensureCamera(id)
     syncViewFromCamera(id)
     actors.value = corona.listActors(id)
@@ -375,16 +379,19 @@ function createActor() {
     })
     refreshActors()
     selectedActor.value = id
+    propertyTab.value = 'actor'
   })
 }
 
 function selectActor(id: number) {
   selectedActor.value = id
+  propertyTab.value = 'actor'
 }
 
 /** 双击 actor 标签：选中并把相机放到它前面看向它。 */
 function focusActor(id: number) {
   selectedActor.value = id
+  propertyTab.value = 'actor'
   withErrors(() => focusSelection())
 }
 
@@ -416,7 +423,8 @@ onMounted(() => {
   <div v-else-if="error" class="banner">{{ error }}</div>
 
   <header class="topbar">
-    <span class="topbar-title">Corona 编辑器</span>
+    <span class="topbar-mark">C</span>
+    <span class="topbar-title">Corona</span>
     <div class="topbar-modes">
       <button :class="{ active: mode === 'scene' }" @click="setMode('scene')">场景</button>
       <button :class="{ active: mode === 'blueprint' }" @click="setMode('blueprint')">蓝图</button>
@@ -439,86 +447,147 @@ onMounted(() => {
     @contextmenu.prevent
   ></div>
 
-  <div v-if="mode === 'scene'" class="layout">
-    <aside class="rail rail-left">
-      <section class="panel">
-        <h2>场景</h2>
-        <div class="toolbar">
-          <button class="primary" @click="createScene">新建场景</button>
-          <button @click="refreshScenes">刷新</button>
-        </div>
-        <div class="list">
-          <div
-            v-for="scene in scenes"
-            :key="scene.id"
-            class="row"
-            :class="{ selected: scene.id === selectedScene }"
-            @click="selectScene(scene.id)"
-          >
-            <span>{{ scene.name }}</span>
-            <span class="tag">#{{ scene.id }}</span>
-          </div>
-          <p v-if="scenes.length === 0" class="muted">还没有场景</p>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2>Actor</h2>
-        <div class="toolbar">
-          <button :disabled="selectedScene === null" @click="createActor">新建 Actor</button>
-          <button :disabled="selectedScene === null" @click="refreshActors">刷新</button>
-        </div>
-        <div class="list">
-          <div
-            v-for="actor in actors"
-            :key="actor.id"
-            class="row"
-            :class="{ selected: actor.id === selectedActor }"
-            @click="selectActor(actor.id)"
-            @dblclick="focusActor(actor.id)"
-          >
-            <span>{{ actor.name }}</span>
-            <span class="tag">{{ actor.asset }}</span>
-          </div>
-          <p v-if="actors.length === 0" class="muted">场景里还没有 actor</p>
-        </div>
-      </section>
-    </aside>
-
+  <div v-if="mode === 'scene'" class="workspace">
     <main class="stage">
       <p v-if="selectedScene === null" class="stage-hint">新建或选择一个场景</p>
+      <span v-else class="viewport-label">场景 · 透视</span>
     </main>
 
-    <aside class="rail rail-right">
-      <div class="card">
-        <CameraPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
-      </div>
-      <div class="card">
-        <AudioPanel v-if="selectedScene !== null" :scene="selectedScene" :actor="selectedActor" />
-      </div>
-      <div class="card">
-        <AssetPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
-      </div>
-      <div class="card">
-        <PropertiesPanel
-          v-if="selectedScene !== null && selectedActor !== null"
-          :scene="selectedScene"
-          :actor="selectedActor"
-          @changed="refreshActors"
-        />
-        <p v-else class="muted">选中一个 actor 查看属性</p>
-      </div>
-      <div v-if="selectedScene !== null && selectedActor !== null" class="card">
-        <MaterialPanel
-          :scene="selectedScene"
-          :actor="selectedActor"
-          @changed="refreshActors"
-        />
-      </div>
+    <aside class="right-dock">
+      <section class="panel outliner">
+        <h2>大纲</h2>
+        <div class="outliner-body">
+          <div class="outliner-block">
+            <div class="outliner-head">
+              <span>场景</span>
+              <span class="outliner-actions">
+                <button class="tiny" title="新建场景" @click="createScene">＋</button>
+                <button class="tiny" title="刷新" @click="refreshScenes">↻</button>
+              </span>
+            </div>
+            <div class="outliner-list">
+              <div
+                v-for="scene in scenes"
+                :key="scene.id"
+                class="row"
+                :class="{ selected: scene.id === selectedScene }"
+                @click="selectScene(scene.id)"
+              >
+                <span>{{ scene.name }}</span>
+                <span class="tag">#{{ scene.id }}</span>
+              </div>
+              <p v-if="scenes.length === 0" class="muted">还没有场景</p>
+            </div>
+          </div>
+
+          <div class="outliner-block">
+            <div class="outliner-head">
+              <span>Actor</span>
+              <span class="outliner-actions">
+                <button
+                  class="tiny"
+                  title="新建 Actor"
+                  :disabled="selectedScene === null"
+                  @click="createActor"
+                >
+                  ＋
+                </button>
+                <button
+                  class="tiny"
+                  title="刷新"
+                  :disabled="selectedScene === null"
+                  @click="refreshActors"
+                >
+                  ↻
+                </button>
+              </span>
+            </div>
+            <div class="outliner-list">
+              <div
+                v-for="actor in actors"
+                :key="actor.id"
+                class="row"
+                :class="{ selected: actor.id === selectedActor }"
+                @click="selectActor(actor.id)"
+                @dblclick="focusActor(actor.id)"
+              >
+                <span>{{ actor.name }}</span>
+                <span class="tag">{{ actor.asset }}</span>
+              </div>
+              <p v-if="actors.length === 0" class="muted">场景里还没有 actor</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel properties">
+        <div class="property-body">
+          <CameraPanel
+            v-if="propertyTab === 'camera' && selectedScene !== null"
+            :scene="selectedScene"
+            @changed="refreshActors"
+          />
+          <AudioPanel
+            v-else-if="propertyTab === 'audio' && selectedScene !== null"
+            :scene="selectedScene"
+            :actor="selectedActor"
+          />
+          <AssetPanel
+            v-else-if="propertyTab === 'assets' && selectedScene !== null"
+            :scene="selectedScene"
+            @changed="refreshActors"
+          />
+          <PropertiesPanel
+            v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
+            :scene="selectedScene"
+            :actor="selectedActor"
+            @changed="refreshActors"
+          />
+          <MaterialPanel
+            v-else-if="propertyTab === 'material' && selectedScene !== null && selectedActor !== null"
+            :scene="selectedScene"
+            :actor="selectedActor"
+            @changed="refreshActors"
+          />
+          <p v-if="selectedScene === null" class="empty-hint">新建或选择一个场景</p>
+          <p
+            v-else-if="(propertyTab === 'actor' || propertyTab === 'material') && selectedActor === null"
+            class="empty-hint"
+          >
+            在大纲里选中一个 actor
+          </p>
+        </div>
+
+        <nav class="property-tabs">
+          <button :class="{ active: propertyTab === 'camera' }" @click="propertyTab = 'camera'">
+            相机
+          </button>
+          <button :class="{ active: propertyTab === 'audio' }" @click="propertyTab = 'audio'">
+            音频
+          </button>
+          <button :class="{ active: propertyTab === 'assets' }" @click="propertyTab = 'assets'">
+            资产
+          </button>
+          <button :class="{ active: propertyTab === 'actor' }" @click="propertyTab = 'actor'">
+            Actor
+          </button>
+          <button :class="{ active: propertyTab === 'material' }" @click="propertyTab = 'material'">
+            材质
+          </button>
+        </nav>
+      </section>
     </aside>
   </div>
 
   <!-- 蓝图模式：画布盖住 3D 视口；节点图代码按需加载。 -->
   <BlueprintPanel v-else :scene="selectedScene" />
+
+  <footer class="statusbar">
+    <span class="statusbar-item">{{ selectedSceneName }}</span>
+    <span class="statusbar-item">{{ actors.length }} actors</span>
+    <span v-if="selectedActor !== null" class="statusbar-item">Actor #{{ selectedActor }}</span>
+    <span class="statusbar-spacer"></span>
+    <span class="statusbar-item">{{ mode === 'scene' ? '场景' : '蓝图' }}</span>
+  </footer>
   </template>
 </template>
