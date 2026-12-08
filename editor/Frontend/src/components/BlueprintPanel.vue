@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NodeCanvas from './NodeCanvas.vue'
 import CodePreview from './CodePreview.vue'
@@ -408,31 +408,33 @@ watch(
 </script>
 
 <template>
-  <div class="blueprint">
-    <aside class="blueprint-rail blueprint-rail-left">
-      <div class="blueprint-head">
-        <h2>蓝图</h2>
-        <button class="primary" :disabled="scene === null" @click="createNew">新建</button>
+  <div class="bp">
+    <aside class="bp__left">
+      <div class="dock__head">
+        <span>蓝图</span>
+        <span class="dock__actions">
+          <button class="icon-btn" title="新建蓝图" :disabled="scene === null" @click="createNew">＋</button>
+        </span>
       </div>
-      <div class="blueprint-list">
+      <div class="bp__docs">
         <div
           v-for="document in documents"
           :key="document.id"
-          class="blueprint-row"
-          :class="{ selected: document.id === current?.id }"
+          class="row"
+          :class="{ 'row--selected': document.id === current?.id }"
           @click="selectDocument(document.id)"
         >
-          <span class="blueprint-row-name">{{ document.name }}</span>
-          <span class="blueprint-row-time">{{ timeLabel(document.updated_at) }}</span>
-          <button class="tiny" title="删除" @click.stop="requestDelete(document.id)">×</button>
+          <span class="row__name">{{ document.name }}</span>
+          <span class="row__meta">{{ timeLabel(document.updated_at) }}</span>
+          <button class="icon-btn" title="删除蓝图" @click.stop="requestDelete(document.id)">×</button>
         </div>
-        <p v-if="documents.length === 0" class="muted">
+        <p v-if="documents.length === 0" class="empty">
           {{ scene === null ? '先在左侧选择一个场景' : '这个场景还没有蓝图' }}
         </p>
       </div>
 
-      <div class="blueprint-palette">
-        <h3>节点库</h3>
+      <div class="bp__palette">
+        <div class="bp__palette-title">节点库</div>
         <div v-for="group in palette" :key="group.category" class="palette-group">
           <p class="palette-title" :style="{ color: group.colour }">{{ group.label }}</p>
           <button
@@ -450,50 +452,51 @@ watch(
         </div>
       </div>
 
-      <p class="blueprint-backend muted">存储：{{ backendLabel }}</p>
+      <p class="hint bp__backend">存储：{{ backendLabel }}</p>
     </aside>
 
-    <main class="blueprint-main">
-      <div class="blueprint-toolbar">
+    <main class="bp__main" :class="{ 'bp__main--code': compiled }">
+      <div class="bp__toolbar">
         <template v-if="current">
           <input
             v-model="current.name"
-            class="blueprint-name"
+            class="input bp__name"
             title="蓝图名称"
             @change="renameCurrent"
           />
-          <button class="primary" :disabled="!dirty" @click="saveNow">保存</button>
-          <button @click="reloadCurrent">重新载入</button>
-          <button @click="clearCanvas">清空</button>
-          <button @click="canvas?.resetView()">整理视图</button>
-          <button @click="compilePreview">编译预览</button>
-          <button @click="exportJson">导出</button>
-          <button @click="importInput?.click()">导入</button>
-          <span class="muted blueprint-state">
+          <button class="btn btn--primary" :disabled="!dirty" @click="saveNow">保存</button>
+          <button class="btn" @click="reloadCurrent">重新载入</button>
+          <button class="btn" @click="clearCanvas">清空</button>
+          <button class="btn" @click="canvas?.resetView()">整理视图</button>
+          <button class="btn" data-action="compile" @click="compilePreview">编译预览</button>
+          <button class="btn" @click="exportJson">导出</button>
+          <button class="btn" @click="importInput?.click()">导入</button>
+          <span class="hint bp__state">
             {{ dirty ? '未保存' : savedAt ? `已保存 ${timeLabel(savedAt)}` : '' }}
           </span>
         </template>
-        <span v-else class="muted">
+        <span v-else class="hint">
           {{ scene === null ? '先选择一个场景' : '新建一份蓝图开始' }}
         </span>
         <input
           ref="importInput"
           type="file"
           accept=".json,application/json"
-          class="blueprint-file"
+          class="bp__file"
           @change="onImport"
         />
       </div>
 
-      <div v-if="current" class="blueprint-canvas">
+      <div class="bp__canvas">
         <NodeCanvas
+          v-if="current"
           ref="canvas"
           :key="canvasKey"
           :graph="current.graph"
           @change="onCanvasChange"
         />
+        <div v-else class="bp__empty">选择或新建一份蓝图</div>
       </div>
-      <div v-else class="blueprint-empty muted">选择或新建一份蓝图</div>
 
       <CodePreview
         v-if="compiled"
@@ -505,51 +508,62 @@ watch(
       />
     </main>
 
-    <aside class="blueprint-rail blueprint-rail-right">
-      <div v-if="confirmDelete" class="blueprint-confirm">
+    <aside class="bp__right">
+      <div v-if="confirmDelete" class="confirm">
         <p>删除「{{ documents.find((item) => item.id === confirmDelete)?.name ?? confirmDelete }}」？</p>
-        <div class="blueprint-confirm-actions">
-          <button class="danger" @click="confirmRemove">删除</button>
-          <button @click="confirmDelete = null">取消</button>
+        <div class="confirm__actions">
+          <button class="btn btn--danger" @click="confirmRemove">删除</button>
+          <button class="btn" @click="confirmDelete = null">取消</button>
         </div>
       </div>
 
-      <section class="blueprint-section">
-        <h3>生成脚本</h3>
-        <button class="small" :disabled="!current" @click="compilePreview">编译预览</button>
-        <p v-if="compiled" class="muted">
+      <section class="section">
+        <div class="section__title">生成脚本</div>
+        <div class="actions">
+          <button class="btn btn--small" :disabled="!current" @click="compilePreview">编译预览</button>
+        </div>
+        <p v-if="compiled" class="hint">
           Python：{{ compileSummary }} · {{ compiled.handlerCount }} 个处理函数
         </p>
-        <p v-else class="muted">编译后可以查看生成的 Python；错误会标到具体节点。</p>
+        <p v-else class="hint">编译后可以查看生成的 Python；错误会标到具体节点。</p>
       </section>
 
-      <section class="blueprint-section">
-        <h3>结构检查</h3>
-        <button class="small" :disabled="!current" @click="runCheck">重新检查</button>
-        <ul v-if="current">
-          <li v-for="(issue, index) in issues" :key="index" :class="`issue-${issue.level}`">
+      <section class="section">
+        <div class="section__title">结构检查</div>
+        <div class="actions">
+          <button class="btn btn--small" :disabled="!current" @click="runCheck">重新检查</button>
+        </div>
+        <ul v-if="current" class="check-list">
+          <li
+            v-for="(issue, index) in issues"
+            :key="index"
+            class="issue-line"
+            :class="`issue-line--${issue.level}`"
+          >
             {{ issue.message }}
           </li>
-          <li v-if="issues.length === 0" class="muted">没有发现问题</li>
+          <li v-if="issues.length === 0" class="hint">没有发现问题</li>
         </ul>
-        <p v-else class="muted">选中一份蓝图后检查</p>
+        <p v-else class="hint">选中一份蓝图后检查</p>
       </section>
 
-      <section class="blueprint-section">
-        <h3>对象列表</h3>
-        <button class="small" @click="loadActors">刷新对象</button>
-        <p class="muted">节点里的对象/相机下拉来自当前场景；场景里新增对象后点一次刷新。</p>
+      <section class="section">
+        <div class="section__title">对象列表</div>
+        <div class="actions">
+          <button class="btn btn--small" @click="loadActors">刷新对象</button>
+        </div>
+        <p class="hint">节点里的对象/相机下拉来自当前场景；场景里新增对象后点一次刷新。</p>
       </section>
 
-      <section class="blueprint-section">
-        <h3>操作提示</h3>
-        <p class="muted">
+      <section class="section">
+        <div class="section__title">操作提示</div>
+        <p class="hint">
           从左侧拖入节点；拖动节点右/左侧圆点拉线。白色线是执行流，彩色线传数据。
           Delete 删除选中节点；滚轮缩放，拖动空白处平移。
         </p>
       </section>
 
-      <p v-if="error" class="blueprint-error">{{ error }}</p>
+      <p v-if="error" class="banner">{{ error }}</p>
     </aside>
   </div>
 </template>
