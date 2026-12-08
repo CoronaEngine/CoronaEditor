@@ -58,21 +58,21 @@ function downloadSource(): void {
 </script>
 
 <template>
-  <section class="code-preview">
-    <header class="code-preview-head">
-      <span class="code-preview-title">生成的 Python</span>
-      <span class="muted">
+  <section class="bp-code">
+    <header class="bp-code__head">
+      <span class="bp-code__title">生成的 Python · {{ title }}</span>
+      <span class="hint">
         {{ codeLines.length }} 行 · {{ compiled.handlerCount }} 个处理函数 · {{ summary }}
       </span>
-      <span v-if="stale" class="code-preview-stale">图已改动，重新编译后更新</span>
-      <span class="code-preview-spacer"></span>
-      <button class="small" @click="copySource">{{ copied ? '已复制' : '复制' }}</button>
-      <button class="small" @click="downloadSource">下载 .py</button>
-      <button class="small" @click="emit('close')">关闭</button>
+      <span v-if="stale" class="bp-code__stale">已过期</span>
+      <span class="bp-code__spacer"></span>
+      <button class="btn btn--small" @click="copySource">{{ copied ? '已复制' : '复制' }}</button>
+      <button class="btn btn--small" @click="downloadSource">下载 .py</button>
+      <button class="btn btn--small" @click="emit('close')">关闭</button>
     </header>
 
-    <div class="code-preview-body">
-      <div class="code-preview-code">
+    <div class="bp-code__body">
+      <div class="bp-code__lines">
         <ol>
           <li v-for="(line, index) in codeLines" :key="index">
             <code>{{ line || ' ' }}</code>
@@ -80,19 +80,19 @@ function downloadSource(): void {
         </ol>
       </div>
 
-      <aside class="code-preview-issues">
-        <h4>编译诊断</h4>
-        <p v-if="compiled.diagnostics.length === 0" class="muted">没有发现问题</p>
+      <aside class="bp-code__issues">
+        <div class="section__title">编译诊断</div>
+        <p v-if="compiled.diagnostics.length === 0" class="hint">没有发现问题</p>
         <button
           v-for="(diagnostic, index) in compiled.diagnostics"
           :key="index"
-          class="code-issue"
-          :class="`issue-${diagnostic.severity}`"
+          class="issue"
+          :class="`issue--${diagnostic.severity}`"
           :disabled="!diagnostic.nodeId"
           :title="diagnostic.nodeId ? '在画布上定位该节点' : ''"
           @click="diagnostic.nodeId && emit('focus-node', diagnostic.nodeId)"
         >
-          <span class="code-issue-level">{{ diagnostic.severity === 'error' ? '错误' : '警告' }}</span>
+          <span class="issue__level">{{ diagnostic.severity === 'error' ? '错误' : '警告' }}</span>
           {{ diagnostic.message }}
         </button>
       </aside>
