@@ -8,7 +8,7 @@ import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
 import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
-import { publishSelection } from './selection'
+import { publishSelection, subscribeSelection, type Selection } from './selection'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
@@ -41,6 +41,7 @@ const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
 const started = ref(false)
 const dockMode = ref(false)
+let applyingRemoteSelection = false
 
 const selectedSceneName = computed(() => {
   const scene = scenes.value.find((item) => item.id === selectedScene.value)
@@ -336,8 +337,8 @@ function onProjectOpened(scene: number) {
 function openDockPanels(): void {
   if (dockMode.value) return
   try {
-    corona.createPanel('camera')
-    for (const kind of ['audio', 'assets', 'actor', 'material']) {
+    corona.createPanel('outliner')
+    for (const kind of ['camera', 'audio', 'assets', 'actor', 'material']) {
       corona.createPanel(kind)
     }
     dockMode.value = true
@@ -347,8 +348,27 @@ function openDockPanels(): void {
   }
 }
 
+/** Selection lives in the native Outliner panel too; apply it without echoing it back. */
+function applyRemoteSelection(selection: Selection): void {
+  if (selection.scene === selectedScene.value && selection.actor === selectedActor.value) return
+  applyingRemoteSelection = true
+  if (selection.scene !== selectedScene.value) {
+    if (selection.scene === null) {
+      selectedScene.value = null
+      selectedActor.value = null
+      actors.value = []
+    } else {
+      selectScene(selection.scene)
+      selectedActor.value = selection.actor
+    }
+  } else {
+    selectedActor.value = selection.actor
+  }
+  applyingRemoteSelection = false
+}
+
 watch([selectedScene, selectedActor], ([scene, actor]) => {
-  publishSelection({ scene, actor })
+  if (!applyingRemoteSelection) publishSelection({ scene, actor })
 })
 
 /** 开始页创建/打开项目后进入编辑器；默认相机由 selectScene -> ensureCamera 创建。 */
@@ -421,6 +441,7 @@ function focusActor(id: number) {
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
+  subscribeSelection(applyRemoteSelection)
   // 引擎推送的场景变更事件：场景/actor 增删改后自动刷新列表。
   on('scene.changed', () => withErrors(() => {
     refreshScenes()
@@ -470,13 +491,13 @@ onMounted(() => {
     @contextmenu.prevent
   ></div>
 
-  <div v-if="mode === 'scene'" class="workspace">
+  <div v-if="mode === 'scene'" class="workspace" :class="{ 'dock-mode': dockMode }">
     <main class="stage">
       <p v-if="selectedScene === null" class="stage-hint">新建或选择一个场景</p>
       <span v-else class="viewport-label">场景 · 透视</span>
     </main>
 
-    <aside class="right-dock" :class="{ 'dock-mode': dockMode }">
+    <aside v-if="!dockMode" class="right-dock">
       <section class="panel outliner">
         <h2>大纲</h2>
         <div class="outliner-body">
