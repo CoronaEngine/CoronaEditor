@@ -6,6 +6,7 @@ import CameraPanel from './components/CameraPanel.vue'
 import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
+import StartPage from './components/StartPage.vue'
 import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
@@ -34,6 +35,7 @@ const actors = ref<ActorSummary[]>([])
 const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
+const started = ref(false)
 
 const selectedSceneName = computed(() => {
   const scene = scenes.value.find((item) => item.id === selectedScene.value)
@@ -303,6 +305,7 @@ function withErrors(action: () => void) {
 }
 
 function refreshScenes() {
+  if (!started.value) return
   scenes.value = corona.listScenes()
   // A scene created or destroyed outside the UI (for example through MCP) may not be the one the
   // panel still points at; drop a dead selection instead of keeping stale actor ids.
@@ -320,6 +323,12 @@ function refreshScenes() {
 function onProjectOpened(scene: number) {
   refreshScenes()
   selectScene(scene)
+}
+
+/** 开始页创建/打开项目后进入编辑器；默认相机由 selectScene -> ensureCamera 创建。 */
+function enterProject(scene: number) {
+  started.value = true
+  onProjectOpened(scene)
 }
 
 function ensureCamera(scene: number) {  if (corona.listCameras(scene).length > 0) return
@@ -398,6 +407,9 @@ onMounted(() => {
 </script>
 
 <template>
+  <StartPage v-if="!started" @opened="enterProject" />
+
+  <template v-else>
   <div v-if="!bridgeAvailable" class="banner">
     coronaNative 未注入：这需要在 CoronaEngine 宿主里运行（不是普通浏览器）。
   </div>
@@ -508,4 +520,5 @@ onMounted(() => {
 
   <!-- 蓝图模式：画布盖住 3D 视口；节点图代码按需加载。 -->
   <BlueprintPanel v-else :scene="selectedScene" />
+  </template>
 </template>
