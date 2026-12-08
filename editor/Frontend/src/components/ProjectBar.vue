@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { project, pickPath } from '../corona'
 
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
@@ -14,6 +14,18 @@ const openedName = ref('')
 const diagnostics = ref<Array<{ code?: string; message?: string }>>([])
 
 const canAct = computed(() => !busy.value)
+
+onMounted(() => {
+  // The start page may have created/opened the project before this bar mounts.
+  void (async () => {
+    try {
+      const current = (await project.current()) as { name?: string } | null
+      if (current?.name) openedName.value = current.name
+    } catch {
+      // No active project (or an older runtime without project.current).
+    }
+  })()
+})
 
 function describe(reason: unknown): string {
   if (reason && typeof reason === 'object' && 'message' in reason) {
