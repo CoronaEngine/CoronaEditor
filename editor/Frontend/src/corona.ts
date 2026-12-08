@@ -347,6 +347,7 @@ export async function request(name: string, payload: unknown = {}): Promise<unkn
 export const project = {
   create: (payload: { base_dir: string; dir_stem: string }) =>
     request('project.create', payload),
+  current: () => request('project.current', {}),
   open: (path: string) => request('project.open', { path }),
   save: (metadata?: Record<string, unknown>) => request('project.save', { metadata }),
   importScene: (path: string) => request('project.import', { path }),
