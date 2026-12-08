@@ -62,23 +62,18 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else-if="kind === 'actor'">
-      <PropertiesPanel
-        v-if="scene !== null && actor !== null"
-        :key="`actor-${scene}-${actor}`"
-        :scene="scene"
-        :actor="actor"
-      />
-      <p v-else-if="scene === null" class="panel-empty">还没有打开场景</p>
-      <p v-else class="panel-empty">在大纲里选中一个 actor</p>
-    </template>
-
-    <template v-else-if="kind === 'material'">
-      <MaterialPanel
-        v-if="scene !== null && actor !== null"
-        :key="`material-${scene}-${actor}`"
-        :scene="scene"
-        :actor="actor"
-      />
+      <template v-if="scene !== null && actor !== null">
+        <PropertiesPanel
+          :key="`actor-${scene}-${actor}`"
+          :scene="scene"
+          :actor="actor"
+        />
+        <MaterialPanel
+          :key="`material-${scene}-${actor}`"
+          :scene="scene"
+          :actor="actor"
+        />
+      </template>
       <p v-else-if="scene === null" class="panel-empty">还没有打开场景</p>
       <p v-else class="panel-empty">在大纲里选中一个 actor</p>
     </template>

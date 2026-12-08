@@ -969,6 +969,18 @@ button.danger {
   font-weight: 600;
 }
 
+.topbar-panels {
+  display: flex;
+  gap: 4px;
+}
+
+.topbar-panels button {
+  padding: 3px 9px;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: 11px;
+}
+
 /* ---- rails / cards ------------------------------------------------------ */
 .rail {
   gap: 16px;
