@@ -164,6 +164,8 @@ function call<T>(method: string, ...args: unknown[]): T {
 export const corona = {
   // engine
   info: () => call<{ version: string; initialized: boolean; should_exit: boolean }>('engine.info'),
+  /** Create one native ImGui-docked editor panel (camera/audio/assets/actor/material). */
+  createPanel: (kind: string) => call<void>('editor.create_panel', kind),
 
   // scenes
   listScenes: () => call<SceneInfo[]>('scene.list'),
@@ -307,6 +309,8 @@ export const editor = {
   results: () => call<SignalResult[]>('editor.results'),
   /** Settle pending scene writes so a save sees what the user just did. */
   flush: () => call<void>('engine.flush'),
+  /** Native dock panel: one tab per kind (camera/audio/assets/actor/material). */
+  createPanel: (kind: string) => call<void>('editor.create_panel', kind),
 }
 
 /** Settled results drained but not claimed yet; the next waiter picks them up. */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
 import CameraPanel from './components/CameraPanel.vue'
@@ -8,6 +8,7 @@ import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
 import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
+import { publishSelection } from './selection'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
@@ -39,6 +40,7 @@ const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
 const error = ref<string | null>(null)
 const started = ref(false)
+const dockMode = ref(false)
 
 const selectedSceneName = computed(() => {
   const scene = scenes.value.find((item) => item.id === selectedScene.value)
@@ -326,7 +328,28 @@ function refreshScenes() {
 function onProjectOpened(scene: number) {
   refreshScenes()
   selectScene(scene)
+  publishSelection({ scene, actor: null })
+  openDockPanels()
 }
+
+/** Open the native ImGui-docked panels once the editor has a project. */
+function openDockPanels(): void {
+  if (dockMode.value) return
+  try {
+    corona.createPanel('camera')
+    for (const kind of ['audio', 'assets', 'actor', 'material']) {
+      corona.createPanel(kind)
+    }
+    dockMode.value = true
+  } catch {
+    // Older hosts have no native dock API; keep the in-page properties fallback.
+    dockMode.value = false
+  }
+}
+
+watch([selectedScene, selectedActor], ([scene, actor]) => {
+  publishSelection({ scene, actor })
+})
 
 /** 开始页创建/打开项目后进入编辑器；默认相机由 selectScene -> ensureCamera 创建。 */
 function enterProject(scene: number) {
@@ -453,7 +476,7 @@ onMounted(() => {
       <span v-else class="viewport-label">场景 · 透视</span>
     </main>
 
-    <aside class="right-dock">
+    <aside class="right-dock" :class="{ 'dock-mode': dockMode }">
       <section class="panel outliner">
         <h2>大纲</h2>
         <div class="outliner-body">
@@ -520,7 +543,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <section class="panel properties">
+      <section v-if="!dockMode" class="panel properties">
         <div class="property-body">
           <CameraPanel
             v-if="propertyTab === 'camera' && selectedScene !== null"

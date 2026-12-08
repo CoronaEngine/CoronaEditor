@@ -1417,6 +1417,10 @@ input[type='checkbox'] {
   pointer-events: auto;
 }
 
+.right-dock.dock-mode {
+  grid-template-rows: minmax(0, 1fr);
+}
+
 .outliner {
   display: flex;
   flex-direction: column;
