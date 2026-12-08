@@ -180,7 +180,8 @@ button.primary {
 }
 
 input[type='text'],
-input[type='number'] {
+input[type='number'],
+select {
   background: #1b1d21;
   color: var(--text);
   border: 1px solid var(--border);
@@ -198,6 +199,14 @@ input[type='number'] {
 }
 
 .field label {
+  color: var(--muted);
+}
+
+.card h3 {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 
