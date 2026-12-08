@@ -48,7 +48,7 @@ body {
 /* 左右两条工具栏，中间是舞台；舞台不接收鼠标，交给底层 viewport。 */
 .layout {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr) 340px;
+  grid-template-columns: 248px minmax(0, 1fr) 420px;
   /* 顶栏 36px + 项目栏 30px：两条栏各占一行，内容从它们下面开始。 */
   height: calc(100vh - 66px);
   margin-top: 66px;
@@ -971,8 +971,8 @@ button.danger {
 
 /* ---- rails / cards ------------------------------------------------------ */
 .rail {
-  gap: 14px;
-  padding: 14px;
+  gap: 16px;
+  padding: 16px;
   background: rgba(20, 23, 38, 0.92) !important;
   backdrop-filter: blur(10px);
 }
@@ -1004,18 +1004,18 @@ button.danger {
 }
 
 .card {
-  padding: 14px;
+  padding: 16px;
 }
 
 .card h2 {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: #fff;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 800;
 }
 
 .card h3 {
-  margin: 14px 0 8px;
+  margin: 16px 0 8px;
   color: #c4cdf0;
   font-size: 10px;
   font-weight: 800;
@@ -1137,9 +1137,9 @@ input[type='checkbox'] {
 }
 
 .field {
-  grid-template-columns: 78px 1fr 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 10px;
+  grid-template-columns: 84px repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .field label {
@@ -1149,7 +1149,7 @@ input[type='checkbox'] {
 }
 
 .toolbar {
-  gap: 8px;
+  gap: 10px;
 }
 
 .muted {
