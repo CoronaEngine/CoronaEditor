@@ -152,6 +152,8 @@ const raw: RawBridge | undefined = (window as unknown as { coronaNative?: RawBri
   .coronaNative
 
 export const bridgeAvailable = raw !== undefined
+export const nativePanelsAvailable =
+  typeof raw?.['editor.create_panel'] === 'function'
 
 function call<T>(method: string, ...args: unknown[]): T {
   const fn = raw?.[method]
