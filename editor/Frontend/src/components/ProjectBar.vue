@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { project, pickPath } from '../corona'
+import { errorText } from '../ui/errors'
 
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
 // the archive and the engine builds the scene. This bar only shows the outcome.
@@ -26,13 +27,6 @@ onMounted(() => {
   })()
 })
 
-function describe(reason: unknown): string {
-  if (reason && typeof reason === 'object' && 'message' in reason) {
-    return String((reason as { message: unknown }).message)
-  }
-  return String(reason)
-}
-
 async function run(label: string, action: () => Promise<unknown>): Promise<void> {
   if (busy.value) return
   busy.value = true
@@ -49,8 +43,7 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
     status.value = `${label}完成`
     if (typeof result.scene === 'number') emit('opened', result.scene)
   } catch (reason) {
-    const code = (reason as { code?: string }).code
-    error.value = code ? `${code}：${describe(reason)}` : describe(reason)
+    error.value = errorText(reason)
     status.value = ''
   } finally {
     busy.value = false
