@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { bridgeAvailable, project } from '../corona'
+import { bridgeAvailable, pickPath, project, type RecentProject } from '../corona'
 
 const emit = defineEmits<{ (event: 'opened', scene: number): void }>()
 
-const LAST_PROJECT_KEY = 'corona.lastProject'
+const RECENT_KEY = 'corona.recentProjects'
 const baseDir = ref('CoronaProjects')
 const projectName = ref('MyProject')
-const openPath = ref('')
-const recentPath = ref('')
-const recentName = ref('')
+const recent = ref<RecentProject[]>([])
 const busy = ref(false)
 const error = ref<string | null>(null)
 
@@ -20,34 +18,48 @@ function describe(reason: unknown): string {
   return String(reason)
 }
 
-function remember(path: string): void {
+function readHistory(): RecentProject[] {
   try {
-    localStorage.setItem(LAST_PROJECT_KEY, path)
+    const raw = localStorage.getItem(RECENT_KEY)
+    if (!raw) return []
+    const value = JSON.parse(raw) as RecentProject[]
+    return Array.isArray(value) ? value.filter((entry) => entry && entry.path) : []
   } catch {
-    // file:// profiles may forbid storage; the recent-project scan still works.
+    return []
   }
 }
 
-async function loadRecent(): Promise<void> {
-  try {
-    const saved = localStorage.getItem(LAST_PROJECT_KEY)
-    if (saved) openPath.value = saved
-  } catch {
-    // no storage in this profile
+function remember(path: string, name?: string): void {
+  const entry: RecentProject = {
+    path,
+    name: name || path.split(/[\\/]/).filter(Boolean).pop() || path,
+    modified: Date.now(),
   }
+  const next = [entry, ...readHistory().filter((item) => item.path !== path)].slice(0, 10)
   try {
-    const recent = (await project.recent(baseDir.value)) as {
-      path?: string
-      name?: string
-    } | null
-    if (recent?.path) {
-      recentPath.value = recent.path
-      recentName.value = recent.name ?? recent.path
-      if (!openPath.value) openPath.value = recent.path
-    }
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+  } catch {
+    // file:// profiles may forbid storage; the backend scan still lists projects.
+  }
+  recent.value = next
+}
+
+async function loadRecent(): Promise<void> {
+  const history = readHistory()
+  let scanned: RecentProject[] = []
+  try {
+    const value = await project.recent(baseDir.value)
+    if (Array.isArray(value)) scanned = value as RecentProject[]
   } catch {
     // first run: no base directory yet
   }
+  const byPath = new Map<string, RecentProject>()
+  for (const entry of [...scanned, ...history]) {
+    if (entry?.path && !byPath.has(entry.path)) byPath.set(entry.path, entry)
+  }
+  recent.value = [...byPath.values()]
+    .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
+    .slice(0, 10)
 }
 
 onMounted(() => {
@@ -59,11 +71,15 @@ async function run(action: () => Promise<unknown>): Promise<void> {
   busy.value = true
   error.value = null
   try {
-    const result = (await action()) as { scene?: number; project_path?: string }
-    if (typeof result?.scene !== 'number') {
-      throw new Error('项目已创建，但没有返回场景句柄')
+    const result = (await action()) as {
+      scene?: number
+      name?: string
+      project_path?: string
     }
-    if (result.project_path) remember(result.project_path)
+    if (typeof result?.scene !== 'number') {
+      throw new Error('项目已打开，但没有返回场景句柄')
+    }
+    if (result.project_path) remember(result.project_path, result.name)
     emit('opened', result.scene)
   } catch (reason) {
     error.value = describe(reason)
@@ -82,14 +98,16 @@ function createAndEnter(): void {
   void run(() => project.create({ base_dir: base, dir_stem: name }))
 }
 
-function openExisting(): void {
-  const path = openPath.value.trim() || recentPath.value
-  if (!path) {
-    error.value = '没有可复用的项目，请填写项目目录'
-    return
-  }
-  openPath.value = path
-  void run(() => project.open(path))
+async function browseAndOpen(): Promise<void> {
+  if (busy.value || !bridgeAvailable) return
+  error.value = null
+  const chosen = await pickPath('打开项目文件夹', '', true)
+  if (!chosen) return
+  await run(() => project.open(chosen))
+}
+
+function openRecent(entry: RecentProject): void {
+  void run(() => project.open(entry.path))
 }
 </script>
 
@@ -128,21 +146,27 @@ function openExisting(): void {
 
         <section class="start-section">
           <h2>打开项目</h2>
-          <label>
-            项目目录
-            <input
-              v-model="openPath"
-              type="text"
-              spellcheck="false"
-              placeholder="例如 D:/Projects/MyProject"
-              @keydown.enter="openExisting"
-            />
-          </label>
-          <button :disabled="busy || !bridgeAvailable" @click="openExisting">
-            {{ busy ? '打开中…' : '打开并进入' }}
+          <button class="primary" :disabled="busy || !bridgeAvailable" @click="browseAndOpen">
+            {{ busy ? '打开中…' : '浏览项目文件夹…' }}
           </button>
-          <p v-if="recentName" class="hint">上次项目：{{ recentName }}</p>
-          <p class="hint">打开包含 scene.ini 的项目目录。</p>
+          <p class="hint">弹出文件管理器，选择包含 scene.ini 的项目文件夹。</p>
+
+          <template v-if="recent.length">
+            <h3>最近项目</h3>
+            <div class="recent-list">
+              <button
+                v-for="entry in recent"
+                :key="entry.path"
+                class="recent-row"
+                :disabled="busy"
+                @click="openRecent(entry)"
+              >
+                <span class="recent-name">{{ entry.name }}</span>
+                <span class="recent-path">{{ entry.path }}</span>
+              </button>
+            </div>
+          </template>
+          <p v-else class="hint">还没有最近项目。</p>
         </section>
       </div>
     </section>
@@ -202,6 +226,14 @@ h2 {
   letter-spacing: 0.08em;
 }
 
+h3 {
+  margin: 16px 0 8px;
+  font-size: 11px;
+  color: var(--muted, #8b9098);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
 .columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -250,6 +282,43 @@ button.primary {
 button:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.recent-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border-color: transparent;
+  background: #23262b;
+  text-align: left;
+}
+
+.recent-row:hover {
+  background: #2c3138;
+}
+
+.recent-name {
+  font-size: 12px;
+}
+
+.recent-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--muted, #8b9098);
 }
 
 .hint {
