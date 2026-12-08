@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
+import AudioPanel from './components/AudioPanel.vue'
 import CameraPanel from './components/CameraPanel.vue'
 import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
@@ -479,6 +480,9 @@ onMounted(() => {
     <aside class="rail rail-right">
       <div class="card">
         <CameraPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />
+      </div>
+      <div class="card">
+        <AudioPanel v-if="selectedScene !== null" :scene="selectedScene" :actor="selectedActor" />
       </div>
       <div class="card">
         <AssetPanel v-if="selectedScene !== null" :scene="selectedScene" @changed="refreshActors" />

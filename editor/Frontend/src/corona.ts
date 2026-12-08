@@ -54,7 +54,7 @@ export interface ActorDesc {
   visible?: boolean
   geometry?: { model?: string; model_id?: number; import_flags?: number; scale?: number }
   mechanics?: {
-    body?: 'static' | 'dynamic' | 'phantom'
+    body?: 'static' | 'dynamic' | 'phantom' | 'kinematic'
     mass?: number
     restitution?: number
     damping?: number
@@ -80,6 +80,64 @@ export interface CameraInfo {
   pose: { position?: Vec3Json; forward?: Vec3Json; world_up?: Vec3Json; fov?: number }
   view: { open?: boolean; width?: number; height?: number }
   projection?: { near_plane?: number; far_plane?: number; mirrored?: boolean }
+}
+
+export type BodyKind = 'static' | 'dynamic' | 'phantom' | 'kinematic'
+
+export interface MechanicsState {
+  body: BodyKind
+  mass: number
+  restitution: number
+  damping: number
+  lock_linear: [boolean, boolean, boolean]
+  lock_angular: [boolean, boolean, boolean]
+}
+
+export interface VisionSettings {
+  render_mode: string
+  denoiser: string
+  denoise: boolean
+}
+
+export interface MoveInput {
+  velocity: Vec3Json
+  dt?: number
+  jump?: boolean
+  turn?: boolean
+  facing?: number
+}
+
+export interface MoveState {
+  valid: boolean
+  status: string
+  grounded: boolean
+  ceiling: boolean
+  collided: boolean
+  position: Vec3Json
+  normal: Vec3Json
+  rotation: Vec3Json
+}
+
+export interface ScreenshotDesc {
+  path: string
+  camera?: number
+  render_frames?: number
+  warmup_frames?: number
+  timings_path?: string
+}
+
+export interface ScreenshotState {
+  done: boolean
+  ok: boolean
+  status: string
+  path: string
+}
+
+export interface SoundDesc {
+  path: string
+  volume?: number
+  loop?: boolean
+  source?: number
 }
 
 type RawBridge = Record<string, (...args: unknown[]) => unknown>
@@ -126,6 +184,25 @@ export const corona = {
     call<void>('actor.set_name', scene, actor, name),
   setMaterials: (scene: number, actor: number, materials: MaterialState[]) =>
     call<void>('actor.set_materials', scene, actor, materials),
+  actorMechanics: (scene: number, actor: number) =>
+    call<MechanicsState>('actor.mechanics', scene, actor),
+  setActorMechanics: (scene: number, actor: number, state: MechanicsState) =>
+    call<void>('actor.set_mechanics', scene, actor, state),
+  moveActor: (scene: number, actor: number, input: MoveInput) =>
+    call<void>('actor.move', scene, actor, input),
+  actorMoveState: (scene: number, actor: number) =>
+    call<MoveState>('actor.move_state', scene, actor),
+  setFootPlant: (
+    scene: number,
+    actor: number,
+    bone: string,
+    chainLength = 3,
+    damping = 0.88,
+    weightDecay = 0.8,
+  ) =>
+    call<void>('actor.set_foot_plant', scene, actor, bone, chainLength, damping, weightDecay),
+  clearFootPlant: (scene: number, actor: number, bone: string) =>
+    call<void>('actor.clear_foot_plant', scene, actor, bone),
 
   // cameras
   listCameras: (scene: number) => call<CameraInfo[]>('camera.list', scene),
@@ -138,6 +215,22 @@ export const corona = {
     call<void>('camera.set_view', scene, camera, view),
   setActiveCamera: (scene: number, camera: number) =>
     call<void>('camera.set_active', scene, camera),
+  cameraVision: (scene: number, camera: number) =>
+    call<VisionSettings>('camera.vision', scene, camera),
+  setCameraVision: (scene: number, camera: number, settings: Partial<VisionSettings>) =>
+    call<void>('camera.set_vision', scene, camera, settings),
+
+  // audio
+  playSound: (scene: number, desc: SoundDesc) =>
+    call<number>('scene.play_sound', scene, desc),
+  stopSound: (scene: number, sound: number) => call<void>('scene.stop_sound', scene, sound),
+  soundCount: (scene: number) => call<number>('scene.sound_count', scene),
+
+  // screenshots
+  requestScreenshot: (scene: number, desc: ScreenshotDesc) =>
+    call<number>('scene.request_screenshot', scene, desc),
+  screenshotState: (scene: number, screenshot: number) =>
+    call<ScreenshotState>('scene.screenshot_state', scene, screenshot),
 
   // models
   importModel: (scene: number, path: string) => call<number>('model.import', scene, path),
