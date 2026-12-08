@@ -4,6 +4,7 @@ import AssetPanel from './AssetPanel.vue'
 import AudioPanel from './AudioPanel.vue'
 import CameraPanel from './CameraPanel.vue'
 import MaterialPanel from './MaterialPanel.vue'
+import OutlinerPanel from './OutlinerPanel.vue'
 import PropertiesPanel from './PropertiesPanel.vue'
 import { readSelection, subscribeSelection, type Selection } from '../selection'
 
@@ -36,7 +37,11 @@ onBeforeUnmount(() => {
   <main class="panel-page">
     <p v-if="error" class="panel-error">{{ error }}</p>
 
-    <template v-if="kind === 'camera'">
+    <template v-if="kind === 'outliner'">
+      <OutlinerPanel />
+    </template>
+
+    <template v-else-if="kind === 'camera'">
       <CameraPanel v-if="scene !== null" :key="`camera-${scene}`" :scene="scene" />
       <p v-else class="panel-empty">还没有打开场景</p>
     </template>

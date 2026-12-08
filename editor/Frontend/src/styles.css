@@ -1421,6 +1421,10 @@ input[type='checkbox'] {
   grid-template-rows: minmax(0, 1fr);
 }
 
+.workspace.dock-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .outliner {
   display: flex;
   flex-direction: column;
