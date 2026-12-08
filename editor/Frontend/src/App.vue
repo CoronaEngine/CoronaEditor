@@ -7,7 +7,7 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
-import { bridgeAvailable, corona, on, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, nativePanelsAvailable, on, type ActorSummary, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
@@ -335,7 +335,7 @@ function onProjectOpened(scene: number) {
 
 /** Open the native ImGui-docked panels once the editor has a project. */
 function openDockPanels(): void {
-  if (dockMode.value) return
+  if (dockMode.value || !nativePanelsAvailable) return
   try {
     corona.createPanel('outliner')
     for (const kind of ['camera', 'audio', 'assets', 'actor', 'material']) {
