@@ -424,6 +424,13 @@ function install(): void {
   const wantCompile = params.get('mode') === 'blueprint' && params.get('compile') !== null
 
   const steps: Array<() => HTMLElement | null> = []
+  if (params.get('scenario') === 'drop') {
+    // 模拟引擎侧删掉一个 Actor：页面必须靠刷新收敛，不留下失效的选中 id。
+    steps.push(() => {
+      actorMap.delete(2)
+      return document.querySelector('[title="刷新 Actor 列表"]')
+    })
+  }
   if (actorName) {
     steps.push(() => {
       const rows = Array.from(document.querySelectorAll('.dock--left .row')) as HTMLElement[]
