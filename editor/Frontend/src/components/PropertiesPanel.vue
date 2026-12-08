@@ -145,7 +145,7 @@ onMounted(load)
     <template v-if="info">
       <header class="object-heading">
         <div>
-          <span class="object-type">model</span>
+          <span class="object-type">模型</span>
           <h2>{{ info.name }}</h2>
         </div>
         <button @click="saveObject">保存对象</button>
@@ -177,17 +177,17 @@ onMounted(load)
         <input v-model.number="scale.z" type="number" step="0.1" @change="applyTransform" />
       </div>
 
-      <h3>Foot IK</h3>
+      <h3>脚部 IK</h3>
       <div class="field">
-        <label>End Bone</label>
+        <label>末端效应器</label>
         <input v-model="footBone" type="text" @change="applyFootPlant" />
       </div>
       <div class="field">
-        <label>Chain Length</label>
+        <label>骨骼链长度</label>
         <input v-model.number="foot.chain" type="number" min="2" max="64" @change="applyFootPlant" />
       </div>
       <div class="field">
-        <label>Damping</label>
+        <label>阻尼系数</label>
         <input v-model.number="foot.damping" type="number" step="0.01" @change="applyFootPlant" />
       </div>
       <div class="toolbar">
@@ -196,7 +196,7 @@ onMounted(load)
 
       <h3>物理</h3>
       <div class="field">
-        <label>物体类型</label>
+        <label>刚体类型</label>
         <select v-model="mechanics.body" @change="applyMechanics">
           <option value="dynamic">动态</option>
           <option value="kinematic">运动学</option>
@@ -205,25 +205,25 @@ onMounted(load)
         </select>
       </div>
       <div class="field">
-        <label>质量</label>
+        <label>质量（kg）</label>
         <input v-model.number="mechanics.mass" type="number" step="0.1" @change="applyMechanics" />
       </div>
       <div class="field">
-        <label>弹性</label>
+        <label>恢复系数</label>
         <input v-model.number="mechanics.restitution" type="number" step="0.05" @change="applyMechanics" />
       </div>
       <div class="field">
-        <label>阻尼</label>
+        <label>阻尼系数</label>
         <input v-model.number="mechanics.damping" type="number" step="0.01" @change="applyMechanics" />
       </div>
       <div class="field">
-        <label>锁定移动</label>
+        <label>线性锁定</label>
         <label class="muted"><input v-model="mechanics.lock_linear[0]" type="checkbox" @change="applyMechanics" /> X</label>
         <label class="muted"><input v-model="mechanics.lock_linear[1]" type="checkbox" @change="applyMechanics" /> Y</label>
         <label class="muted"><input v-model="mechanics.lock_linear[2]" type="checkbox" @change="applyMechanics" /> Z</label>
       </div>
       <div class="field">
-        <label>锁定旋转</label>
+        <label>角度锁定</label>
         <label class="muted"><input v-model="mechanics.lock_angular[0]" type="checkbox" @change="applyMechanics" /> X</label>
         <label class="muted"><input v-model="mechanics.lock_angular[1]" type="checkbox" @change="applyMechanics" /> Y</label>
         <label class="muted"><input v-model="mechanics.lock_angular[2]" type="checkbox" @change="applyMechanics" /> Z</label>
