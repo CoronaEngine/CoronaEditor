@@ -177,17 +177,17 @@ onMounted(load)
         <input v-model.number="scale.z" type="number" step="0.1" @change="applyTransform" />
       </div>
 
-      <h3>IK 测试</h3>
+      <h3>Foot IK</h3>
       <div class="field">
-        <label>末端骨骼</label>
+        <label>End Bone</label>
         <input v-model="footBone" type="text" @change="applyFootPlant" />
       </div>
       <div class="field">
-        <label>链长</label>
+        <label>Chain Length</label>
         <input v-model.number="foot.chain" type="number" min="2" max="64" @change="applyFootPlant" />
       </div>
       <div class="field">
-        <label>阻尼</label>
+        <label>Damping</label>
         <input v-model.number="foot.damping" type="number" step="0.01" @change="applyFootPlant" />
       </div>
       <div class="toolbar">
