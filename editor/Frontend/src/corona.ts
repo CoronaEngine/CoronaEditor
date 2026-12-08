@@ -348,6 +348,8 @@ export const project = {
   create: (payload: { base_dir: string; dir_stem: string }) =>
     request('project.create', payload),
   current: () => request('project.current', {}),
+  recent: (base_dir = 'CoronaProjects') =>
+    request('project.recent', { base_dir }),
   open: (path: string) => request('project.open', { path }),
   save: (metadata?: Record<string, unknown>) => request('project.save', { metadata }),
   importScene: (path: string) => request('project.import', { path }),
