@@ -4,19 +4,22 @@ import { project, pickPath } from '../corona'
 import { errorText } from '../ui/errors'
 
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
-// the archive and the engine builds the scene. This bar only shows the outcome.
-const emit = defineEmits<{ (event: 'opened', scene: number): void; (event: 'closed'): void }>()
+// the archive and the engine builds the scene. These buttons only forward the outcome to the
+// status bar through the `status` event — the editor shell owns where it is displayed.
+const emit = defineEmits<{
+  (event: 'opened', scene: number): void
+  (event: 'closed'): void
+  (event: 'status', payload: { tone: 'info' | 'success' | 'error'; text: string }): void
+}>()
 
 const busy = ref(false)
-const status = ref('')
-const error = ref<string | null>(null)
 const openedName = ref('')
 const diagnostics = ref<Array<{ code?: string; message?: string }>>([])
 
 const canAct = computed(() => !busy.value)
 
 onMounted(() => {
-  // The start page may have created/opened the project before this bar mounts.
+  // The start page may have created/opened the project before this component mounts.
   void (async () => {
     try {
       const current = (await project.current()) as { name?: string } | null
@@ -30,7 +33,7 @@ onMounted(() => {
 async function run(label: string, action: () => Promise<unknown>): Promise<void> {
   if (busy.value) return
   busy.value = true
-  error.value = null
+  emit('status', { tone: 'info', text: `${label}中…` })
   try {
     const result = (await action()) as {
       scene?: number
@@ -40,11 +43,10 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
     }
     diagnostics.value = result.diagnostics ?? []
     openedName.value = result.name ?? result.archive_type ?? openedName.value
-    status.value = `${label}完成`
+    emit('status', { tone: 'success', text: `${label}完成` })
     if (typeof result.scene === 'number') emit('opened', result.scene)
   } catch (reason) {
-    error.value = errorText(reason)
-    status.value = ''
+    emit('status', { tone: 'error', text: errorText(reason) })
   } finally {
     busy.value = false
   }
@@ -74,61 +76,18 @@ const closeProject = () =>
 </script>
 
 <template>
-  <div class="project-bar">
-    <button :disabled="!canAct" @click="openProject">打开项目…</button>
-    <button :disabled="!canAct" @click="importScene">导入场景…</button>
-    <button :disabled="!canAct || !openedName" @click="saveProject">保存</button>
-    <button :disabled="!canAct || !openedName" @click="closeProject">关闭</button>
-    <span v-if="openedName" class="name">{{ openedName }}</span>
-    <span v-if="diagnostics.length" class="diag" :title="diagnostics.map((d) => d.message).join('\n')">
+  <div class="topbar__actions">
+    <button class="btn" :disabled="!canAct" @click="openProject">打开项目</button>
+    <button class="btn" :disabled="!canAct" @click="importScene">导入场景</button>
+    <button class="btn" :disabled="!canAct || !openedName" @click="saveProject">保存</button>
+    <button class="btn" :disabled="!canAct || !openedName" @click="closeProject">关闭</button>
+    <span v-if="openedName" class="topbar__project" :title="openedName">{{ openedName }}</span>
+    <span
+      v-if="diagnostics.length"
+      class="topbar__diag"
+      :title="diagnostics.map((item) => item.message).join('\n')"
+    >
       {{ diagnostics.length }} 条诊断
     </span>
-    <span v-if="busy" class="muted">处理中…</span>
-    <span v-else-if="error" class="error">{{ error }}</span>
-    <span v-else-if="status" class="muted">{{ status }}</span>
   </div>
 </template>
-
-<style scoped>
-.project-bar {
-  /* 顶栏是 `position: fixed`（styles.css:229），这一条也必须 fixed，否则它会成为文档流第一个
-     元素、落到 y=0 被顶栏盖住，只剩右边的按钮露出来。 */
-  position: fixed;
-  top: 36px;
-  left: 0;
-  right: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 10px;
-  background: rgba(20, 23, 38, 0.96);
-  border-bottom: 2px solid #2b3350;
-  font-size: 12px;
-}
-
-.name {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: #2b3352;
-  font-weight: 700;
-}
-
-.diag {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 209, 102, 0.16);
-  color: #ffe0a3;
-  cursor: help;
-}
-
-.error {
-  color: #ff9fae;
-  font-weight: 600;
-}
-
-.muted {
-  opacity: 0.65;
-}
-</style>
