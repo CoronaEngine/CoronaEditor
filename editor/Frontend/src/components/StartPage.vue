@@ -183,10 +183,10 @@ function openRecent(entry: RecentProject): void {
   place-items: center;
   padding: 28px;
   background:
-    radial-gradient(1100px 620px at 50% -12%, rgba(76, 141, 255, 0.22), transparent 62%),
-    radial-gradient(800px 520px at 100% 100%, rgba(76, 141, 255, 0.07), transparent 60%),
-    #0b0d11;
-  color: var(--text, #d7dae0);
+    radial-gradient(1100px 620px at 50% -12%, rgba(124, 156, 255, 0.28), transparent 62%),
+    radial-gradient(800px 520px at 100% 100%, rgba(255, 209, 102, 0.08), transparent 60%),
+    #141726;
+  color: var(--text, #f2f4ff);
   z-index: 20;
 }
 
@@ -195,12 +195,12 @@ function openRecent(entry: RecentProject): void {
   max-height: calc(100vh - 56px);
   overflow: auto;
   padding: 40px 44px 36px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 20px;
-  background: linear-gradient(180deg, rgba(29, 33, 40, 0.96), rgba(16, 19, 24, 0.98));
+  border: 2px solid #46517d;
+  border-radius: 24px;
+  background: linear-gradient(180deg, #2a3150, #222842);
   box-shadow:
-    0 30px 100px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    0 8px 0 rgba(9, 12, 24, 0.35),
+    0 24px 70px rgba(0, 0, 0, 0.42);
 }
 
 .brand {
@@ -209,50 +209,51 @@ function openRecent(entry: RecentProject): void {
   gap: 18px;
   margin-bottom: 32px;
   padding-bottom: 26px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 2px solid #2f3756;
 }
 
 .mark {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 15px;
-  background: linear-gradient(160deg, #6aa2ff, #3f7df0);
-  color: #fff;
-  font-size: 28px;
-  font-weight: 700;
-  box-shadow: 0 10px 28px rgba(76, 141, 255, 0.35);
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, #ffe08a, #ffb45c);
+  color: #2a1a08;
+  font-size: 30px;
+  font-weight: 800;
+  box-shadow: 0 5px 0 #b06a2a;
 }
 
 .brand-copy h1 {
   margin: 0;
-  font-size: 28px;
-  font-weight: 650;
+  font-size: 30px;
+  font-weight: 800;
   letter-spacing: 0.01em;
 }
 
 .brand-copy p {
   margin: 4px 0 0;
   font-size: 14px;
+  color: var(--muted, #a8b1d2);
 }
 
 h2 {
   margin: 0 0 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted, #8b9098);
+  font-size: 11px;
+  font-weight: 800;
+  color: #c4cdf0;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.12em;
 }
 
 h3 {
   margin: 24px 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted, #8b9098);
+  font-size: 11px;
+  font-weight: 800;
+  color: #c4cdf0;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.12em;
 }
 
 .columns {
@@ -282,9 +283,9 @@ h3 {
   height: 430px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.018);
+  border: 2px solid #3d476b;
+  border-radius: 16px;
+  background: #1b2033;
 }
 
 .recent-panel h2 {
@@ -295,59 +296,71 @@ label {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12.5px;
-  color: var(--muted, #8b9098);
+  font-size: 12px;
+  font-weight: 600;
+  color: #bfc8ea;
 }
 
 input[type='text'] {
   width: 100%;
   padding: 9px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-  background: #15181d;
-  color: var(--text, #d7dae0);
+  border: 2px solid #3d476b;
+  border-radius: 10px;
+  background: #151a2b;
+  color: var(--text, #f2f4ff);
   font: inherit;
   font-size: 14px;
   outline: none;
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.18);
 }
 
 input[type='text']:focus {
-  border-color: rgba(76, 141, 255, 0.7);
-  box-shadow: 0 0 0 3px rgba(76, 141, 255, 0.12);
+  border-color: var(--accent, #7c9cff);
+  box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.22);
 }
 
 button {
   align-self: flex-start;
   padding: 9px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-  background: #262b33;
-  color: var(--text, #d7dae0);
+  border: 2px solid #46517d;
+  border-radius: 12px;
+  background: #2c3453;
+  color: var(--text, #f2f4ff);
   font: inherit;
   font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
+  box-shadow: 0 3px 0 rgba(9, 12, 24, 0.5);
+  transition: transform 80ms ease, background 120ms ease, border-color 120ms ease;
 }
 
 button:hover:not(:disabled) {
-  background: #2f3540;
+  border-color: var(--accent, #7c9cff);
+  background: #374066;
+  transform: translateY(-1px);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
 }
 
 button.primary {
-  border-color: transparent;
-  background: linear-gradient(160deg, #5b95ff, #3f7df0);
-  color: #fff;
-  box-shadow: 0 8px 22px rgba(63, 125, 240, 0.28);
+  border-color: #c0d0ff;
+  background: linear-gradient(180deg, #a8c1ff, #7c9cff);
+  color: #101426;
+  box-shadow: 0 3px 0 #4059b8;
 }
 
 button.primary:hover:not(:disabled) {
-  background: linear-gradient(160deg, #6aa2ff, #4a86f5);
+  background: linear-gradient(180deg, #b7ccff, #8caaff);
 }
 
 button.wide {
   align-self: stretch;
   justify-content: center;
   padding: 11px 16px;
-  font-weight: 600;
+  font-weight: 800;
 }
 
 button:disabled {
@@ -365,7 +378,7 @@ button:disabled {
   overscroll-behavior: contain;
   padding-right: 4px;
   scrollbar-width: thin;
-  scrollbar-color: #3b4350 transparent;
+  scrollbar-color: #46517d transparent;
 }
 
 .recent-empty {
@@ -374,7 +387,7 @@ button:disabled {
   place-items: center;
   margin: 0;
   font-size: 12px;
-  color: var(--muted, #8b9098);
+  color: var(--muted, #a8b1d2);
 }
 
 .recent-list::-webkit-scrollbar {
@@ -384,7 +397,7 @@ button:disabled {
 .recent-list::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 8px;
-  background: #3b4350;
+  background: #46517d;
   background-clip: padding-box;
 }
 
@@ -400,20 +413,20 @@ button:disabled {
   gap: 4px;
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.025);
+  border: 2px solid #3d476b;
+  border-radius: 12px;
+  background: #2b3352;
   text-align: left;
 }
 
 .recent-row:hover:not(:disabled) {
-  border-color: rgba(76, 141, 255, 0.35);
-  background: rgba(76, 141, 255, 0.07);
+  border-color: var(--accent, #7c9cff);
+  background: #34406b;
 }
 
 .recent-name {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 700;
 }
 
 .recent-path {
@@ -422,14 +435,14 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--muted, #8b9098);
+  color: var(--muted, #a8b1d2);
 }
 
 .hint {
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--muted, #8b9098);
+  color: var(--muted, #a8b1d2);
 }
 
 .hint.empty {
@@ -440,11 +453,12 @@ button:disabled {
 .banner {
   margin: 0 0 20px;
   padding: 10px 12px;
-  border: 1px solid #6a3a3a;
-  border-radius: 8px;
-  background: #4a2b2b;
-  color: #ffc9c9;
+  border: 2px solid #7a3d55;
+  border-radius: 12px;
+  background: #5b2f45;
+  color: #ffe3ec;
   font-size: 13px;
+  font-weight: 600;
 }
 
 @media (max-width: 860px) {

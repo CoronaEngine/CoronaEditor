@@ -118,43 +118,52 @@ const closeProject = () =>
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 30px;
   padding: 0 10px;
-  background: var(--panel, #23262b);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(20, 23, 38, 0.96);
+  border-bottom: 2px solid #2b3350;
   font-size: 12px;
 }
 
 .path {
   flex: 1 1 320px;
   min-width: 180px;
-  padding: 4px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.25);
+  padding: 4px 10px;
+  border: 2px solid #3d476b;
+  border-radius: 10px;
+  background: #151a2b;
   color: inherit;
   font: inherit;
+  outline: none;
+}
+
+.path:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.2);
 }
 
 .name {
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #2b3352;
+  font-weight: 700;
 }
 
 .diag {
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: rgba(255, 196, 0, 0.18);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffe0a3;
   cursor: help;
 }
 
 .error {
-  color: #ff8a80;
+  color: #ff9fae;
+  font-weight: 600;
 }
 
 .muted {
-  opacity: 0.6;
+  opacity: 0.65;
 }
 </style>
