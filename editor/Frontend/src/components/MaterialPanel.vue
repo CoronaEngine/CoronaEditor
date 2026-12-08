@@ -58,48 +58,57 @@ onMounted(load)
 </script>
 
 <template>
-  <div style="margin-top: 16px">
-    <h2>材质 / Material</h2>
+  <div>
     <p v-if="error" class="banner">{{ error }}</p>
-    <p v-if="materials.length === 0" class="muted">
-      该 Actor 没有可覆盖的材质，使用模型自带材质。
-    </p>
 
-    <div v-for="(m, index) in materials" :key="index" style="margin-bottom: 16px">
-      <h3>{{ m.name === '*' ? '默认材质' : m.name }}</h3>
+    <section class="section">
+      <div class="section__title">材质</div>
+      <p v-if="materials.length === 0" class="hint">
+        该 Actor 没有可覆盖的材质，使用模型自带材质。
+      </p>
 
-      <div class="field">
-        <label>基础颜色（Base Color）</label>
-        <input v-model.number="m.base_color[0]" type="number" step="0.05" @change="apply" />
-        <input v-model.number="m.base_color[1]" type="number" step="0.05" @change="apply" />
-        <input v-model.number="m.base_color[2]" type="number" step="0.05" @change="apply" />
+      <div v-for="(m, index) in materials" :key="index" class="material">
+        <div class="section__title">{{ m.name === '*' ? '默认材质' : m.name }}</div>
+
+        <div class="field">
+          <span class="field__label">基础色</span>
+          <label class="axis">
+            <i class="axis__key">R</i>
+            <input v-model.number="m.base_color[0]" type="number" step="0.05" @change="apply" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">G</i>
+            <input v-model.number="m.base_color[1]" type="number" step="0.05" @change="apply" />
+          </label>
+          <label class="axis">
+            <i class="axis__key">B</i>
+            <input v-model.number="m.base_color[2]" type="number" step="0.05" @change="apply" />
+          </label>
+        </div>
+
+        <div class="field field--pair">
+          <span class="field__label">粗糙</span>
+          <input
+            class="input"
+            v-model.number="m.roughness"
+            type="number"
+            step="0.05"
+            @change="apply"
+          />
+          <span class="field__label">金属</span>
+          <input
+            class="input"
+            v-model.number="m.metallic"
+            type="number"
+            step="0.05"
+            @change="apply"
+          />
+        </div>
       </div>
 
-      <div class="field">
-        <label>粗糙度（Roughness）</label>
-        <input
-          v-model.number="m.roughness"
-          type="number"
-          step="0.05"
-          style="grid-column: span 3"
-          @change="apply"
-        />
+      <div class="actions">
+        <button class="btn" @click="load">重新读取</button>
       </div>
-
-      <div class="field">
-        <label>金属度（Metallic）</label>
-        <input
-          v-model.number="m.metallic"
-          type="number"
-          step="0.05"
-          style="grid-column: span 3"
-          @change="apply"
-        />
-      </div>
-    </div>
-
-    <div class="toolbar">
-      <button @click="load">重新读取</button>
-    </div>
+    </section>
   </div>
 </template>
