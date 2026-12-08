@@ -133,6 +133,12 @@ export interface ScreenshotState {
   path: string
 }
 
+export interface RecentProject {
+  path: string
+  name: string
+  modified?: number
+}
+
 export interface SoundDesc {
   path: string
   volume?: number
@@ -357,7 +363,7 @@ export const project = {
 }
 
 /** Native file dialog; resolves with an absolute path, or null when the host has none. */
-export function pickPath(title = '打开', filters = ''): Promise<string | null> {
+export function pickPath(title = '打开', filters = '', folder = false): Promise<string | null> {
   const native = (window as unknown as { coronaNative?: Record<string, unknown> }).coronaNative
   if (!native || typeof native['editor.pick_path'] !== 'function') {
     return Promise.resolve(null)
@@ -368,6 +374,6 @@ export function pickPath(title = '打开', filters = ''): Promise<string | null>
       const chosen = (payload as { path?: string | null } | null)?.path
       resolve(chosen ?? null)
     })
-    call<void>('editor.pick_path', title, filters)
+    call<void>('editor.pick_path', title, filters, folder)
   })
 }
