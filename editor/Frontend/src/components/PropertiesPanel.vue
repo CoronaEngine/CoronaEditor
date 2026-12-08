@@ -130,11 +130,6 @@ function clearFootPlant() {
   }
 }
 
-function saveObject() {
-  applyTransform()
-  applyMechanics()
-}
-
 onMounted(load)
 </script>
 
@@ -148,7 +143,6 @@ onMounted(load)
           <span class="object-type">模型</span>
           <h2>{{ info.name }}</h2>
         </div>
-        <button @click="saveObject">保存对象</button>
       </header>
 
       <h3>模型</h3>
@@ -160,21 +154,21 @@ onMounted(load)
       <h3>变换</h3>
       <div class="field">
         <label>位置</label>
-        <input v-model.number="position.x" type="number" step="0.1" @change="applyTransform" />
-        <input v-model.number="position.y" type="number" step="0.1" @change="applyTransform" />
-        <input v-model.number="position.z" type="number" step="0.1" @change="applyTransform" />
+        <span class="axis"><b>X</b><input v-model.number="position.x" type="number" step="0.1" @change="applyTransform" /></span>
+        <span class="axis"><b>Y</b><input v-model.number="position.y" type="number" step="0.1" @change="applyTransform" /></span>
+        <span class="axis"><b>Z</b><input v-model.number="position.z" type="number" step="0.1" @change="applyTransform" /></span>
       </div>
       <div class="field">
         <label>旋转°</label>
-        <input v-model.number="rotation.pitch" type="number" step="1" @change="applyTransform" />
-        <input v-model.number="rotation.yaw" type="number" step="1" @change="applyTransform" />
-        <input v-model.number="rotation.roll" type="number" step="1" @change="applyTransform" />
+        <span class="axis"><b>X</b><input v-model.number="rotation.pitch" type="number" step="1" @change="applyTransform" /></span>
+        <span class="axis"><b>Y</b><input v-model.number="rotation.yaw" type="number" step="1" @change="applyTransform" /></span>
+        <span class="axis"><b>Z</b><input v-model.number="rotation.roll" type="number" step="1" @change="applyTransform" /></span>
       </div>
       <div class="field">
         <label>缩放</label>
-        <input v-model.number="scale.x" type="number" step="0.1" @change="applyTransform" />
-        <input v-model.number="scale.y" type="number" step="0.1" @change="applyTransform" />
-        <input v-model.number="scale.z" type="number" step="0.1" @change="applyTransform" />
+        <span class="axis"><b>X</b><input v-model.number="scale.x" type="number" step="0.1" @change="applyTransform" /></span>
+        <span class="axis"><b>Y</b><input v-model.number="scale.y" type="number" step="0.1" @change="applyTransform" /></span>
+        <span class="axis"><b>Z</b><input v-model.number="scale.z" type="number" step="0.1" @change="applyTransform" /></span>
       </div>
 
       <h3>脚部 IK</h3>
@@ -231,3 +225,25 @@ onMounted(load)
     </template>
   </div>
 </template>
+
+<style scoped>
+.axis {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.axis b {
+  flex: 0 0 10px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.axis input {
+  flex: 1;
+  min-width: 0;
+}
+</style>
