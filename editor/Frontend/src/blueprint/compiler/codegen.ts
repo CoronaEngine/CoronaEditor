@@ -51,7 +51,10 @@ function isEventType(type: string): type is EventNodeType {
  * 每个事件节点生成一个处理函数，最后汇总成 `HANDLERS` 分派表。
  */
 export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): CompiledScript {
-  const diagnostics: CompileDiagnostic[] = inspectGraph(graph).map((issue) => ({
+  const variables = meta.variables ?? []
+  const diagnostics: CompileDiagnostic[] = inspectGraph(graph, {
+    variables: new Set(variables.map((variable) => variable.name)),
+  }).map((issue) => ({
     severity: issue.level,
     message: issue.message,
     nodeId: issue.nodeId,
@@ -91,6 +94,43 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
 
   const nextOf = (nodeId: string, port: string): string | null =>
     execOut.get(`${nodeId}:${port}`)?.target ?? null
+
+  /** 处理函数里会写到的变量：先收集，`global` 才能写在函数体第一行。 */
+  const collectWrittenVariables = (startId: string | null): Set<string> => {
+    const written = new Set<string>()
+    if (!startId) return written
+    const seen = new Set<string>()
+    const stack = [startId]
+    while (stack.length > 0) {
+      const currentId = stack.pop()
+      if (currentId === undefined || seen.has(currentId)) continue
+      seen.add(currentId)
+      const current = nodes.get(currentId)
+      if (!current) continue
+      if (
+        (current.type === 'set_var' || current.type === 'change_var') &&
+        typeof current.fields.VAR === 'string' &&
+        current.fields.VAR.length > 0
+      ) {
+        written.add(current.fields.VAR)
+      }
+      for (const candidate of graph.edges) {
+        if (candidate.source !== currentId) continue
+        const port = nodePort(current.type, candidate.sourcePort, 'output')
+        if (port?.type === 'exec') stack.push(candidate.target)
+      }
+    }
+    return written
+  }
+
+  const variableName = (node: BlueprintNode, label: string): string | null => {
+    const value = node.fields.VAR
+    if (typeof value !== 'string' || value.length === 0) {
+      diagnostics.push({ severity: 'error', message: `「${label}」还没有选择变量`, nodeId: node.id })
+      return null
+    }
+    return value
+  }
 
   const body = new SourceWriter()
 
@@ -168,6 +208,25 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
       case 'wait':
         body.push(`${pad}yield from ctx.wait(${read('SECONDS')})`, node.id)
         return
+      case 'set_var': {
+        const name = variableName(node, definition.label)
+        if (!name) return
+        const declared = variables.find((variable) => variable.name === name)
+        const connected = context.dataEdges.get(`${node.id}:VALUE`) !== undefined
+        const value = connected
+          ? read('VALUE')
+          : literalForType(node.fields.VALUE, declared?.type)
+        body.push(`${pad}${name} = ${value}`, node.id)
+        return
+      }
+      case 'change_var': {
+        const name = variableName(node, definition.label)
+        if (!name) return
+        const operator = String(node.fields.OP ?? 'ADD')
+        const sign = operator === 'SUB' ? '-' : operator === 'MUL' ? '*' : '+'
+        body.push(`${pad}${name} = ${name} ${sign} (${read('VALUE')})`, node.id)
+        return
+      }
       default:
         diagnostics.push({
           severity: 'error',
@@ -290,7 +349,6 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
   const counters: Record<EventKind, number> = { start: 0, tick: 0, key_down: 0, key_up: 0 }
 
   const eventNodes = graph.nodes.filter((node) => isEventType(node.type))
-  const variables = meta.variables ?? []
   if (variables.length > 0) {
     body.push('# ---- 变量 ---------------------------------------------------------------')
     for (const variable of variables) {
@@ -314,9 +372,12 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
     handlerNames[kind].push(name)
 
     const signature = kind === 'tick' ? '(ctx, dt)' : kind === 'key_down' || kind === 'key_up' ? '(ctx, event)' : '(ctx)'
+    const startId = nextOf(node.id, 'then')
+    const written = collectWrittenVariables(startId)
     if (emittedHandlers > 0) body.push('')
     body.push(`# @node ${node.id} ${definition.label}`)
     body.push(`def ${name}${signature}:`)
+    if (written.size > 0) body.push(`${INDENT}global ${[...written].sort().join(', ')}`)
 
     let prefix = 0
     if (kind === 'key_down' || kind === 'key_up') {
@@ -325,7 +386,6 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
       prefix = 2
     }
 
-    const startId = nextOf(node.id, 'then')
     const bodyLines = startId ? emitChain(startId, 1, false, new Set()) : 0
     if (bodyLines === 0 && prefix === 0) body.push(`${INDENT}pass`)
     emittedHandlers += 1
@@ -383,4 +443,14 @@ function pyVariable(value: string | number | boolean): string {
   if (typeof value === 'boolean') return value ? 'True' : 'False'
   if (typeof value === 'number') return pyNumber(value)
   return pyString(value)
+}
+
+/** 未连线的字面量按变量声明的类型写，避免把数字存成字符串。 */
+function literalForType(
+  value: string | number | undefined,
+  type: 'number' | 'text' | 'bool' | undefined,
+): string {
+  if (type === 'number') return pyNumber(value, 0)
+  if (type === 'bool') return pyBool(value)
+  return pyString(value ?? '')
 }

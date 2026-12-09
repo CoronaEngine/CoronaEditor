@@ -9,8 +9,8 @@ import {
 } from './definitions'
 
 describe('node definitions', () => {
-  it('defines 31 nodes with unique types', () => {
-    expect(NODE_DEFINITIONS).toHaveLength(31)
+  it('defines 34 nodes with unique types', () => {
+    expect(NODE_DEFINITIONS).toHaveLength(34)
     expect(new Set(nodeTypes()).size).toBe(NODE_DEFINITIONS.length)
   })
 

@@ -20,7 +20,7 @@ export interface NodePortDef {
   default?: string | number
 }
 
-export type NodeFieldKind = 'number' | 'text' | 'select' | 'key' | 'actor' | 'camera'
+export type NodeFieldKind = 'number' | 'text' | 'select' | 'key' | 'actor' | 'camera' | 'variable'
 
 export interface NodeFieldOption {
   value: string

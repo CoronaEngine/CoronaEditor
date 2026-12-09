@@ -213,7 +213,7 @@ export function reachableFromEvents(graph: BlueprintGraph): Set<string> {
 /** 结构检查：没有事件、节点没接执行流、引用了不存在的对象/相机。 */
 export function inspectGraph(
   graph: BlueprintGraph,
-  known?: { actors?: Set<number>; cameras?: Set<number> },
+  known?: { actors?: Set<number>; cameras?: Set<number>; variables?: Set<string> },
 ): { level: 'error' | 'warning'; message: string; nodeId?: string }[] {
   const issues: { level: 'error' | 'warning'; message: string; nodeId?: string }[] = []
   const reachable = reachableFromEvents(graph)
@@ -260,6 +260,16 @@ export function inspectGraph(
             nodeId: node.id,
           })
         }
+      }
+    }
+    if (known?.variables) {
+      const variable = node.fields.VAR
+      if (typeof variable === 'string' && variable.length > 0 && !known.variables.has(variable)) {
+        issues.push({
+          level: 'error',
+          message: `「${definition.label}」引用的变量「${variable}」未声明`,
+          nodeId: node.id,
+        })
       }
     }
   }

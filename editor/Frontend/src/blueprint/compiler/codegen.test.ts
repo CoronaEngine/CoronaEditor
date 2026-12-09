@@ -415,3 +415,46 @@ describe('diagnostics and line map', () => {
     expect(compiled.source).toContain('HANDLERS = {')
   })
 })
+
+describe('variables', () => {
+  const META_WITH_VARS = {
+    id: 'bp-x-123456',
+    name: '蓝图',
+    variables: [
+      { name: 'score', value: 0, type: 'number' as const },
+      { name: 'alive', value: true, type: 'bool' as const },
+    ],
+  }
+
+  it('declares variables and marks every writing handler global', () => {
+    const compiled = compileGraph(
+      graph(
+        [
+          node('on_start', 'n1'),
+          node('set_var', 'n2', { VAR: 'score', VALUE: 1 }),
+          node('get_var', 'n3', { VAR: 'score' }),
+          node('log', 'n4'),
+        ],
+        [
+          edge('e1', 'n1', 'then', 'n2', 'exec'),
+          edge('e2', 'n2', 'then', 'n4', 'exec'),
+          edge('e3', 'n3', 'value', 'n4', 'TEXT'),
+        ],
+      ),
+      META_WITH_VARS,
+    )
+    expect(compiled.ok).toBe(true)
+    expect(compiled.source).toContain('score = 0\nalive = True\n')
+    expect(compiled.source).toContain('def start_1(ctx):\n    global score\n    score = 1\n')
+    expect(compiled.source).toContain('ctx.log(score)')
+  })
+
+  it('compiles change_var as a read-modify-write', () => {
+    const compiled = compileGraph(
+      graph([node('on_start', 'n1'), node('change_var', 'n2', { VAR: 'score', OP: 'ADD', VALUE: 2 })],
+        [edge('e1', 'n1', 'then', 'n2', 'exec')]),
+      META_WITH_VARS,
+    )
+    expect(compiled.source).toContain('    score = score + (2)')
+  })
+})

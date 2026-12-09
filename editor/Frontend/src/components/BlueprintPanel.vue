@@ -159,10 +159,18 @@ async function saveToScene(scene: number): Promise<void> {
   const graphAtSave = JSON.stringify(graph)
   try {
     error.value = null
+    const compiledScript = compileGraph(graph, { id: document.id, name, variables })
+    const blocking = compiledScript.diagnostics.find(
+      (diagnostic) => diagnostic.severity === 'error' && diagnostic.nodeId,
+    )
+    if (blocking) {
+      // 节点级错误（未选择变量之类）会生成跑不起来的模块：先别写盘。
+      error.value = `蓝图有错误，未保存：${blocking.message}`
+      return
+    }
     saving.value = true
-    const python = compileGraph(graph, { id: document.id, name }).source
     const saved = await saves.run(document.id, () =>
-      store.save(scene, document.id, { name, graph, variables, python }),
+      store.save(scene, document.id, { name, graph, variables, python: compiledScript.source }),
     )
     if (current.value?.id === saved.id) {
       document.updated_at = saved.updated_at

@@ -188,6 +188,18 @@ describe('reachability and inspection', () => {
       ]),
     )
   })
+
+  it('reports a variable the document does not declare', () => {
+    const graph = makeGraph([
+      makeNode('on_start', 'a'),
+      { ...makeNode('get_var', 'b'), fields: { VAR: 'nope' } },
+      { ...makeNode('get_var', 'c'), fields: { VAR: 'score' } },
+    ])
+    const issues = inspectGraph(graph, { variables: new Set(['score']) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', level: 'error', message: expect.stringContaining('nope') }),
+    ])
+  })
 })
 
 describe('emptyGraph', () => {
