@@ -22,7 +22,11 @@ export interface CompiledScript {
   handlerCount: number
 }
 
+import type { BlueprintVariable } from '../types'
+
 export interface CompileMeta {
   id: string
   name: string
+  /** 文档级变量；生成成模块级全局变量。 */
+  variables?: BlueprintVariable[]
 }
