@@ -1,5 +1,5 @@
-<script setup lang="ts">
-import { onMounted, ref } from 'vue'
+﻿<script setup lang="ts">
+import { ref, watch } from 'vue'
 import { corona, type MaterialState } from '../corona'
 
 const props = defineProps<{ scene: number; actor: number }>()
@@ -54,7 +54,8 @@ function apply() {
   })
 }
 
-onMounted(load)
+// Actor 切换时复用同一个实例：跟着 props 重新读一次材质。
+watch(() => [props.scene, props.actor], load, { immediate: true })
 </script>
 
 <template>
@@ -112,4 +113,5 @@ onMounted(load)
     </section>
   </div>
 </template>
+
 

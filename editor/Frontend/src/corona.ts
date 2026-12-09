@@ -4,6 +4,8 @@
 // CoronaEngine/docs/cef-dynamic-bridge.md). Calls are synchronous and throw on failure;
 // this module only adds types and keeps the raw names in one place.
 
+import { actorDescWithBody } from './sceneDesc'
+
 export interface SceneInfo {
   id: number
   name: string
@@ -45,6 +47,8 @@ export interface ActorSummary {
 export interface ActorInfo extends ActorSummary {
   bounds?: { min: Vec3Json; max: Vec3Json }
   materials?: MaterialState[]
+  /** 引擎只在创建时显式要了 mechanics 才挂刚体；没有刚体时物理参数写不进去。 */
+  has_body?: boolean
 }
 
 export interface ActorDesc {
@@ -272,7 +276,10 @@ export async function importModelAndCreateActor(
   const state = await waitForModel(scene, model)
   if (state !== 'ready') throw new Error(`模型导入失败：${state}`)
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
-  const actor = corona.createActor(scene, { name, geometry: { model_id: model } })
+  const actor = corona.createActor(
+    scene,
+    actorDescWithBody({ name, geometry: { model_id: model } }),
+  )
   corona.releaseModel(scene, model)
   return actor
 }

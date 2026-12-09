@@ -12,6 +12,7 @@ import { publishSelection, subscribeSelection, type Selection } from './selectio
 import { describeError } from './ui/errors'
 import { assetStateLabel } from './ui/labels'
 import { pruneSelection } from './ui/lists'
+import { actorDescWithBody } from './sceneDesc'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
@@ -436,10 +437,13 @@ function createScene() {
 function createActor() {
   if (selectedScene.value === null) return
   withErrors(() => {
-    const id = corona.createActor(selectedScene.value as number, {
-      name: 'actor',
-      transform: { position: [0, 0, 0] },
-    })
+    const id = corona.createActor(
+      selectedScene.value as number,
+      actorDescWithBody({
+        name: 'actor',
+        transform: { position: [0, 0, 0] },
+      }),
+    )
     refreshActors()
     selectedActor.value = id
     propertyTab.value = 'actor'
