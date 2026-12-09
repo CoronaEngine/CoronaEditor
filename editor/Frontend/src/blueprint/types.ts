@@ -93,3 +93,19 @@ export interface BlockingIssue {
 
 /** 存储实际落在哪里：引擎信号通道、localStorage，或仅本次会话的内存。 */
 export type StorageBackend = 'signal' | 'local' | 'memory'
+
+/** 编译诊断：生成器在 Python 侧，诊断随 render/save 的结果回到页面。 */
+export interface CompileDiagnostic {
+  severity: 'error' | 'warning'
+  message: string
+  nodeId?: string
+}
+
+/** 页面展示用的生成结果（源码 + 行号映射 + 诊断）。 */
+export interface CompiledScript {
+  source: string
+  diagnostics: CompileDiagnostic[]
+  lineMap: { line: number; nodeId: string }[]
+  ok: boolean
+  handlerCount: number
+}

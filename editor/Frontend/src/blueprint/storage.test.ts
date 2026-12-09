@@ -40,7 +40,6 @@ const stored = (overrides: Record<string, unknown> = {}) => ({
   name: '蓝图 1',
   graph: graph('a'),
   variables: [],
-  python: 'x = 1\n',
   ...overrides,
 })
 
@@ -87,8 +86,30 @@ describe('BlueprintStore signal backend', () => {
       id: 'bp-a-123456',
       name: '蓝图 1',
       variables: [{ name: 'score', value: 0, type: 'number' }],
-      python: 'x = 1\n',
     })
+    expect(calls.at(-1)?.[1]).not.toHaveProperty('python')
+  })
+
+  it('renders through the signal channel without saving', async () => {
+    const { request, calls } = fakeHost({
+      'project.current': () => ({ scene: 7 }),
+      'blueprint.render': () => ({
+        source: 'HANDLERS = {}\n',
+        line_map: [{ line: 2, node_id: 'n1' }],
+        diagnostics: [{ severity: 'warning', message: '占位', node_id: 'n1' }],
+        ok: true,
+        handler_count: 0,
+      }),
+    })
+    const store = new BlueprintStore({ request, storage: null })
+
+    const rendered = await store.render(7, { id: 'bp-a-123456', name: '蓝图', graph: graph('a'), variables: [] })
+
+    expect(rendered.source).toBe('HANDLERS = {}\n')
+    expect(rendered.line_map).toEqual([{ line: 2, node_id: 'n1' }])
+    expect(rendered.diagnostics[0].node_id).toBe('n1')
+    expect(calls.at(-1)?.[0]).toBe('blueprint.render')
+    expect(calls.some(([name]) => name === 'blueprint.save')).toBe(false)
   })
 
   it('reports a stale module and the disk source', async () => {

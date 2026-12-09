@@ -3,8 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NodeCanvas from './NodeCanvas.vue'
 import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
-import { compileGraph } from '../blueprint/compiler/codegen'
-import type { CompiledScript } from '../blueprint/compiler/types'
 import { createDocument as makeDocument, inspectDocument, isVariableName, normalizeImportedGraph, sanitizeVariables } from '../blueprint/documents'
 import { emptyGraph } from '../blueprint/nodes/graph'
 import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
@@ -12,12 +10,14 @@ import { setSceneActors, setSceneCameras } from '../blueprint/sceneOptions'
 import { createSaveQueue } from '../blueprint/saveQueue'
 import { setSceneVariables } from '../blueprint/variableOptions'
 import { BlueprintStore } from '../blueprint/storage'
+import type { RenderDiagnostic } from '../blueprint/storage'
 import type {
   BlueprintDocument,
   BlueprintGraph,
   BlueprintSummary,
   BlueprintVariable,
   BlockingIssue,
+  CompiledScript,
   StorageBackend,
 } from '../blueprint/types'
 import { corona, on } from '../corona'
@@ -42,6 +42,7 @@ const canvas = ref<InstanceType<typeof NodeCanvas> | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
 const compiled = ref<CompiledScript | null>(null)
 const compiledStale = ref(false)
+const serverDiagnostics = ref<RenderDiagnostic[]>([])
 
 let saveTimer: number | null = null
 
@@ -88,6 +89,10 @@ const issuesByNode = computed<Record<string, 'error' | 'warning'>>(() => {
   for (const issue of issues.value) consider(issue.nodeId, issue.level)
   for (const diagnostic of compiled.value?.diagnostics ?? []) {
     consider(diagnostic.nodeId, diagnostic.severity === 'error' ? 'error' : 'warning')
+  }
+  // 保存被 Python 侧拒绝时带回的节点诊断（例如删了仍被引用的变量）。
+  for (const diagnostic of serverDiagnostics.value) {
+    consider(diagnostic.node_id ?? undefined, diagnostic.severity)
   }
   return map
 })
@@ -186,18 +191,10 @@ async function saveToScene(scene: number): Promise<boolean> {
   const graphAtSave = JSON.stringify(graph)
   try {
     error.value = null
-    const compiledScript = compileGraph(graph, { id: document.id, name, variables })
-    const blocking = compiledScript.diagnostics.find(
-      (diagnostic) => diagnostic.severity === 'error' && diagnostic.nodeId,
-    )
-    if (blocking) {
-      // 节点级错误（未选择变量之类）会生成跑不起来的模块：先别写盘。
-      error.value = `蓝图有错误，未保存：${blocking.message}`
-      return false
-    }
+    serverDiagnostics.value = []
     saving.value = true
     const saved = await saves.run(document.id, () =>
-      store.save(scene, document.id, { name, graph, variables, python: compiledScript.source }),
+      store.save(scene, document.id, { name, graph, variables }),
     )
     if (current.value?.id === saved.id) {
       document.updated_at = saved.updated_at
@@ -215,6 +212,8 @@ async function saveToScene(scene: number): Promise<boolean> {
     return true
   } catch (reason) {
     error.value = describe(reason)
+    const details = (reason as { details?: { diagnostics?: RenderDiagnostic[] } }).details
+    if (details?.diagnostics) serverDiagnostics.value = details.diagnostics
     return false
   } finally {
     saving.value = false
@@ -325,12 +324,10 @@ async function createNew(): Promise<void> {
   try {
     error.value = null
     const document = makeDocument(scene, documents.value)
-    const python = compileGraph(document.graph, { id: document.id, name: document.name }).source
     await store.save(scene, document.id, {
       name: document.name,
       graph: document.graph,
       variables: document.variables,
-      python,
     })
     await reload(document.id)
   } catch (reason) {
@@ -421,18 +418,31 @@ function removeVariable(variable: BlueprintVariable): void {
   markEdited()
 }
 
-function compilePreview(): void {
+async function compilePreview(): Promise<void> {
   const document = current.value
-  if (!document) return
+  const scene = props.scene
+  if (!document || scene === null) return
   // 代码面板会改变画布高度：先记住视图中心，展开后把画面放回原处。
   canvas.value?.captureCenter()
   try {
     error.value = null
-    compiled.value = compileGraph(document.graph, {
+    const rendered = await store.render(scene, {
       id: document.id,
       name: document.name,
+      graph: document.graph,
       variables: document.variables,
     })
+    compiled.value = {
+      source: rendered.source,
+      diagnostics: rendered.diagnostics.map((item) => ({
+        severity: item.severity,
+        message: item.message,
+        nodeId: item.node_id ?? undefined,
+      })),
+      lineMap: rendered.line_map.map((entry) => ({ line: entry.line, nodeId: entry.node_id })),
+      ok: rendered.ok,
+      handlerCount: rendered.handler_count,
+    }
     compiledStale.value = false
   } catch (reason) {
     error.value = `编译失败：${describe(reason)}`
@@ -534,8 +544,7 @@ function onImport(event: Event): void {
       const document = makeDocument(scene, documents.value)
       const name = baseName ?? document.name
       const variables = sanitizeVariables(payload.variables)
-      const python = compileGraph(graph, { id: document.id, name, variables }).source
-      await store.save(scene, document.id, { name, graph, variables, python })
+      await store.save(scene, document.id, { name, graph, variables })
       await reload(document.id)
     })
     .catch((reason) => {
