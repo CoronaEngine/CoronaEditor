@@ -155,20 +155,9 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
           message: `「${definition.label}」还没有选择对象（当前是占位值 0）`,
           nodeId: node.id,
         })
+        return '""'
       }
-      return pyNumber(value, 0)
-    }
-
-    const camera = (): string => {
-      const value = node.fields.CAMERA
-      if (value === undefined || String(value) === '0') {
-        reportOnce(context, `camera:${node.id}`, {
-          severity: 'warning',
-          message: `「${definition.label}」还没有选择相机（当前是占位值 0）`,
-          nodeId: node.id,
-        })
-      }
-      return pyNumber(value, 0)
+      return pyString(String(value))
     }
 
     switch (node.type) {
@@ -200,8 +189,23 @@ export function compileGraph(graph: BlueprintGraph, meta: CompileMeta): Compiled
         body.push(`${pad}ctx.destroy_actor(${actor()})`, node.id)
         return
       case 'switch_camera':
-        body.push(`${pad}ctx.switch_camera(${camera()})`, node.id)
+        body.push(`${pad}ctx.switch_camera(${pyNumber(node.fields.CAMERA_INDEX, 0)})`, node.id)
         return
+      case 'play_animation':
+        body.push(
+          `${pad}ctx.play_animation(${actor()}, ${pyString(node.fields.CLIP ?? '')}, ${read('BLEND')})`,
+          node.id,
+        )
+        return
+      case 'play_sound': {
+        const source = String(node.fields.SOURCE ?? '')
+        const sourceExpr = source.length > 0 && source !== '0' ? pyString(source) : '""'
+        body.push(
+          `${pad}ctx.play_sound(${pyString(node.fields.PATH ?? '')}, ${sourceExpr}, ${pyBool(node.fields.LOOP)}, ${read('VOLUME')})`,
+          node.id,
+        )
+        return
+      }
       case 'log':
         body.push(`${pad}ctx.log(${read('TEXT')})`, node.id)
         return

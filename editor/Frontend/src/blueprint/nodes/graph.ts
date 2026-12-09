@@ -213,7 +213,7 @@ export function reachableFromEvents(graph: BlueprintGraph): Set<string> {
 /** 结构检查：没有事件、节点没接执行流、引用了不存在的对象/相机。 */
 export function inspectGraph(
   graph: BlueprintGraph,
-  known?: { actors?: Set<number>; cameras?: Set<number>; variables?: Set<string> },
+  known?: { actors?: Set<string>; cameras?: Set<number>; variables?: Set<string> },
 ): { level: 'error' | 'warning'; message: string; nodeId?: string }[] {
   const issues: { level: 'error' | 'warning'; message: string; nodeId?: string }[] = []
   const reachable = reachableFromEvents(graph)
@@ -238,25 +238,31 @@ export function inspectGraph(
     }
     if (known?.actors) {
       const actor = node.fields.ACTOR
-      if (actor !== undefined && String(actor) !== '0') {
-        const id = Number(actor)
-        if (Number.isInteger(id) && !known.actors.has(id)) {
+      const text = actor === undefined ? '' : String(actor)
+      if (text.length > 0 && text !== '0') {
+        if (/^\d+$/.test(text)) {
           issues.push({
             level: 'warning',
-            message: `「${definition.label}」引用的对象 #${id} 在当前场景里不存在`,
+            message: `「${definition.label}」使用旧版对象引用（#${text}），请重新选择`,
+            nodeId: node.id,
+          })
+        } else if (!known.actors.has(text)) {
+          issues.push({
+            level: 'warning',
+            message: `「${definition.label}」引用的对象不在当前场景`,
             nodeId: node.id,
           })
         }
       }
     }
     if (known?.cameras) {
-      const camera = node.fields.CAMERA
-      if (camera !== undefined && String(camera) !== '0') {
-        const id = Number(camera)
-        if (Number.isInteger(id) && !known.cameras.has(id)) {
+      const raw = node.fields.CAMERA_INDEX
+      if (raw !== undefined) {
+        const index = Number(raw)
+        if (Number.isInteger(index) && (index < 0 || index >= known.cameras.size)) {
           issues.push({
             level: 'warning',
-            message: `「${definition.label}」引用的相机 #${id} 在当前场景里不存在`,
+            message: `「${definition.label}」的相机序号 ${index} 超出场景相机数量`,
             nodeId: node.id,
           })
         }

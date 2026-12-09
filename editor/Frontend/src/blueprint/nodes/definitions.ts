@@ -54,7 +54,6 @@ const textField = (id: string, label: string, fallback: string): NodeFieldDef =>
 })
 
 const actorField = (): NodeFieldDef => ({ id: 'ACTOR', kind: 'actor', label: '对象', default: '0' })
-const cameraField = (): NodeFieldDef => ({ id: 'CAMERA', kind: 'camera', label: '相机', default: '0' })
 const variableField = (): NodeFieldDef => ({ id: 'VAR', kind: 'variable', label: '变量', default: '' })
 
 const ARITHMETIC_OPTIONS = [
@@ -188,10 +187,10 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     type: 'switch_camera',
     label: '切换相机',
     category: 'actions',
-    tooltip: '把当前渲染相机切换成指定相机',
+    tooltip: '把当前渲染相机切换成场景里的第几个相机（从 0 数）',
     inputs: [exec('exec')],
     outputs: [exec('then')],
-    fields: [cameraField()],
+    fields: [numberField('CAMERA_INDEX', '相机序号', 0)],
   },
   {
     type: 'log',
@@ -208,6 +207,45 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     tooltip: '暂停该蓝图一段时间（单位：秒）',
     inputs: [exec('exec'), num('SECONDS', '秒', 1)],
     outputs: [exec('then')],
+  },
+  {
+    type: 'play_animation',
+    label: '播放动画',
+    category: 'actions',
+    tooltip: '让对象播放模型自带的动画片段',
+    inputs: [exec('exec'), num('BLEND', '过渡秒数', 0.2)],
+    outputs: [exec('then')],
+    fields: [actorField(), textField('CLIP', '动画名', '')],
+  },
+  {
+    type: 'play_sound',
+    label: '播放音效',
+    category: 'actions',
+    tooltip: '播放一个音频文件；来源对象留空表示场景音',
+    inputs: [exec('exec'), num('VOLUME', '音量', 1)],
+    outputs: [exec('then')],
+    fields: [
+      textField('PATH', '音频', ''),
+      select(
+        'LOOP',
+        '循环',
+        [
+          { value: 'true', label: '循环' },
+          { value: 'false', label: '一次' },
+        ],
+        'false',
+      ),
+      { id: 'SOURCE', kind: 'actor', label: '来源对象', default: '0' },
+    ],
+  },
+  {
+    type: 'get_position',
+    label: '对象位置',
+    category: 'actions',
+    tooltip: '读取对象当前的世界坐标（米）',
+    inputs: [],
+    outputs: [numberOut('X', 'x'), numberOut('Y', 'y'), numberOut('Z', 'z')],
+    fields: [actorField()],
   },
 
   // ---- 变量 ---------------------------------------------------------------

@@ -153,8 +153,10 @@ describe('inspectDocument', () => {
         [{ id: 'e1', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' }],
       ),
     )
-    const issues = inspectDocument(document, { actors: new Set([1]) })
-    expect(issues).toEqual([expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('#9') })])
+    const issues = inspectDocument(document, { actors: new Set(['g-1']) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('旧版对象引用（#9）') }),
+    ])
   })
 })
 
