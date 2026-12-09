@@ -229,3 +229,16 @@ describe('emptyGraph', () => {
     expect(emptyGraph()).toEqual({ version: 1, nodes: [], edges: [] })
   })
 })
+
+describe('play_sound source reference', () => {
+  it('warns when the sound source actor is gone', () => {
+    const graph = makeGraph(
+      [makeNode('on_start', 'a'), { ...makeNode('play_sound', 'b'), fields: { PATH: 'a.wav', LOOP: 'false', SOURCE: 'g-missing' } }],
+      [edge('e1', 'a', 'then', 'b', 'exec')],
+    )
+    const issues = inspectGraph(graph, { actors: new Set(['g-1']) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('不在当前场景') }),
+    ])
+  })
+})

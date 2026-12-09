@@ -166,12 +166,16 @@ function lostHint(message: string): void {
 /** 结构检查/编译诊断落到节点上：红点与描边在画布上直接可见。 */
 function applyIssues(): void {
   const map = props.issues ?? {}
-  nodes.value = (
-    nodes.value as Array<{ id: string; data: Record<string, unknown> }>
-  ).map((node) => ({
-    ...node,
-    data: { ...node.data, issue: map[node.id] },
-  })) as unknown as Node[]
+  let changed = false
+  const next = (nodes.value as Array<{ id: string; data: Record<string, unknown> }>).map(
+    (node) => {
+      const issue = map[node.id]
+      if (node.data.issue === issue) return node
+      changed = true
+      return { ...node, data: { ...node.data, issue } }
+    },
+  )
+  if (changed) nodes.value = next as unknown as Node[]
 }
 
 watch(() => props.issues, applyIssues, { deep: true })

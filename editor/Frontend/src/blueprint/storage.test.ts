@@ -213,3 +213,30 @@ describe('BlueprintStore memory backend', () => {
     expect(await store.list(4)).toEqual([])
   })
 })
+
+describe('minor guards', () => {
+  it('mints an id when the caller passes null', async () => {
+    const { request, calls } = fakeHost({
+      'project.current': () => ({ scene: 7 }),
+      'blueprint.save': (payload) => ({ id: (payload as { id: string }).id, updated_at: 1 }),
+    })
+    const store = new BlueprintStore({ request, storage: null })
+
+    const saved = await store.save(7, null, stored())
+    expect(saved.id).toMatch(/^bp-/)
+    expect((calls.at(-1)?.[1] as { id: string }).id).toBe(saved.id)
+  })
+
+  it('re-probes a scene that resolved local before a project opened', async () => {
+    let opened = false
+    const { request } = fakeHost({
+      'project.current': () => (opened ? { scene: 7 } : null),
+      'blueprint.list': () => ({ scene_id: 's1', documents: [] }),
+    })
+    const store = new BlueprintStore({ request, storage: new MemoryStorage() })
+
+    expect(await store.resolve(7)).toBe('local')
+    opened = true
+    expect(await store.resolve(7)).toBe('signal')
+  })
+})

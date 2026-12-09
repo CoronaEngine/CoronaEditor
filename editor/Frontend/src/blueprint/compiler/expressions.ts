@@ -169,10 +169,18 @@ export function outputExpr(
     case 'contains':
       return `(${read('PART')}) in (${read('TEXT')})`
 
-    case 'get_var':
-      return typeof node.fields.VAR === 'string' && node.fields.VAR.length > 0
-        ? node.fields.VAR
-        : 'None'
+    case 'get_var': {
+      const name = node.fields.VAR
+      if (typeof name !== 'string' || name.length === 0) {
+        reportOnce(context, `var:${node.id}`, {
+          severity: 'error',
+          message: `「${definition.label}」还没有选择变量`,
+          nodeId: node.id,
+        })
+        return fallbackForOutput(node, portId)
+      }
+      return name
+    }
 
     case 'get_position': {
       const actor = String(node.fields.ACTOR ?? '0')
