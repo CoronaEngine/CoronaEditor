@@ -183,6 +183,19 @@
 }
 
 /* ---- 工作区 ---- */
+/* 中间区域：场景工作区与蓝图编辑器叠在同一格里；场景工作区始终挂载，
+   只在蓝图模式下隐藏（display:none）。销毁/重建视口元素会让引擎丢掉场景图层。 */
+.main-area {
+  position: relative;
+  display: grid;
+  min-height: 0;
+}
+
+.main-area > * {
+  grid-area: 1 / 1;
+  min-height: 0;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: var(--w-left) minmax(0, 1fr) var(--w-right);
