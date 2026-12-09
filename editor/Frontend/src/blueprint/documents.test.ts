@@ -6,6 +6,7 @@ import {
   normalizeImportedGraph,
   sanitizeDocument,
   sanitizeGraph,
+  sanitizeVariables,
 } from './documents'
 import { createId } from './ids'
 import type { BlueprintDocument, BlueprintGraph, BlueprintSummary } from './types'
@@ -26,7 +27,7 @@ function graph(nodes: unknown[], edges: unknown[] = []): BlueprintGraph {
 }
 
 function documentWith(value: BlueprintGraph): BlueprintDocument {
-  return { id: 'doc', name: '蓝图 1', scene: 1, updated_at: 0, graph: value }
+  return { id: 'doc', name: '蓝图 1', scene: 1, updated_at: 0, variables: [], graph: value }
 }
 
 describe('createId', () => {
@@ -154,5 +155,36 @@ describe('inspectDocument', () => {
     )
     const issues = inspectDocument(document, { actors: new Set([1]) })
     expect(issues).toEqual([expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('#9') })])
+  })
+})
+
+describe('sanitizeVariables', () => {
+  it('keeps the first of two variables with the same name', () => {
+    expect(
+      sanitizeVariables([
+        { name: 'score', value: 0, type: 'number' },
+        { name: 'score', value: 1, type: 'number' },
+      ]),
+    ).toEqual([{ name: 'score', value: 0, type: 'number' }])
+  })
+
+  it('drops names that are not Python identifiers', () => {
+    expect(sanitizeVariables([{ name: '1x', value: 0, type: 'number' }])).toEqual([])
+    expect(sanitizeVariables([{ name: '', value: 0, type: 'number' }])).toEqual([])
+  })
+
+  it('drops Python keywords and defaults a missing value', () => {
+    expect(sanitizeVariables([{ name: 'while', value: 0, type: 'number' }])).toEqual([])
+    expect(sanitizeVariables([{ name: '得分', type: 'number' }])).toEqual([
+      { name: '得分', value: 0, type: 'number' },
+    ])
+  })
+
+  it('keeps a document round trip with variables', () => {
+    const parsed = sanitizeDocument({
+      id: 'a', name: 'A', scene: 1, updated_at: 1, graph: { version: 1, nodes: [], edges: [] },
+      variables: [{ name: 'score', value: 3, type: 'number' }],
+    })
+    expect(parsed?.variables).toEqual([{ name: 'score', value: 3, type: 'number' }])
   })
 })

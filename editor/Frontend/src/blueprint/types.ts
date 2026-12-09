@@ -68,9 +68,18 @@ export interface BlueprintGraph {
   edges: BlueprintEdge[]
 }
 
+/** 文档级变量：生成 Python 时变成模块级全局变量。 */
+export interface BlueprintVariable {
+  name: string
+  value: string | number | boolean
+  type: 'number' | 'text' | 'bool'
+}
+
 export interface BlueprintDocument extends BlueprintSummary {
   /** 所属场景句柄（coronaNative 的场景 ID）。 */
   scene: number
+  /** 模块级变量；与 `graph` 同级存放，不塞进图里。 */
+  variables: BlueprintVariable[]
   graph: BlueprintGraph
 }
 
@@ -82,5 +91,5 @@ export interface BlockingIssue {
   nodeId?: string
 }
 
-/** 存储实际落在哪里：引擎桥接、localStorage，或仅本次会话的内存。 */
-export type StorageBackend = 'bridge' | 'local' | 'memory'
+/** 存储实际落在哪里：引擎信号通道、localStorage，或仅本次会话的内存。 */
+export type StorageBackend = 'signal' | 'local' | 'memory'

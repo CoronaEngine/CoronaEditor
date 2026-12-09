@@ -134,6 +134,16 @@ const sounds = new Set<number>()
 const shotStates = new Map<number, { done: boolean; ok: boolean; status: string; path: string }>()
 const signalResults: Array<{ id: number; ok: boolean; json: string }> = []
 
+interface MockBlueprint {
+  id: string
+  name: string
+  updated_at: number
+  graph: unknown
+  variables: unknown[]
+}
+
+const blueprints = new Map<string, MockBlueprint>()
+
 function emit(name: string, payload: unknown): void {
   const bridge = window as unknown as { __coronaEmit?: (n: string, p: unknown) => void }
   bridge.__coronaEmit?.(name, payload)
@@ -368,7 +378,7 @@ const bridge: Record<string, Handler> = {
         data = { scene: 1, name: 'Imported', diagnostics: [] }
         break
       case 'project.current':
-        data = projectName ? { name: projectName } : null
+        data = projectName ? { name: projectName, scene: 1 } : null
         break
       case 'project.recent':
         data = []
@@ -376,6 +386,33 @@ const bridge: Record<string, Handler> = {
       case 'project.close':
         projectName = ''
         data = {}
+        break
+      case 'blueprint.list':
+        data = {
+          scene_id: 'mock',
+          documents: [...blueprints.values()].map(({ id, name, updated_at }) => ({ id, name, updated_at })),
+        }
+        break
+      case 'blueprint.get': {
+        const found = blueprints.get(String(payload.id ?? ''))
+        data = found ? { ...found, source: '', source_stale: false } : null
+        break
+      }
+      case 'blueprint.save': {
+        const id = String(payload.id ?? `bp-mock-${blueprints.size + 1}-000000`)
+        const record: MockBlueprint = {
+          id,
+          name: String(payload.name ?? '蓝图'),
+          updated_at: Date.now(),
+          graph: payload.graph ?? { version: 1, nodes: [], edges: [] },
+          variables: Array.isArray(payload.variables) ? payload.variables : [],
+        }
+        blueprints.set(id, record)
+        data = { id, updated_at: record.updated_at, source_stale: false }
+        break
+      }
+      case 'blueprint.delete':
+        data = { deleted: blueprints.delete(String(payload.id ?? '')) }
         break
       default:
         data = {}
