@@ -71,7 +71,7 @@ function onField(fieldId: string, event: Event): void {
   mutate(fieldId, field?.kind === 'number' ? Number(raw) || 0 : raw)
 }
 
-const actorOptions = computed(() => actorSelectOptions(props.data.fields.ACTOR))
+const actorOptions = (fieldId: string) => actorSelectOptions(props.data.fields[fieldId])
 const cameraOptions = computed(() => cameraSelectOptions(props.data.fields.CAMERA))
 </script>
 
@@ -176,7 +176,7 @@ const cameraOptions = computed(() => cameraSelectOptions(props.data.fields.CAMER
           :value="String(fieldValue(field.id))"
           @change="onField(field.id, $event)"
         >
-          <option v-for="option in actorOptions" :key="option.value" :value="option.value">
+          <option v-for="option in actorOptions(field.id)" :key="option.value" :value="option.value">
             {{ option.label }}
           </option>
         </select>

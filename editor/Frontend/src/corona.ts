@@ -314,8 +314,8 @@ export function on(event: string, handler: EventHandler): () => void {
 // ---------------------------------------------------------------------------
 // Editor signals: the page posts a name, the runtime does the work, the page
 // collects the settled result. C++ only forwards; `embedded_python/signals.py`
-// decides what a name means (project.open / project.save / project.import /
-// project.close are the ones registered today).
+// decides what a name means (project.* and blueprint.* are the ones registered
+// today; the blueprint store uses `request` through this channel).
 // ---------------------------------------------------------------------------
 
 export interface SignalResult {

@@ -51,9 +51,27 @@ export function createDocument(scene: number, existing: BlueprintSummary[] = [])
   }
 }
 
+/** 生成模块自己会绑定的名字：变量同名会遮蔽参数或覆盖契约常量。 */
+const RESERVED_VARIABLE_NAMES = new Set([
+  'ctx',
+  'event',
+  'dt',
+  'HANDLERS',
+  'math',
+  'random',
+  '__blueprint_id__',
+  '__blueprint_name__',
+  '__line_map__',
+])
+
 /** 变量名必须是合法 Python 标识符且不是关键字（生成时直接写成全局变量名）。 */
 export function isVariableName(name: unknown): name is string {
-  return typeof name === 'string' && IDENTIFIER.test(name) && !PYTHON_KEYWORDS.has(name)
+  return (
+    typeof name === 'string' &&
+    IDENTIFIER.test(name) &&
+    !PYTHON_KEYWORDS.has(name) &&
+    !RESERVED_VARIABLE_NAMES.has(name)
+  )
 }
 
 /** 变量表：丢掉非标识符、Python 关键字与重名（保留第一条）。 */

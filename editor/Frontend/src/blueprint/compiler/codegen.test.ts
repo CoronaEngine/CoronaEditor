@@ -495,3 +495,20 @@ describe('actor references and play nodes', () => {
     expect(compiled.source).toContain('ctx.position("g-1")[0]')
   })
 })
+
+describe('minor guards', () => {
+  it('reports a variable node without a selected variable', () => {
+    const compiled = compileGraph(
+      graph(
+        [node('on_start', 'n1'), node('log', 'n2'), node('get_var', 'n3', { VAR: '' })],
+        [edge('e1', 'n1', 'then', 'n2', 'exec'), edge('e2', 'n3', 'value', 'n2', 'TEXT')],
+      ),
+      { id: 'bp-x-123456', name: '蓝图' },
+    )
+    expect(compiled.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ severity: 'error', nodeId: 'n3', message: expect.stringContaining('还没有选择变量') }),
+      ]),
+    )
+  })
+})

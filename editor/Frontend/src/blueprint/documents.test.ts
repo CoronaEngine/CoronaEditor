@@ -200,3 +200,12 @@ describe('sanitizeVariables', () => {
     expect(isVariableName(3)).toBe(false)
   })
 })
+
+describe('reserved variable names', () => {
+  it('rejects names the generated module already binds', () => {
+    for (const name of ['ctx', 'event', 'dt', 'HANDLERS', 'math', 'random', '__line_map__']) {
+      expect(isVariableName(name), name).toBe(false)
+    }
+    expect(isVariableName('score')).toBe(true)
+  })
+})

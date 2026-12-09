@@ -90,18 +90,23 @@ export class BlueprintStore {
    */
   async resolve(scene: number): Promise<Backend> {
     const cached = this.resolved.get(scene)
-    if (cached) return cached
-    let backend: Backend = this.transport
-    if (this.transport === 'signal' && this.request) {
-      try {
-        const current = await this.request('project.current', {})
-        const record = isRecord(current) ? current : null
-        backend = record && record.scene === scene ? 'signal' : this.storage ? 'local' : 'memory'
-      } catch {
-        backend = this.storage ? 'local' : 'memory'
-      }
+    if (cached === 'signal') return cached
+    if (this.transport !== 'signal' || !this.request) {
+      this.resolved.set(scene, this.transport)
+      this.backend = this.transport
+      return this.transport
     }
-    this.resolved.set(scene, backend)
+    let backend: Backend = 'signal'
+    try {
+      const current = await this.request('project.current', {})
+      const record = isRecord(current) ? current : null
+      backend = record && record.scene === scene ? 'signal' : this.storage ? 'local' : 'memory'
+    } catch {
+      backend = this.storage ? 'local' : 'memory'
+    }
+    // 只缓存"确定属于工程"的结果；其余每次重探，工程打开后同一句柄能恢复。
+    if (backend === 'signal') this.resolved.set(scene, backend)
+    else this.resolved.delete(scene)
     this.backend = backend
     return backend
   }
@@ -139,9 +144,10 @@ export class BlueprintStore {
   ): Promise<{ id: string; updated_at: number }> {
     const backend = await this.resolve(scene)
     if (backend === 'signal' && this.request) {
+      const targetId = id ?? createId('bp')
       const result = await this.request('blueprint.save', {
         scene,
-        id,
+        id: targetId,
         name: doc.name,
         graph: doc.graph,
         variables: doc.variables,
@@ -149,7 +155,7 @@ export class BlueprintStore {
       })
       const record = isRecord(result) ? result : {}
       return {
-        id: typeof record.id === 'string' && record.id ? record.id : id ?? '',
+        id: typeof record.id === 'string' && record.id ? record.id : targetId,
         updated_at:
           typeof record.updated_at === 'number' ? record.updated_at : Date.now(),
       }

@@ -237,9 +237,11 @@ export function inspectGraph(
       })
     }
     if (known?.actors) {
-      const actor = node.fields.ACTOR
-      const text = actor === undefined ? '' : String(actor)
-      if (text.length > 0 && text !== '0') {
+      // 动作节点用 ACTOR 指对象；播放音效用 SOURCE 指空间音源，同样存 GUID。
+      for (const fieldId of ['ACTOR', 'SOURCE'] as const) {
+        const raw = node.fields[fieldId]
+        const text = raw === undefined ? '' : String(raw)
+        if (text.length === 0 || text === '0') continue
         if (/^\d+$/.test(text)) {
           issues.push({
             level: 'warning',
