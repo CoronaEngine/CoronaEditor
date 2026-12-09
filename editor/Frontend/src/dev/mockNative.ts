@@ -414,6 +414,15 @@ const bridge: Record<string, Handler> = {
       case 'blueprint.delete':
         data = { deleted: blueprints.delete(String(payload.id ?? '')) }
         break
+      case 'blueprint.render':
+        data = {
+          source: '# mock\nHANDLERS = {"start": [], "tick": [], "key_down": [], "key_up": []}\n',
+          line_map: [],
+          diagnostics: [],
+          ok: true,
+          handler_count: 0,
+        }
+        break
       default:
         data = {}
     }

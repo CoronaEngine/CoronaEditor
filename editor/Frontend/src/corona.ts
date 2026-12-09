@@ -372,6 +372,10 @@ export async function request(name: string, payload: unknown = {}): Promise<unkn
   if (!settled.ok) {
     const error = new Error((data as { message?: string }).message ?? `${name} 失败`)
     ;(error as Error & { code?: string }).code = (data as { code?: string }).code
+    const details = (data as { details?: unknown }).details
+    if (details !== undefined) {
+      ;(error as Error & { details?: unknown }).details = details
+    }
     throw error
   }
   return data

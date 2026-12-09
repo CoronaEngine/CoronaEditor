@@ -26,12 +26,26 @@ export interface StoredDocument {
   name: string
   graph: BlueprintGraph
   variables: BlueprintVariable[]
-  python: string
 }
 
 export interface LoadedDocument {
   document: BlueprintDocument
   source_stale: boolean
+}
+
+/** 生成器在 Python 侧：预览只发图，源码随结果回来。 */
+export interface RenderDiagnostic {
+  severity: 'error' | 'warning'
+  message: string
+  node_id?: string | null
+}
+
+export interface RenderResult {
+  source: string
+  line_map: { line: number; node_id: string }[]
+  diagnostics: RenderDiagnostic[]
+  ok: boolean
+  handler_count: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -151,7 +165,6 @@ export class BlueprintStore {
         name: doc.name,
         graph: doc.graph,
         variables: doc.variables,
-        python: doc.python,
       })
       const record = isRecord(result) ? result : {}
       return {
@@ -178,6 +191,39 @@ export class BlueprintStore {
     all.set(scene, documents)
     this.persist(all)
     return { id: targetId, updated_at: record.updated_at }
+  }
+
+  /** 编译预览：不写盘，源码由 Python 侧生成器返回。 */
+  async render(
+    scene: number,
+    doc: { id?: string | null; name: string; graph: BlueprintGraph; variables: BlueprintVariable[] },
+  ): Promise<RenderResult> {
+    const backend = await this.resolve(scene)
+    if (backend === 'signal' && this.request) {
+      const result = await this.request('blueprint.render', {
+        scene,
+        id: doc.id ?? null,
+        name: doc.name,
+        graph: doc.graph,
+        variables: doc.variables,
+      })
+      const record = isRecord(result) ? result : {}
+      return {
+        source: typeof record.source === 'string' ? record.source : '',
+        line_map: Array.isArray(record.line_map)
+          ? record.line_map.filter(
+              (entry): entry is { line: number; node_id: string } =>
+                isRecord(entry) && typeof entry.line === 'number' && typeof entry.node_id === 'string',
+            )
+          : [],
+        diagnostics: Array.isArray(record.diagnostics)
+          ? (record.diagnostics as RenderDiagnostic[])
+          : [],
+        ok: record.ok === true,
+        handler_count: typeof record.handler_count === 'number' ? record.handler_count : 0,
+      }
+    }
+    throw new Error('当前场景不在工程里，无法生成预览')
   }
 
   async remove(scene: number, id: string): Promise<void> {
