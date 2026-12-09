@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { markRaw, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ConnectionMode,
@@ -21,6 +21,12 @@ import BlueprintNode from './nodes/BlueprintNode.vue'
 import { setGraphEditListener } from '../blueprint/editEvents'
 import { nodeDefinition } from '../blueprint/nodes/definitions'
 import { CATEGORY_COLOURS } from '../blueprint/catalog'
+import { createHistory } from '../blueprint/history'
+import {
+  copySelection as copyGraphSelection,
+  pasteSelection as pasteGraphSelection,
+  type ClipboardPayload,
+} from '../blueprint/clipboard'
 import { keepCenterOffset } from '../ui/zoom'
 import {
   canConnect,
@@ -55,6 +61,9 @@ let emitTimer: number | null = null
 let hintTimer: number | null = null
 /** 布局变化前记下的视图中心（流坐标）；变化后用来把画面放回原处。 */
 let pendingCenter: { x: number; y: number } | null = null
+const history = createHistory(50)
+let applyingHistory = false
+let clipboard: ClipboardPayload | null = null
 
 function currentGraph(): BlueprintGraph {
   return fromCanvas(nodes.value as unknown as CanvasNode[], edges.value as unknown as CanvasEdge[])
@@ -65,8 +74,81 @@ function emitChange(): void {
   if (emitTimer !== null) window.clearTimeout(emitTimer)
   emitTimer = window.setTimeout(() => {
     emitTimer = null
-    emit('change', currentGraph())
+    if (applyingHistory) return
+    const graph = currentGraph()
+    history.push(graph)
+    emit('change', graph)
   }, 150)
+}
+
+/** 把整份图放回画布（撤销/重做/粘贴都用它），并立即通知上层。 */
+function applyGraph(graph: BlueprintGraph): void {
+  applyingHistory = true
+  const next = toCanvas(graph)
+  nodes.value = next.nodes as unknown as Node[]
+  edges.value = next.edges as unknown as Edge[]
+  emit('change', graph)
+  void nextTick(() => {
+    applyingHistory = false
+  })
+}
+
+function undo(): void {
+  const graph = history.undo()
+  if (graph) applyGraph(graph)
+}
+
+function redo(): void {
+  const graph = history.redo()
+  if (graph) applyGraph(graph)
+}
+
+function selectedIds(): Set<string> {
+  const chosen = new Set<string>()
+  for (const node of nodes.value as Array<{ id: string; selected?: boolean }>) {
+    if (node.selected) chosen.add(node.id)
+  }
+  return chosen
+}
+
+function copyToClipboard(): void {
+  const ids = selectedIds()
+  if (ids.size === 0) return
+  clipboard = copyGraphSelection(currentGraph(), ids)
+  lostHint(`已复制 ${ids.size} 个节点`)
+}
+
+function pasteFromClipboard(): void {
+  if (!clipboard || clipboard.nodes.length === 0) return
+  applyGraph(pasteGraphSelection(currentGraph(), clipboard, 40, createId).graph)
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  if (!element) return false
+  const tag = element.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (isTypingTarget(event.target)) return
+  const ctrl = event.ctrlKey || event.metaKey
+  const key = event.key.toLowerCase()
+  if (ctrl && (key === 'z' || key === 'y')) {
+    event.preventDefault()
+    if (key === 'y' || event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (ctrl && key === 'c') {
+    event.preventDefault()
+    copyToClipboard()
+    return
+  }
+  if (ctrl && (key === 'v' || key === 'd')) {
+    event.preventDefault()
+    pasteFromClipboard()
+  }
 }
 
 function lostHint(message: string): void {
@@ -79,8 +161,14 @@ function lostHint(message: string): void {
 }
 
 // 节点里的下拉/输入框改动后通过模块级监听器回到这里。
-onMounted(() => setGraphEditListener(emitChange))
-onBeforeUnmount(() => setGraphEditListener(null))
+onMounted(() => {
+  setGraphEditListener(emitChange)
+  window.addEventListener('keydown', onKeyDown)
+})
+onBeforeUnmount(() => {
+  setGraphEditListener(null)
+  window.removeEventListener('keydown', onKeyDown)
+})
 
 function nodeColour(node: Node): string {
   const data = node.data as { nodeType?: string } | undefined
@@ -190,6 +278,7 @@ function onDrop(event: DragEvent): void {
 
 onInit(() => {
   ready.value = true
+  history.reset(currentGraph())
   nextTick(() => {
     fitView({ padding: 0.2, maxZoom: 1.1 })
   })
