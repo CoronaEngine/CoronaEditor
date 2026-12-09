@@ -266,6 +266,13 @@ export function inspectGraph(
             nodeId: node.id,
           })
         }
+      } else if (node.fields.CAMERA !== undefined) {
+        // 旧版存的是桥接相机 id；新字段是列表下标，直接沿用会静默切错相机。
+        issues.push({
+          level: 'warning',
+          message: `「${definition.label}」使用旧版相机引用，请重新选择`,
+          nodeId: node.id,
+        })
       }
     }
     if (known?.variables) {
