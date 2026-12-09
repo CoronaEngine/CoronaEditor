@@ -18,9 +18,22 @@ import { actorDescWithBody } from './sceneDesc'
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
 
 // ---- 模式切换 -------------------------------------------------------------
-// 模式写进 hash，file:// 下刷新或重新打开页面可以回到上次的界面。
+// 模式只存在内存/会话里：写 URL hash 会触发 CEF 的同文档导航，
+// 叠加整页换层会让引擎丢掉场景图层（实测蓝图↔场景往返后视口变黑）。
 type ViewMode = 'scene' | 'blueprint'
-const mode = ref<ViewMode>(window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene')
+
+function storedMode(): ViewMode | null {
+  try {
+    const value = sessionStorage.getItem('corona.mode')
+    return value === 'scene' || value === 'blueprint' ? value : null
+  } catch {
+    return null
+  }
+}
+
+const mode = ref<ViewMode>(
+  storedMode() ?? (window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene'),
+)
 
 type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor'
 const propertyTab = ref<PropertyTab>('camera')
@@ -31,10 +44,9 @@ function setMode(next: ViewMode) {
   pressed.clear()
   dragMode = null
   try {
-    window.history.replaceState(null, '', `#${next}`)
+    sessionStorage.setItem('corona.mode', next)
   } catch {
-    // file:// 下个别宿主禁止 replaceState，退回直接改 hash。
-    window.location.hash = next
+    // 隐私模式禁用存储时只保留内存状态。
   }
 }
 
@@ -546,7 +558,8 @@ onMounted(() => {
       </div>
     </header>
 
-    <div v-if="mode === 'scene'" class="workspace">
+    <div class="main-area">
+    <div v-show="mode === 'scene'" class="workspace">
       <aside class="dock dock--left">
         <div class="dock__head">层级</div>
         <div class="dock__body">
@@ -697,7 +710,8 @@ onMounted(() => {
       </aside>
     </div>
 
-    <BlueprintPanel v-else :scene="selectedScene" />
+    <BlueprintPanel v-if="mode === 'blueprint'" :scene="selectedScene" />
+    </div>
 
     <footer class="statusbar">
       <span>{{ selectedSceneName }}</span>
@@ -714,5 +728,6 @@ onMounted(() => {
     </footer>
   </div>
 </template>
+
 
 
