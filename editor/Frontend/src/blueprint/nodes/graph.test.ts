@@ -178,6 +178,17 @@ describe('reachability and inspection', () => {
     ])
   })
 
+  it('warns about a legacy camera id instead of retargeting it silently', () => {
+    const graph = makeGraph(
+      [makeNode('on_start', 'a'), { ...makeNode('switch_camera', 'b'), fields: { CAMERA: '2' } }],
+      [edge('e1', 'a', 'then', 'b', 'exec')],
+    )
+    const issues = inspectGraph(graph, { cameras: new Set([0, 1, 2]) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('旧版相机引用') }),
+    ])
+  })
+
   it('stays quiet for the "0" placeholder and known references', () => {
     const graph = makeGraph(
       [

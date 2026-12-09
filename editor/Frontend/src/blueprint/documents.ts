@@ -177,7 +177,7 @@ export function sanitizeSummary(raw: unknown): BlueprintSummary | null {
 /** 结构检查：事件是否齐、执行流是否可达、对象引用是否还有效。 */
 export function inspectDocument(
   document: BlueprintDocument,
-  known?: { actors?: Set<string>; cameras?: Set<number> },
+  known?: { actors?: Set<string>; cameras?: Set<number>; variables?: Set<string> },
 ): BlockingIssue[] {
   return inspectGraph(document.graph, known)
 }

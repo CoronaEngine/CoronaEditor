@@ -5,7 +5,7 @@ import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
 import { compileGraph } from '../blueprint/compiler/codegen'
 import type { CompiledScript } from '../blueprint/compiler/types'
-import { createDocument as makeDocument, inspectDocument, isVariableName, normalizeImportedGraph } from '../blueprint/documents'
+import { createDocument as makeDocument, inspectDocument, isVariableName, normalizeImportedGraph, sanitizeVariables } from '../blueprint/documents'
 import { emptyGraph } from '../blueprint/nodes/graph'
 import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
 import { setSceneActors, setSceneCameras } from '../blueprint/sceneOptions'
@@ -109,10 +109,12 @@ function timeLabel(timestamp: number): string {
 }
 
 function inspect(): void {
-  if (!current.value) return
-  issues.value = inspectDocument(current.value, {
+  const document = current.value
+  if (!document) return
+  issues.value = inspectDocument(document, {
     actors: knownActors.value,
     cameras: knownCameras.value,
+    variables: new Set(document.variables.map((variable) => variable.name)),
   })
 }
 
@@ -174,9 +176,9 @@ function snapshotJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-async function saveToScene(scene: number): Promise<void> {
+async function saveToScene(scene: number): Promise<boolean> {
   const document = current.value
-  if (!document) return
+  if (!document) return true
   clearSaveTimer()
   const name = document.name
   const graph = snapshotJson(document.graph)
@@ -191,7 +193,7 @@ async function saveToScene(scene: number): Promise<void> {
     if (blocking) {
       // 节点级错误（未选择变量之类）会生成跑不起来的模块：先别写盘。
       error.value = `蓝图有错误，未保存：${blocking.message}`
-      return
+      return false
     }
     saving.value = true
     const saved = await saves.run(document.id, () =>
@@ -202,10 +204,18 @@ async function saveToScene(scene: number): Promise<void> {
       savedAt.value = saved.updated_at
       if (JSON.stringify(document.graph) === graphAtSave) dirty.value = false
     }
-    documents.value = await store.list(scene)
-    backend.value = store.backend
+    // 只更新这一条的摘要：重新 list 会把切换场景后到达的结果盖掉。
+    const index = documents.value.findIndex((item) => item.id === saved.id)
+    if (index >= 0) documents.value[index] = { ...documents.value[index], updated_at: saved.updated_at }
+    else {
+      documents.value = [...documents.value, { id: saved.id, name, updated_at: saved.updated_at }]
+        .sort((left, right) => right.updated_at - left.updated_at)
+    }
+    if (props.scene === scene) backend.value = store.backend
+    return true
   } catch (reason) {
     error.value = describe(reason)
+    return false
   } finally {
     saving.value = false
   }
@@ -226,10 +236,11 @@ function scheduleSave(): void {
   }, 600)
 }
 
-/** 切换文档、场景或离开页面前把未保存的内容落盘。 */
-function flush(scene: number | null = props.scene): void {
-  if (dirty.value && scene !== null) void saveToScene(scene)
-  else clearSaveTimer()
+/** 切换文档、场景或离开页面前把未保存的内容落盘；返回 false 表示这次保存失败。 */
+async function flush(scene: number | null = props.scene): Promise<boolean> {
+  if (dirty.value && scene !== null) return saveToScene(scene)
+  clearSaveTimer()
+  return true
 }
 
 /** 磁盘上的模块被删或被手改：按图重新生成并写回。 */
@@ -247,7 +258,8 @@ async function selectDocument(id: string, options: { discard?: boolean } = {}): 
     dirty.value = false
   } else {
     captureCanvas()
-    flush()
+    // 保存失败就不切走：切走会丢掉这次编辑，而且没有任何重试入口。
+    if (!(await flush())) return
   }
   let loaded: Awaited<ReturnType<BlueprintStore['get']>> = null
   try {
@@ -260,7 +272,6 @@ async function selectDocument(id: string, options: { discard?: boolean } = {}): 
     error.value = `蓝图 ${id} 读取失败`
     return
   }
-  error.value = null
   backend.value = store.backend
   current.value = loaded.document
   dirty.value = false
@@ -283,8 +294,9 @@ async function reload(preferredId?: string): Promise<void> {
     return
   }
   try {
-    error.value = null
     documents.value = await store.list(scene)
+    // 场景已经切走：这份列表属于上一个场景，落地会盖掉新场景的结果。
+    if (props.scene !== scene) return
     backend.value = store.backend
   } catch (reason) {
     error.value = describe(reason)
@@ -309,7 +321,7 @@ async function createNew(): Promise<void> {
   const scene = props.scene
   if (scene === null) return
   captureCanvas()
-  flush()
+  if (!(await flush())) return
   try {
     error.value = null
     const document = makeDocument(scene, documents.value)
@@ -416,7 +428,11 @@ function compilePreview(): void {
   canvas.value?.captureCenter()
   try {
     error.value = null
-    compiled.value = compileGraph(document.graph, { id: document.id, name: document.name })
+    compiled.value = compileGraph(document.graph, {
+      id: document.id,
+      name: document.name,
+      variables: document.variables,
+    })
     compiledStale.value = false
   } catch (reason) {
     error.value = `编译失败：${describe(reason)}`
@@ -486,6 +502,7 @@ function exportJson(): void {
   const payload = {
     format: 'corona.blueprint.v2',
     name: document.name,
+    variables: document.variables,
     graph: document.graph,
   }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
@@ -513,11 +530,12 @@ function onImport(event: Event): void {
         ? `${payload.name}（导入）`
         : undefined
       captureCanvas()
-      flush()
+      if (!(await flush())) throw new Error('当前蓝图保存失败，已取消导入')
       const document = makeDocument(scene, documents.value)
       const name = baseName ?? document.name
-      const python = compileGraph(graph, { id: document.id, name }).source
-      await store.save(scene, document.id, { name, graph, variables: [], python })
+      const variables = sanitizeVariables(payload.variables)
+      const python = compileGraph(graph, { id: document.id, name, variables }).source
+      await store.save(scene, document.id, { name, graph, variables, python })
       await reload(document.id)
     })
     .catch((reason) => {
@@ -572,8 +590,7 @@ watch(
   (next, previous) => {
     // 场景切换后 props.scene 已经是新值：旧场景的未保存内容必须写回旧场景。
     captureCanvas()
-    flush(previous ?? null)
-    void reload()
+    void flush(previous ?? null).then(() => reload())
   },
 )
 </script>
