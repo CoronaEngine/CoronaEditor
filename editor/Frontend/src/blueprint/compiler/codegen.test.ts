@@ -41,7 +41,7 @@ describe('event and action code generation', () => {
           node('on_start', 'n1'),
           node('log', 'n2', { TEXT: '游戏开始' }),
           node('wait', 'n3', { SECONDS: 1 }),
-          node('move_actor', 'n4', { ACTOR: '2', DX: 0, DY: 1, DZ: 0 }),
+          node('move_actor', 'n4', { ACTOR: 'g-1', DX: 0, DY: 1, DZ: 0 }),
           node('on_key_down', 'n5', { KEY: 'Space' }),
           node('log', 'n6', { TEXT: '按下' }),
         ],
@@ -72,7 +72,7 @@ describe('event and action code generation', () => {
         'def start_1(ctx):',
         '    ctx.log("游戏开始")',
         '    yield from ctx.wait(1)',
-        '    ctx.move_actor(2, 0, 1, 0)',
+        '    ctx.move_actor("g-1", 0, 1, 0)',
         '',
         '# @node n5 当按下键',
         'def key_down_1(ctx, event):',
@@ -342,7 +342,7 @@ describe('diagnostics and line map', () => {
         expect.objectContaining({ severity: 'warning', nodeId: 'n2', message: expect.stringContaining('对象') }),
       ]),
     )
-    expect(compiled.source).toContain('ctx.move_actor(0, 0, 0, 0)')
+    expect(compiled.source).toContain('ctx.move_actor("", 0, 0, 0)')
   })
 
   it('errors when the exec output fans out', () => {
@@ -456,5 +456,42 @@ describe('variables', () => {
       META_WITH_VARS,
     )
     expect(compiled.source).toContain('    score = score + (2)')
+  })
+})
+
+describe('actor references and play nodes', () => {
+  it('passes the actor guid, not the runtime id', () => {
+    const compiled = compileGraph(
+      graph(
+        [node('on_start', 'n1'), node('move_actor', 'n2', { ACTOR: 'g-111', DX: 0, DY: 1, DZ: 0 })],
+        [edge('e1', 'n1', 'then', 'n2', 'exec')],
+      ),
+      { id: 'bp-x-123456', name: '蓝图' },
+    )
+    expect(compiled.source).toContain('ctx.move_actor("g-111", 0, 1, 0)')
+  })
+
+  it('compiles the play nodes and reads position by index', () => {
+    const compiled = compileGraph(
+      graph(
+        [
+          node('on_start', 'n1'),
+          node('play_animation', 'n2', { ACTOR: 'g-1', CLIP: 'Run' }),
+          node('play_sound', 'n3', { PATH: 'a.wav', LOOP: 'false', SOURCE: '' }),
+          node('get_position', 'n4', { ACTOR: 'g-1' }),
+          node('log', 'n5'),
+        ],
+        [
+          edge('e1', 'n1', 'then', 'n2', 'exec'),
+          edge('e2', 'n2', 'then', 'n3', 'exec'),
+          edge('e3', 'n3', 'then', 'n5', 'exec'),
+          edge('e4', 'n4', 'X', 'n5', 'TEXT'),
+        ],
+      ),
+      { id: 'bp-x-123456', name: '蓝图' },
+    )
+    expect(compiled.source).toContain('ctx.play_animation("g-1", "Run", 0.2)')
+    expect(compiled.source).toContain('ctx.play_sound("a.wav", "", False, 1)')
+    expect(compiled.source).toContain('ctx.position("g-1")[0]')
   })
 })

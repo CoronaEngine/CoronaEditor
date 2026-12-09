@@ -174,6 +174,20 @@ export function outputExpr(
         ? node.fields.VAR
         : 'None'
 
+    case 'get_position': {
+      const actor = String(node.fields.ACTOR ?? '0')
+      if (actor === '0') {
+        reportOnce(context, `position:${node.id}`, {
+          severity: 'warning',
+          message: `「${definition.label}」还没有选择对象（当前是占位值 0）`,
+          nodeId: node.id,
+        })
+        return fallbackForOutput(node, portId)
+      }
+      const index = portId === 'Y' ? 1 : portId === 'Z' ? 2 : 0
+      return `ctx.position(${pyString(actor)})[${index}]`
+    }
+
     default:
       reportOnce(context, `not-a-value:${node.id}`, {
         severity: 'error',

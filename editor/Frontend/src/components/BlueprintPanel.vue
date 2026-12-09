@@ -34,7 +34,7 @@ const saving = ref(false)
 const backend = ref<StorageBackend>('local')
 const canvasKey = ref(0)
 const confirmDelete = ref<string | null>(null)
-const knownActors = ref<Set<number>>(new Set())
+const knownActors = ref<Set<string>>(new Set())
 const knownCameras = ref<Set<number>>(new Set())
 const canvas = ref<InstanceType<typeof NodeCanvas> | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
@@ -102,12 +102,12 @@ function loadActors(): void {
     return
   }
   try {
-    const actors = corona.listActors(scene).map((actor) => ({ id: actor.id, name: actor.name }))
-    const cameras = corona.listCameras(scene).map((camera) => ({ id: camera.id }))
+    const actors = corona.listActors(scene).map((actor) => ({ guid: actor.guid, name: actor.name }))
+    const cameras = corona.listCameras(scene).map((_camera, index) => ({ index }))
     setSceneActors(actors)
     setSceneCameras(cameras)
-    knownActors.value = new Set(actors.map((actor) => actor.id))
-    knownCameras.value = new Set(cameras.map((camera) => camera.id))
+    knownActors.value = new Set(actors.map((actor) => actor.guid))
+    knownCameras.value = new Set(cameras.map((camera) => camera.index))
   } catch {
     // 桥接未注入或场景刚被删除：下拉退回「没有对象」，不阻塞画布。
     setSceneActors([])
