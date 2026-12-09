@@ -30,6 +30,7 @@ const any = (id: string, label: string, fallback: string | number = ''): NodePor
 const numberOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'number' })
 const textOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'text' })
 const boolOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'boolean' })
+const anyOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'any' })
 
 const select = (
   id: string,
@@ -54,6 +55,7 @@ const textField = (id: string, label: string, fallback: string): NodeFieldDef =>
 
 const actorField = (): NodeFieldDef => ({ id: 'ACTOR', kind: 'actor', label: '对象', default: '0' })
 const cameraField = (): NodeFieldDef => ({ id: 'CAMERA', kind: 'camera', label: '相机', default: '0' })
+const variableField = (): NodeFieldDef => ({ id: 'VAR', kind: 'variable', label: '变量', default: '' })
 
 const ARITHMETIC_OPTIONS = [
   { value: 'ADD', label: '+' },
@@ -206,6 +208,47 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     tooltip: '暂停该蓝图一段时间（单位：秒）',
     inputs: [exec('exec'), num('SECONDS', '秒', 1)],
     outputs: [exec('then')],
+  },
+
+  // ---- 变量 ---------------------------------------------------------------
+  {
+    type: 'set_var',
+    label: '设置变量',
+    category: 'variables',
+    tooltip: '把变量设成指定内容；没有变量时先在右栏新建',
+    inputs: [exec('exec'), any('VALUE', '值', '')],
+    outputs: [exec('then')],
+    fields: [variableField()],
+  },
+  {
+    type: 'change_var',
+    label: '修改变量',
+    category: 'variables',
+    tooltip: '在变量原来的数值上加减乘',
+    inputs: [exec('exec'), num('VALUE', '值', 1)],
+    outputs: [exec('then')],
+    fields: [
+      variableField(),
+      select(
+        'OP',
+        '运算',
+        [
+          { value: 'ADD', label: '+' },
+          { value: 'SUB', label: '-' },
+          { value: 'MUL', label: '×' },
+        ],
+        'ADD',
+      ),
+    ],
+  },
+  {
+    type: 'get_var',
+    label: '变量值',
+    category: 'variables',
+    tooltip: '读取变量的当前值',
+    inputs: [],
+    outputs: [anyOut('value', '值')],
+    fields: [variableField()],
   },
 
   // ---- 流程 ---------------------------------------------------------------

@@ -169,6 +169,11 @@ export function outputExpr(
     case 'contains':
       return `(${read('PART')}) in (${read('TEXT')})`
 
+    case 'get_var':
+      return typeof node.fields.VAR === 'string' && node.fields.VAR.length > 0
+        ? node.fields.VAR
+        : 'None'
+
     default:
       reportOnce(context, `not-a-value:${node.id}`, {
         severity: 'error',
