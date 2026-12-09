@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { markRaw, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ConnectionMode,
   VueFlow,
@@ -41,7 +41,10 @@ import {
 import { createId } from '../blueprint/ids'
 import type { BlueprintGraph } from '../blueprint/types'
 
-const props = defineProps<{ graph: BlueprintGraph }>()
+const props = defineProps<{
+  graph: BlueprintGraph
+  issues?: Record<string, 'error' | 'warning'>
+}>()
 const emit = defineEmits<{ (e: 'change', graph: BlueprintGraph): void }>()
 
 const initial = toCanvas(props.graph)
@@ -159,6 +162,19 @@ function lostHint(message: string): void {
     hint.value = null
   }, 2400)
 }
+
+/** 结构检查/编译诊断落到节点上：红点与描边在画布上直接可见。 */
+function applyIssues(): void {
+  const map = props.issues ?? {}
+  nodes.value = (
+    nodes.value as Array<{ id: string; data: Record<string, unknown> }>
+  ).map((node) => ({
+    ...node,
+    data: { ...node.data, issue: map[node.id] },
+  })) as unknown as Node[]
+}
+
+watch(() => props.issues, applyIssues, { deep: true })
 
 // 节点里的下拉/输入框改动后通过模块级监听器回到这里。
 onMounted(() => {
@@ -279,6 +295,7 @@ function onDrop(event: DragEvent): void {
 onInit(() => {
   ready.value = true
   history.reset(currentGraph())
+  applyIssues()
   nextTick(() => {
     fitView({ padding: 0.2, maxZoom: 1.1 })
   })

@@ -532,3 +532,54 @@
   margin-right: 4px;
   font-weight: 700;
 }
+
+/* ---- 诊断标记与变量面板 ---- */
+.bp-node--error {
+  border-color: #f87171;
+}
+
+.bp-node--error.selected {
+  box-shadow: 0 0 0 1px #f87171, 0 3px 12px rgba(0, 0, 0, 0.45);
+}
+
+.bp-node--warning {
+  border-color: #fbbf24;
+}
+
+.bp-node-issue {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f87171;
+}
+
+.bp-node--warning .bp-node-issue {
+  background: #fbbf24;
+}
+
+.bp__search {
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.bp-var-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.bp-var-name {
+  flex: 1 1 40%;
+  min-width: 60px;
+}
+
+.bp-var-type {
+  flex: 0 0 auto;
+}
+
+.bp-var-value {
+  flex: 1 1 30%;
+  min-width: 50px;
+}

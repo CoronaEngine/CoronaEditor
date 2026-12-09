@@ -8,11 +8,13 @@ import {
   actorSelectOptions,
   cameraSelectOptions,
 } from '../../blueprint/sceneOptions'
+import { variableSelectOptions } from '../../blueprint/variableOptions'
 import type { NodePortDef } from '../../blueprint/types'
 
 interface NodeData {
   nodeType: string
   fields: Record<string, string | number>
+  issue?: 'error' | 'warning'
 }
 
 const props = defineProps<{
@@ -74,10 +76,23 @@ const cameraOptions = computed(() => cameraSelectOptions(props.data.fields.CAMER
 </script>
 
 <template>
-  <div class="bp-node" :class="{ selected }" :style="{ '--bp-colour': colour }">
+  <div
+    class="bp-node"
+    :class="{
+      selected,
+      'bp-node--error': data.issue === 'error',
+      'bp-node--warning': data.issue === 'warning',
+    }"
+    :style="{ '--bp-colour': colour }"
+  >
     <header class="bp-node-header">
       <span class="bp-node-dot"></span>
       <span class="bp-node-title">{{ definition?.label ?? data.nodeType }}</span>
+      <span
+        v-if="data.issue"
+        class="bp-node-issue"
+        :title="data.issue === 'error' ? '有错误，见右栏' : '有警告，见右栏'"
+      ></span>
     </header>
 
     <div class="bp-node-body">
@@ -136,6 +151,21 @@ const cameraOptions = computed(() => cameraSelectOptions(props.data.fields.CAMER
           @change="onField(field.id, $event)"
         >
           <option v-for="option in field.options ?? []" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
+
+        <select
+          v-else-if="field.kind === 'variable'"
+          class="nodrag"
+          :value="String(fieldValue(field.id))"
+          @change="onField(field.id, $event)"
+        >
+          <option
+            v-for="option in variableSelectOptions(fieldValue(field.id))"
+            :key="option.value"
+            :value="option.value"
+          >
             {{ option.label }}
           </option>
         </select>
