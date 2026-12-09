@@ -261,3 +261,12 @@ describe('minor guards', () => {
     expect(await store.resolve(7)).toBe('signal')
   })
 })
+
+describe('render fallback', () => {
+  it('refuses to render on the local backend', async () => {
+    const store = new BlueprintStore({ request: undefined, storage: new MemoryStorage() })
+    await expect(
+      store.render(1, { name: 'A', graph: graph('a'), variables: [] }),
+    ).rejects.toThrow('无法生成预览')
+  })
+})
