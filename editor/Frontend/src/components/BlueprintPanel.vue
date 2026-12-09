@@ -5,20 +5,22 @@ import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
 import { compileGraph } from '../blueprint/compiler/codegen'
 import type { CompiledScript } from '../blueprint/compiler/types'
-import { createDocument as makeDocument, inspectDocument, normalizeImportedGraph } from '../blueprint/documents'
+import { createDocument as makeDocument, inspectDocument, isVariableName, normalizeImportedGraph } from '../blueprint/documents'
 import { emptyGraph } from '../blueprint/nodes/graph'
 import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
 import { setSceneActors, setSceneCameras } from '../blueprint/sceneOptions'
 import { createSaveQueue } from '../blueprint/saveQueue'
+import { setSceneVariables } from '../blueprint/variableOptions'
 import { BlueprintStore } from '../blueprint/storage'
 import type {
   BlueprintDocument,
   BlueprintGraph,
   BlueprintSummary,
+  BlueprintVariable,
   BlockingIssue,
   StorageBackend,
 } from '../blueprint/types'
-import { corona } from '../corona'
+import { corona, on } from '../corona'
 
 const props = defineProps<{ scene: number | null }>()
 
@@ -57,15 +59,38 @@ const compileSummary = computed(() => {
   return warnings > 0 ? `通过（${warnings} 个警告）` : '通过'
 })
 
-/** 节点库：按分类分组。 */
-const palette = computed(() =>
-  CATEGORY_ORDER.map((category) => ({
+/** 节点库：按分类分组，搜索框按标签/类型/提示过滤。 */
+const paletteQuery = ref('')
+const palette = computed(() => {
+  const query = paletteQuery.value.trim().toLowerCase()
+  return CATEGORY_ORDER.map((category) => ({
     category,
     label: CATEGORY_LABELS[category],
     colour: CATEGORY_COLOURS[category],
-    nodes: NODE_DEFINITIONS.filter((definition) => definition.category === category),
-  })).filter((group) => group.nodes.length > 0),
-)
+    nodes: NODE_DEFINITIONS.filter(
+      (definition) =>
+        definition.category === category &&
+        (query.length === 0 ||
+          definition.label.toLowerCase().includes(query) ||
+          definition.type.includes(query) ||
+          (definition.tooltip ?? '').toLowerCase().includes(query)),
+    ),
+  })).filter((group) => group.nodes.length > 0)
+})
+
+/** 结构检查 + 编译诊断合成到节点 id，画布据此描边。 */
+const issuesByNode = computed<Record<string, 'error' | 'warning'>>(() => {
+  const map: Record<string, 'error' | 'warning'> = {}
+  const consider = (nodeId: string | undefined, level: 'error' | 'warning'): void => {
+    if (!nodeId || map[nodeId] === 'error') return
+    map[nodeId] = level
+  }
+  for (const issue of issues.value) consider(issue.nodeId, issue.level)
+  for (const diagnostic of compiled.value?.diagnostics ?? []) {
+    consider(diagnostic.nodeId, diagnostic.severity === 'error' ? 'error' : 'warning')
+  }
+  return map
+})
 
 function describe(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
@@ -318,6 +343,72 @@ function renameCurrent(): void {
   scheduleSave()
 }
 
+/** 变量名变了要同步节点的下拉选项，改名还要改写引用它的节点字段。 */
+function syncVariables(): void {
+  setSceneVariables(current.value?.variables.map((variable) => variable.name) ?? [])
+}
+
+function markEdited(): void {
+  dirty.value = true
+  if (compiled.value) compiledStale.value = true
+  inspect()
+  syncVariables()
+  scheduleSave()
+}
+
+function addVariable(): void {
+  const document = current.value
+  if (!document) return
+  let index = 1
+  while (document.variables.some((variable) => variable.name === `变量${index}`)) index += 1
+  document.variables.push({ name: `变量${index}`, value: 0, type: 'number' })
+  markEdited()
+}
+
+function renameVariable(variable: BlueprintVariable, event: Event): void {
+  const document = current.value
+  const input = event.target as HTMLInputElement
+  const next = input.value.trim()
+  if (!document || next === variable.name) return
+  if (!isVariableName(next) || document.variables.some((item) => item.name === next)) {
+    error.value = `变量名「${next}」无效、是关键字或已存在`
+    input.value = variable.name
+    return
+  }
+  const previous = variable.name
+  variable.name = next
+  for (const node of document.graph.nodes) {
+    if (node.fields.VAR === previous) node.fields.VAR = next
+  }
+  error.value = null
+  // 节点内部存的是字段副本，改名后重建画布才能看到新的下拉值。
+  canvasKey.value += 1
+  markEdited()
+}
+
+function setVariableType(variable: BlueprintVariable, event: Event): void {
+  const kind = (event.target as HTMLSelectElement).value
+  variable.type = kind === 'text' || kind === 'bool' ? kind : 'number'
+  variable.value = variable.type === 'text' ? '' : variable.type === 'bool' ? false : 0
+  markEdited()
+}
+
+function setVariableValue(variable: BlueprintVariable, event: Event): void {
+  const raw = (event.target as HTMLInputElement).value
+  if (variable.type === 'number') variable.value = Number(raw) || 0
+  else if (variable.type === 'bool') variable.value = raw === 'true'
+  else variable.value = raw
+  markEdited()
+}
+
+function removeVariable(variable: BlueprintVariable): void {
+  const document = current.value
+  if (!document) return
+  // 不强制：仍被节点引用时，结构检查会把那些节点标成红色错误。
+  document.variables = document.variables.filter((item) => item.name !== variable.name)
+  markEdited()
+}
+
 function compilePreview(): void {
   const document = current.value
   if (!document) return
@@ -448,11 +539,30 @@ function addPaletteNode(type: string): void {
   canvas.value?.addNodeAtCenter(type)
 }
 
+let refreshTimer: number | null = null
+let stopSceneEvents: (() => void) | null = null
+
 onMounted(() => {
   void reload()
+  // 场景里增删对象后自动刷新下拉，不用再手动点"刷新对象"。
+  stopSceneEvents = on('scene.changed', () => {
+    if (props.scene === null) return
+    if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+    refreshTimer = window.setTimeout(() => {
+      refreshTimer = null
+      loadActors()
+    }, 200)
+  })
 })
 
+watch(
+  () => current.value?.variables.map((variable) => `${variable.name}:${variable.type}`).join('|') ?? '',
+  () => syncVariables(),
+)
+
 onBeforeUnmount(() => {
+  stopSceneEvents?.()
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
   captureCanvas()
   flush()
 })
@@ -496,6 +606,7 @@ watch(
 
       <div class="bp__palette">
         <div class="bp__palette-title">节点库</div>
+        <input v-model="paletteQuery" class="input bp__search" placeholder="搜索节点" />
         <div v-for="group in palette" :key="group.category" class="palette-group">
           <p class="palette-title" :style="{ color: group.colour }">{{ group.label }}</p>
           <button
@@ -554,6 +665,7 @@ watch(
           ref="canvas"
           :key="canvasKey"
           :graph="current.graph"
+          :issues="issuesByNode"
           @change="onCanvasChange"
         />
         <div v-else class="bp__empty">选择或新建一份蓝图</div>
@@ -587,6 +699,52 @@ watch(
           Python：{{ compileSummary }} · {{ compiled.handlerCount }} 个处理函数
         </p>
         <p v-else class="hint">编译后可以查看生成的 Python；错误会标到具体节点。</p>
+      </section>
+
+      <section class="section">
+        <div class="section__title">变量</div>
+        <div class="actions">
+          <button class="btn btn--small" :disabled="!current" @click="addVariable">新建变量</button>
+        </div>
+        <div v-for="variable in current?.variables ?? []" :key="variable.name" class="bp-var-row">
+          <input
+            class="input bp-var-name"
+            :value="variable.name"
+            title="变量名（Python 标识符）"
+            @change="renameVariable(variable, $event)"
+          />
+          <select
+            class="bp-var-type"
+            :value="variable.type"
+            @change="setVariableType(variable, $event)"
+          >
+            <option value="number">数字</option>
+            <option value="text">文本</option>
+            <option value="bool">真假</option>
+          </select>
+          <select
+            v-if="variable.type === 'bool'"
+            class="bp-var-value"
+            :value="String(variable.value)"
+            @change="setVariableValue(variable, $event)"
+          >
+            <option value="true">真</option>
+            <option value="false">假</option>
+          </select>
+          <input
+            v-else
+            class="input bp-var-value"
+            :type="variable.type === 'number' ? 'number' : 'text'"
+            :value="String(variable.value)"
+            title="初始值"
+            @change="setVariableValue(variable, $event)"
+          />
+          <button class="icon-btn" title="删除变量" @click="removeVariable(variable)">×</button>
+        </div>
+        <p v-if="current && current.variables.length === 0" class="hint">
+          还没有变量；变量会变成生成脚本里的全局变量。
+        </p>
+        <p v-if="!current" class="hint">选中一份蓝图后编辑</p>
       </section>
 
       <section class="section">

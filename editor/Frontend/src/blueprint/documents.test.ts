@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createDocument,
   inspectDocument,
+  isVariableName,
   nextName,
   normalizeImportedGraph,
   sanitizeDocument,
@@ -188,5 +189,14 @@ describe('sanitizeVariables', () => {
       variables: [{ name: 'score', value: 3, type: 'number' }],
     })
     expect(parsed?.variables).toEqual([{ name: 'score', value: 3, type: 'number' }])
+  })
+
+  it('accepts identifiers and rejects keywords by name', () => {
+    expect(isVariableName('score')).toBe(true)
+    expect(isVariableName('得分')).toBe(true)
+    expect(isVariableName('while')).toBe(false)
+    expect(isVariableName('1x')).toBe(false)
+    expect(isVariableName('')).toBe(false)
+    expect(isVariableName(3)).toBe(false)
   })
 })

@@ -51,6 +51,11 @@ export function createDocument(scene: number, existing: BlueprintSummary[] = [])
   }
 }
 
+/** 变量名必须是合法 Python 标识符且不是关键字（生成时直接写成全局变量名）。 */
+export function isVariableName(name: unknown): name is string {
+  return typeof name === 'string' && IDENTIFIER.test(name) && !PYTHON_KEYWORDS.has(name)
+}
+
 /** 变量表：丢掉非标识符、Python 关键字与重名（保留第一条）。 */
 export function sanitizeVariables(raw: unknown): BlueprintVariable[] {
   if (!Array.isArray(raw)) return []
@@ -59,8 +64,7 @@ export function sanitizeVariables(raw: unknown): BlueprintVariable[] {
   for (const item of raw) {
     if (!isRecord(item)) continue
     const name = item.name
-    if (typeof name !== 'string' || !IDENTIFIER.test(name) || PYTHON_KEYWORDS.has(name)) continue
-    if (seen.has(name)) continue
+    if (!isVariableName(name) || seen.has(name)) continue
     seen.add(name)
     const type = item.type === 'text' || item.type === 'bool' ? item.type : 'number'
     let value: string | number | boolean = item.value as string | number | boolean
