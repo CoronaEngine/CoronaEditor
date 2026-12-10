@@ -9,8 +9,8 @@ import {
 } from './definitions'
 
 describe('node definitions', () => {
-  it('defines 51 nodes with unique types', () => {
-    expect(NODE_DEFINITIONS).toHaveLength(51)
+  it('defines 53 nodes with unique types', () => {
+    expect(NODE_DEFINITIONS).toHaveLength(53)
     expect(new Set(nodeTypes()).size).toBe(NODE_DEFINITIONS.length)
   })
 
@@ -37,7 +37,7 @@ describe('node definitions', () => {
 
   it('makes event nodes execute-entry points', () => {
     const events = NODE_DEFINITIONS.filter((definition) => definition.category === 'events')
-    expect(events).toHaveLength(10)
+    expect(events).toHaveLength(12)
     for (const event of events) {
       expect(event.inputs.some((port) => port.type === 'exec'), event.type).toBe(false)
       expect(event.outputs.some((port) => port.type === 'exec'), event.type).toBe(true)
