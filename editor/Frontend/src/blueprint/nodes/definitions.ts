@@ -157,17 +157,19 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     type: 'on_animation_end',
     label: '当动画结束',
     category: 'events',
-    tooltip: '非循环动画播放到结尾时执行一次',
+    tooltip: '指定对象的非循环动画播放到结尾时执行一次',
     inputs: [],
     outputs: [exec('then', '结束')],
+    fields: [actorField()],
   },
   {
     type: 'on_asset_ready',
     label: '当对象就绪',
     category: 'events',
-    tooltip: '对象的模型和动画加载完成时执行一次',
+    tooltip: '指定对象的模型和动画加载完成时执行一次',
     inputs: [],
     outputs: [exec('then', '就绪')],
+    fields: [actorField()],
   },
 
   // ---- 动作 ---------------------------------------------------------------
