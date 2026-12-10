@@ -171,6 +171,24 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     outputs: [exec('then', '就绪')],
     fields: [actorField()],
   },
+  {
+    type: 'on_trigger_enter',
+    label: '当进入区域',
+    category: 'events',
+    tooltip: '对象进入 game.json 配置的触发区域时执行一次',
+    inputs: [],
+    outputs: [exec('then', '进入')],
+    fields: [actorField()],
+  },
+  {
+    type: 'on_trigger_exit',
+    label: '当离开区域',
+    category: 'events',
+    tooltip: '对象离开触发区域时执行一次',
+    inputs: [],
+    outputs: [exec('then', '离开')],
+    fields: [actorField()],
+  },
 
   // ---- 动作 ---------------------------------------------------------------
   {
