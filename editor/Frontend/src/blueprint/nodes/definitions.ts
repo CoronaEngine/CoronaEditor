@@ -56,6 +56,12 @@ const textField = (id: string, label: string, fallback: string): NodeFieldDef =>
 const actorField = (): NodeFieldDef => ({ id: 'ACTOR', kind: 'actor', label: '对象', default: '0' })
 const variableField = (): NodeFieldDef => ({ id: 'VAR', kind: 'variable', label: '变量', default: '' })
 
+const MOUSE_BUTTON_OPTIONS = [
+  { value: 'left', label: '左键' },
+  { value: 'right', label: '右键' },
+  { value: 'middle', label: '中键' },
+]
+
 const ARITHMETIC_OPTIONS = [
   { value: 'ADD', label: '+' },
   { value: 'SUB', label: '-' },
@@ -114,6 +120,33 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     tooltip: '靠近可交互对象并按 E 时执行',
     inputs: [],
     outputs: [exec('then', '交互')],
+  },
+  {
+    type: 'on_message',
+    label: '当收到消息',
+    category: 'events',
+    tooltip: '收到广播消息时执行',
+    inputs: [],
+    outputs: [exec('then', '收到')],
+    fields: [textField('MESSAGE', '消息', 'ping')],
+  },
+  {
+    type: 'on_mouse_down',
+    label: '当鼠标按下',
+    category: 'events',
+    tooltip: '按下鼠标键时执行',
+    inputs: [],
+    outputs: [exec('then', '按下')],
+    fields: [select('BUTTON', '鼠标键', MOUSE_BUTTON_OPTIONS, 'left')],
+  },
+  {
+    type: 'on_mouse_up',
+    label: '当鼠标松开',
+    category: 'events',
+    tooltip: '松开鼠标键时执行',
+    inputs: [],
+    outputs: [exec('then', '松开')],
+    fields: [select('BUTTON', '鼠标键', MOUSE_BUTTON_OPTIONS, 'left')],
   },
 
   // ---- 动作 ---------------------------------------------------------------
@@ -222,6 +255,22 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     category: 'actions',
     tooltip: '宣布失败并结束本关',
     inputs: [exec('exec')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'set_hud',
+    label: '设置界面文字',
+    category: 'actions',
+    tooltip: '把文字写进界面槽位；分数/血量用变量拼',
+    inputs: [exec('exec'), text('SLOT', '槽位', '分数'), any('TEXT', '内容', '')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'broadcast',
+    label: '广播消息',
+    category: 'actions',
+    tooltip: '向所有蓝图广播一条消息',
+    inputs: [exec('exec'), text('MESSAGE', '消息', 'ping')],
     outputs: [exec('then')],
   },
   {
