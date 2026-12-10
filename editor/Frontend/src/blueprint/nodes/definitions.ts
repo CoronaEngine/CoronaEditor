@@ -56,6 +56,11 @@ const textField = (id: string, label: string, fallback: string): NodeFieldDef =>
 const actorField = (): NodeFieldDef => ({ id: 'ACTOR', kind: 'actor', label: '对象', default: '0' })
 const variableField = (): NodeFieldDef => ({ id: 'VAR', kind: 'variable', label: '变量', default: '' })
 
+const BOOL_OPTIONS = [
+  { value: 'true', label: '真' },
+  { value: 'false', label: '假' },
+]
+
 const MOUSE_BUTTON_OPTIONS = [
   { value: 'left', label: '左键' },
   { value: 'right', label: '右键' },
@@ -147,6 +152,22 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     inputs: [],
     outputs: [exec('then', '松开')],
     fields: [select('BUTTON', '鼠标键', MOUSE_BUTTON_OPTIONS, 'left')],
+  },
+  {
+    type: 'on_animation_end',
+    label: '当动画结束',
+    category: 'events',
+    tooltip: '非循环动画播放到结尾时执行一次',
+    inputs: [],
+    outputs: [exec('then', '结束')],
+  },
+  {
+    type: 'on_asset_ready',
+    label: '当对象就绪',
+    category: 'events',
+    tooltip: '对象的模型和动画加载完成时执行一次',
+    inputs: [],
+    outputs: [exec('then', '就绪')],
   },
 
   // ---- 动作 ---------------------------------------------------------------
@@ -272,6 +293,42 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     tooltip: '向所有蓝图广播一条消息',
     inputs: [exec('exec'), text('MESSAGE', '消息', 'ping')],
     outputs: [exec('then')],
+  },
+  {
+    type: 'pause_animation',
+    label: '暂停/继续动画',
+    category: 'actions',
+    tooltip: '冻结或恢复对象的动画播放',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+    fields: [actorField(), select('PAUSED', '暂停', BOOL_OPTIONS, 'true')],
+  },
+  {
+    type: 'stop_animation',
+    label: '停止动画',
+    category: 'actions',
+    tooltip: '停止播放并回到绑定姿态',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+    fields: [actorField()],
+  },
+  {
+    type: 'set_animation_speed',
+    label: '设置动画速度',
+    category: 'actions',
+    tooltip: '0 冻结，1 正常，2 两倍速',
+    inputs: [exec('exec'), num('SPEED', '速度', 1)],
+    outputs: [exec('then')],
+    fields: [actorField()],
+  },
+  {
+    type: 'set_animation_loop',
+    label: '设置动画循环',
+    category: 'actions',
+    tooltip: '关闭循环后播完会触发「当动画结束」',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+    fields: [actorField(), select('LOOP', '循环', BOOL_OPTIONS, 'true')],
   },
   {
     type: 'wait',
