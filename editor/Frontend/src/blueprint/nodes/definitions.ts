@@ -107,6 +107,14 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     outputs: [exec('then', '松开')],
     fields: [{ id: 'KEY', kind: 'key', label: '按键', options: KEY_OPTIONS, default: 'Space' }],
   },
+  {
+    type: 'on_interact',
+    label: '当交互',
+    category: 'events',
+    tooltip: '靠近可交互对象并按 E 时执行',
+    inputs: [],
+    outputs: [exec('then', '交互')],
+  },
 
   // ---- 动作 ---------------------------------------------------------------
   {
@@ -198,6 +206,22 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     category: 'actions',
     tooltip: '把内容输出到运行日志',
     inputs: [exec('exec'), any('TEXT', '内容', '你好')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'win',
+    label: '胜利',
+    category: 'actions',
+    tooltip: '宣布胜利并结束本关',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'lose',
+    label: '失败',
+    category: 'actions',
+    tooltip: '宣布失败并结束本关',
+    inputs: [exec('exec')],
     outputs: [exec('then')],
   },
   {
