@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { corona, type CameraInfo } from '../corona'
+import { corona, project, type CameraInfo } from '../corona'
 
 const props = defineProps<{ scene: number }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
@@ -119,8 +119,19 @@ async function captureScreenshot() {
   screenshotStatus.value = '捕获中…'
   try {
     error.value = null
+    let path = screenshotPath.value.trim()
+    if (!path) throw new Error('截图路径不能为空')
+    // Relative paths belong to the project, not the engine's working directory.
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path)) {
+      const current = (await project.current()) as { project_path?: string } | null
+      if (current?.project_path) {
+        path = `${current.project_path.replace(/[\\/]+$/, '')}\\${path.replace(/^[\\/]+/, '')}`
+      }
+    }
+    if (!/\.[A-Za-z0-9]+$/.test(path)) path += '.png'
+    screenshotPath.value = path
     const id = corona.requestScreenshot(props.scene, {
-      path: screenshotPath.value,
+      path,
       camera: selected.value,
     })
     const deadline = Date.now() + 15_000
