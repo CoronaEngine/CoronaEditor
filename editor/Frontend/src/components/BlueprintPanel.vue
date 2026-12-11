@@ -222,11 +222,11 @@ async function saveToScene(scene: number): Promise<boolean> {
   }
 }
 
-function saveNow(): void {
+async function saveNow(): Promise<boolean> {
   const scene = props.scene
-  if (scene === null) return
+  if (scene === null) return false
   captureCanvas()
-  void saveToScene(scene)
+  return saveToScene(scene)
 }
 
 function scheduleSave(): void {
