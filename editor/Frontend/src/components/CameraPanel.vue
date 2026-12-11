@@ -79,8 +79,6 @@ function removeCamera(id: number) {
     corona.destroyCamera(props.scene, id)
     if (selected.value === id) selected.value = null
     load()
-    if (selected.value === null && cameras.value.length) selected.value = cameras.value[0].id
-    syncFromCamera()
     emit('changed')
   })
 }
