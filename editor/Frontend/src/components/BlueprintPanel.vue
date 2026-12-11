@@ -24,6 +24,8 @@ import { corona, on } from '../corona'
 
 const props = defineProps<{ scene: number | null }>()
 
+const emit = defineEmits<{ (event: 'dirty', dirty: boolean): void }>()
+
 const store = new BlueprintStore()
 const saves = createSaveQueue()
 const documents = ref<BlueprintSummary[]>([])
@@ -241,6 +243,12 @@ async function flush(scene: number | null = props.scene): Promise<boolean> {
   clearSaveTimer()
   return true
 }
+
+watch(dirty, (value) => emit('dirty', value), { immediate: true })
+defineExpose({
+  isDirty: () => dirty.value,
+  saveNow,
+})
 
 /** 磁盘上的模块被删或被手改：按图重新生成并写回。 */
 async function healStale(scene: number, document: BlueprintDocument): Promise<void> {
