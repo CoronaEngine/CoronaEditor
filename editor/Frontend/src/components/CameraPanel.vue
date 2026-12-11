@@ -73,6 +73,18 @@ function activate(id: number) {
   })
 }
 
+function removeCamera(id: number) {
+  if (!window.confirm(`删除 camera #${id}？`)) return
+  guard(() => {
+    corona.destroyCamera(props.scene, id)
+    if (selected.value === id) selected.value = null
+    load()
+    if (selected.value === null && cameras.value.length) selected.value = cameras.value[0].id
+    syncFromCamera()
+    emit('changed')
+  })
+}
+
 function applyPose() {
   if (selected.value === null) return
   guard(() => {
@@ -158,6 +170,11 @@ onMounted(load)
             @click.stop="activate(camera.id)"
           >设为活动</button>
           <span v-else class="badge">active</span>
+          <button
+            class="icon-btn icon-btn--text"
+            title="删除相机"
+            @click.stop="removeCamera(camera.id)"
+          >删除</button>
         </div>
         <p v-if="cameras.length === 0" class="empty">还没有相机</p>
       </div>
