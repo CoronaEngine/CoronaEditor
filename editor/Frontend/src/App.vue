@@ -59,7 +59,7 @@ const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
 const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
-const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => void } | null>(null)
+const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
 const projectOpen = ref(false)
 const sceneDirty = ref(false)
 const blueprintDirty = ref(false)
@@ -296,13 +296,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function onKeyDown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-    event.preventDefault()
-    void (event.shiftKey ? saveAll() : saveCurrent())
-    return
-  }
   // 蓝图模式下的按键属于画布，不移动相机。
   if (mode.value !== 'scene') return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
   if (isTypingTarget(event.target)) return
   const key = event.key.toLowerCase()
   if (key.length !== 1 || !'wasdqe'.includes(key)) return
@@ -313,6 +309,16 @@ function onKeyDown(event: KeyboardEvent) {
 
 function onKeyUp(event: KeyboardEvent) {
   pressed.delete(event.key.toLowerCase())
+}
+
+/** 快捷键走捕获阶段：相机的 WASD 监听不会再看到 Ctrl+S 的 S。 */
+function onShortcutKeyDown(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+  if (event.key.toLowerCase() !== 's') return
+  event.preventDefault()
+  event.stopPropagation()
+  pressed.delete('s')
+  void (event.shiftKey ? saveAll() : saveCurrent())
 }
 
 /** 每帧根据按住的键移动相机：W/S 前后、A/D 左右、E/Q 上下。 */
@@ -407,7 +413,8 @@ function onProjectClosed(): void {
 
 async function saveCurrent(): Promise<void> {
   if (mode.value === 'blueprint') {
-    blueprintPanel.value?.saveNow()
+    const saved = await blueprintPanel.value?.saveNow()
+    if (saved) onStatus({ tone: 'success', text: '蓝图已保存' })
     return
   }
   if (!projectOpen.value) {
@@ -418,7 +425,9 @@ async function saveCurrent(): Promise<void> {
 }
 
 async function saveAll(): Promise<void> {
-  blueprintPanel.value?.saveNow()
+  if (mode.value === 'blueprint') {
+    await blueprintPanel.value?.saveNow()
+  }
   if (!projectOpen.value) {
     onStatus({ tone: 'info', text: '没有打开的工程' })
     return
@@ -581,6 +590,7 @@ onMounted(() => {
     refreshActors()
   }))
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
+  window.addEventListener('keydown', onShortcutKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', () => pressed.clear())
