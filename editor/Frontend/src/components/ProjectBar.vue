@@ -6,9 +6,12 @@ import { errorText } from '../ui/errors'
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
 // the archive and the engine builds the scene. These buttons only forward the outcome to the
 // status bar through the `status` event — the editor shell owns where it is displayed.
+const props = defineProps<{ dirty?: boolean }>()
+
 const emit = defineEmits<{
   (event: 'opened', scene: number): void
   (event: 'closed'): void
+  (event: 'saved'): void
   (event: 'status', payload: { tone: 'info' | 'success' | 'error'; text: string }): void
 }>()
 
@@ -30,10 +33,10 @@ onMounted(() => {
   })()
 })
 
-async function run(label: string, action: () => Promise<unknown>): Promise<void> {
-  if (busy.value) return
+async function run(label: string, action: () => Promise<unknown>, quiet = false): Promise<boolean> {
+  if (busy.value) return false
   busy.value = true
-  emit('status', { tone: 'info', text: `${label}中…` })
+  if (!quiet) emit('status', { tone: 'info', text: `${label}中…` })
   try {
     const result = (await action()) as {
       scene?: number
@@ -43,16 +46,19 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
     }
     diagnostics.value = result.diagnostics ?? []
     openedName.value = result.name ?? result.archive_type ?? openedName.value
-    emit('status', { tone: 'success', text: `${label}完成` })
+    if (!quiet) emit('status', { tone: 'success', text: `${label}完成` })
     if (typeof result.scene === 'number') emit('opened', result.scene)
+    return true
   } catch (reason) {
     emit('status', { tone: 'error', text: errorText(reason) })
+    return false
   } finally {
     busy.value = false
   }
 }
 
 const openProject = async (): Promise<void> => {
+  if (props.dirty && !window.confirm('有未保存的改动，仍要打开其他工程吗？')) return
   const chosen = await pickPath('打开项目文件夹', '', true)
   if (!chosen) return
   await run('打开项目', () => project.open(chosen))
@@ -64,22 +70,30 @@ const importScene = async (): Promise<void> => {
   await run('导入场景', () => project.importScene(chosen))
 }
 
-const saveProject = () => run('保存', () => project.save())
-const closeProject = () =>
-  run('关闭', async () => {
+const saveProject = async (quiet = false): Promise<boolean> => {
+  const saved = await run('保存', () => project.save(), quiet)
+  if (saved) emit('saved')
+  return saved
+}
+const closeProject = async (): Promise<void> => {
+  if (props.dirty && !window.confirm('有未保存的改动，仍要关闭工程吗？')) return
+  await run('关闭', async () => {
     await project.close()
     openedName.value = ''
     diagnostics.value = []
     emit('closed')
     return { name: '' }
   })
+}
+
+defineExpose({ save: saveProject })
 </script>
 
 <template>
   <div class="topbar__actions">
     <button class="btn" :disabled="!canAct" @click="openProject">打开项目</button>
     <button class="btn" :disabled="!canAct" @click="importScene">导入场景</button>
-    <button class="btn" :disabled="!canAct || !openedName" @click="saveProject">保存</button>
+    <button class="btn" :disabled="!canAct || !openedName" @click="saveProject()">保存</button>
     <button class="btn" :disabled="!canAct || !openedName" @click="closeProject">关闭</button>
     <span v-if="openedName" class="topbar__project" :title="openedName">{{ openedName }}</span>
     <span

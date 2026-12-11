@@ -58,6 +58,16 @@ const error = ref<string | null>(null)
 const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
+const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
+const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => void } | null>(null)
+const projectOpen = ref(false)
+const sceneDirty = ref(false)
+const blueprintDirty = ref(false)
+const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value)
+let lastSceneEdit = 0
+let autoSaveBusy = false
+const AUTOSAVE_IDLE_MS = 4000
+const AUTOSAVE_TICK_MS = 2000
 const importingActor = ref(false)
 const menuOpen = ref(false)
 /** 原生停靠面板的入口；dock 模式结构优化不在本次范围，只保留能力。 */
@@ -286,6 +296,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    void (event.shiftKey ? saveAll() : saveCurrent())
+    return
+  }
   // 蓝图模式下的按键属于画布，不移动相机。
   if (mode.value !== 'scene') return
   if (isTypingTarget(event.target)) return
@@ -354,6 +369,9 @@ function refreshScenes() {
 
 // 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
 function onProjectOpened(scene: number) {
+  projectOpen.value = true
+  sceneDirty.value = false
+  lastSceneEdit = 0
   refreshScenes()
   selectScene(scene)
   publishSelection({ scene, actor: null })
@@ -363,6 +381,63 @@ function onProjectOpened(scene: number) {
 function onStatus(payload: { tone: 'info' | 'success' | 'error'; text: string }): void {
   statusTone.value = payload.tone
   statusText.value = payload.text
+}
+
+function markSceneDirty(): void {
+  sceneDirty.value = true
+  lastSceneEdit = Date.now()
+}
+
+function onSceneEdited(): void {
+  refreshActors()
+  markSceneDirty()
+}
+
+function onProjectSaved(): void {
+  sceneDirty.value = false
+  lastSceneEdit = 0
+}
+
+function onProjectClosed(): void {
+  refreshScenes()
+  projectOpen.value = false
+  sceneDirty.value = false
+  lastSceneEdit = 0
+}
+
+async function saveCurrent(): Promise<void> {
+  if (mode.value === 'blueprint') {
+    blueprintPanel.value?.saveNow()
+    return
+  }
+  if (!projectOpen.value) {
+    onStatus({ tone: 'info', text: '没有打开的工程' })
+    return
+  }
+  await projectBar.value?.save()
+}
+
+async function saveAll(): Promise<void> {
+  blueprintPanel.value?.saveNow()
+  if (!projectOpen.value) {
+    onStatus({ tone: 'info', text: '没有打开的工程' })
+    return
+  }
+  const saved = await projectBar.value?.save()
+  if (saved) onStatus({ tone: 'success', text: '全部保存完成' })
+}
+
+function runAutoSave(): void {
+  if (autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
+  if (Date.now() - lastSceneEdit < AUTOSAVE_IDLE_MS) return
+  autoSaveBusy = true
+  void (async () => {
+    try {
+      await projectBar.value?.save(true)
+    } finally {
+      autoSaveBusy = false
+    }
+  })()
 }
 
 /** Open one native dock panel on demand (the ☰ menu owns the entry points). */
@@ -443,6 +518,7 @@ function createScene() {
     const id = corona.createScene('scene')
     refreshScenes()
     selectScene(id)
+    markSceneDirty()
   })
 }
 
@@ -459,6 +535,7 @@ function createActor() {
     refreshActors()
     selectedActor.value = id
     propertyTab.value = 'actor'
+    markSceneDirty()
   })
 }
 
@@ -486,6 +563,7 @@ async function importActorFile(): Promise<void> {
     refreshActors()
     selectedActor.value = id
     propertyTab.value = 'actor'
+    markSceneDirty()
   } catch (reason) {
     error.value = describeError(reason)
   } finally {
@@ -506,6 +584,12 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', () => pressed.clear())
+  window.setInterval(runAutoSave, AUTOSAVE_TICK_MS)
+  window.addEventListener('beforeunload', (event) => {
+    if (!sceneDirty.value && !blueprintDirty.value) return
+    event.preventDefault()
+    event.returnValue = ''
+  })
   // ☰ 面板菜单：点空白处或按 Esc 收起。
   window.addEventListener('click', () => {
     menuOpen.value = false
@@ -531,7 +615,20 @@ onMounted(() => {
     <header class="topbar">
       <span class="topbar__brand">C</span>
       <span class="topbar__title">Corona</span>
-      <ProjectBar @opened="onProjectOpened" @closed="refreshScenes" @status="onStatus" />
+      <ProjectBar
+        ref="projectBar"
+        :dirty="editingDirty"
+        @opened="onProjectOpened"
+        @saved="onProjectSaved"
+        @closed="onProjectClosed"
+        @status="onStatus"
+      />
+      <button
+        class="topbar__saveall"
+        :disabled="!projectOpen"
+        title="保存工程和蓝图（Ctrl+Shift+S）"
+        @click="saveAll"
+      >保存全部</button>
       <nav class="topbar__modes">
         <button
           :class="{ 'is-active': mode === 'scene' }"
@@ -674,7 +771,7 @@ onMounted(() => {
             <CameraPanel
               v-if="propertyTab === 'camera' && selectedScene !== null"
               :scene="selectedScene"
-              @changed="refreshActors"
+              @changed="onSceneEdited"
             />
             <AudioPanel
               v-else-if="propertyTab === 'audio' && selectedScene !== null"
@@ -684,7 +781,7 @@ onMounted(() => {
             <AssetPanel
               v-else-if="propertyTab === 'assets' && selectedScene !== null"
               :scene="selectedScene"
-              @changed="refreshActors"
+              @changed="onSceneEdited"
             />
             <template
               v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
@@ -692,12 +789,12 @@ onMounted(() => {
               <PropertiesPanel
                 :scene="selectedScene"
                 :actor="selectedActor"
-                @changed="refreshActors"
+                @changed="onSceneEdited"
               />
               <MaterialPanel
                 :scene="selectedScene"
                 :actor="selectedActor"
-                @changed="refreshActors"
+                @changed="onSceneEdited"
               />
             </template>
             <p v-if="selectedScene === null" class="empty">新建或选择一个场景</p>
@@ -710,7 +807,7 @@ onMounted(() => {
       </aside>
     </div>
 
-    <BlueprintPanel v-if="mode === 'blueprint'" :scene="selectedScene" />
+    <BlueprintPanel v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="selectedScene" @dirty="blueprintDirty = $event" />
     </div>
 
     <footer class="statusbar">

@@ -85,6 +85,28 @@
   margin-left: auto;
 }
 
+.topbar__saveall {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--c-line-control);
+  border-radius: var(--r-control);
+  background: var(--c-widget);
+  color: var(--c-text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.topbar__saveall:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.topbar__saveall:hover:not(:disabled) {
+  background: var(--c-widget-hover);
+  color: var(--c-text);
+}
+
 .topbar__modes button {
   height: 20px;
   padding: 0 12px;
