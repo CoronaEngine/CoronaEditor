@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   corona,
   type ActorInfo,
@@ -29,6 +29,9 @@ const aliasDraft = ref('')
 
 const RAD_TO_DEG = 180 / Math.PI
 const DEG_TO_RAD = Math.PI / 180
+
+/** 老对象可能没有刚体（引擎的刚体是创建时 opt-in）；缺字段时按有刚体处理。 */
+const hasBody = computed(() => info.value?.has_body !== false)
 
 function copy(value: Vec3Json | undefined, fallback: number) {
   return { x: value?.[0] ?? fallback, y: value?.[1] ?? fallback, z: value?.[2] ?? fallback }
@@ -91,6 +94,10 @@ function rename(name: string) {
 }
 
 function applyMechanics() {
+  if (!hasBody.value) {
+    error.value = '该对象没有物理刚体，物理参数不可改'
+    return
+  }
   try {
     error.value = null
     corona.setActorMechanics(props.scene, props.actor, {
@@ -106,6 +113,10 @@ function applyMechanics() {
 
 function applyFootPlant() {
   if (!footBone.value.trim()) return
+  if (!hasBody.value) {
+    error.value = '该对象没有物理刚体，脚部 IK 不可用'
+    return
+  }
   try {
     error.value = null
     corona.setFootPlant(
@@ -130,7 +141,8 @@ function clearFootPlant() {
   }
 }
 
-onMounted(load)
+// Actor 切换时同一个组件实例会被复用：必须跟着 props 重新读一次，否则面板停在旧对象上。
+watch(() => [props.scene, props.actor], load, { immediate: true })
 </script>
 
 <template>
@@ -208,6 +220,8 @@ onMounted(load)
 
       <section class="section">
         <div class="section__title">脚部 IK</div>
+        <p v-if="!hasBody" class="hint">该对象没有物理刚体（创建时未启用），脚部 IK 需要刚体驱动。</p>
+        <fieldset class="section__fields" :disabled="!hasBody">
         <div class="field field--single">
           <span class="field__label">末端效应器</span>
           <input class="input" v-model="footBone" type="text" @change="applyFootPlant" />
@@ -234,10 +248,13 @@ onMounted(load)
         <div class="actions">
           <button class="btn" @click="clearFootPlant">清除</button>
         </div>
+        </fieldset>
       </section>
 
       <section class="section">
         <div class="section__title">物理</div>
+        <p v-if="!hasBody" class="hint">该对象没有物理刚体（创建时未启用），物理参数不可改；新建或重新导入的对象会自动带刚体。</p>
+        <fieldset class="section__fields" :disabled="!hasBody">
         <div class="field field--single">
           <span class="field__label">刚体类型</span>
           <select class="select" v-model="mechanics.body" @change="applyMechanics">
@@ -305,6 +322,7 @@ onMounted(load)
             Z
           </label>
         </div>
+        </fieldset>
       </section>
     </template>
   </div>

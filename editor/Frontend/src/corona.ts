@@ -4,6 +4,8 @@
 // CoronaEngine/docs/cef-dynamic-bridge.md). Calls are synchronous and throw on failure;
 // this module only adds types and keeps the raw names in one place.
 
+import { actorDescWithBody } from './sceneDesc'
+
 export interface SceneInfo {
   id: number
   name: string
@@ -45,6 +47,8 @@ export interface ActorSummary {
 export interface ActorInfo extends ActorSummary {
   bounds?: { min: Vec3Json; max: Vec3Json }
   materials?: MaterialState[]
+  /** 引擎只在创建时显式要了 mechanics 才挂刚体；没有刚体时物理参数写不进去。 */
+  has_body?: boolean
 }
 
 export interface ActorDesc {
@@ -272,7 +276,10 @@ export async function importModelAndCreateActor(
   const state = await waitForModel(scene, model)
   if (state !== 'ready') throw new Error(`模型导入失败：${state}`)
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
-  const actor = corona.createActor(scene, { name, geometry: { model_id: model } })
+  const actor = corona.createActor(
+    scene,
+    actorDescWithBody({ name, geometry: { model_id: model } }),
+  )
   corona.releaseModel(scene, model)
   return actor
 }
@@ -307,8 +314,8 @@ export function on(event: string, handler: EventHandler): () => void {
 // ---------------------------------------------------------------------------
 // Editor signals: the page posts a name, the runtime does the work, the page
 // collects the settled result. C++ only forwards; `embedded_python/signals.py`
-// decides what a name means (project.open / project.save / project.import /
-// project.close are the ones registered today).
+// decides what a name means (project.* and blueprint.* are the ones registered
+// today; the blueprint store uses `request` through this channel).
 // ---------------------------------------------------------------------------
 
 export interface SignalResult {
@@ -365,6 +372,10 @@ export async function request(name: string, payload: unknown = {}): Promise<unkn
   if (!settled.ok) {
     const error = new Error((data as { message?: string }).message ?? `${name} 失败`)
     ;(error as Error & { code?: string }).code = (data as { code?: string }).code
+    const details = (data as { details?: unknown }).details
+    if (details !== undefined) {
+      ;(error as Error & { details?: unknown }).details = details
+    }
     throw error
   }
   return data

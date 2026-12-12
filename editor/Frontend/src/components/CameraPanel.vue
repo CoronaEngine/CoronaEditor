@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { corona, type CameraInfo } from '../corona'
+import { corona, project, type CameraInfo } from '../corona'
 
 const props = defineProps<{ scene: number }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
@@ -73,6 +73,16 @@ function activate(id: number) {
   })
 }
 
+function removeCamera(id: number) {
+  if (!window.confirm(`删除 camera #${id}？`)) return
+  guard(() => {
+    corona.destroyCamera(props.scene, id)
+    if (selected.value === id) selected.value = null
+    load()
+    emit('changed')
+  })
+}
+
 function applyPose() {
   if (selected.value === null) return
   guard(() => {
@@ -109,8 +119,19 @@ async function captureScreenshot() {
   screenshotStatus.value = '捕获中…'
   try {
     error.value = null
+    let path = screenshotPath.value.trim()
+    if (!path) throw new Error('截图路径不能为空')
+    // Relative paths belong to the project, not the engine's working directory.
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path)) {
+      const current = (await project.current()) as { project_path?: string } | null
+      if (current?.project_path) {
+        path = `${current.project_path.replace(/[\\/]+$/, '')}\\${path.replace(/^[\\/]+/, '')}`
+      }
+    }
+    if (!/\.[A-Za-z0-9]+$/.test(path)) path += '.png'
+    screenshotPath.value = path
     const id = corona.requestScreenshot(props.scene, {
-      path: screenshotPath.value,
+      path,
       camera: selected.value,
     })
     const deadline = Date.now() + 15_000
@@ -158,6 +179,11 @@ onMounted(load)
             @click.stop="activate(camera.id)"
           >设为活动</button>
           <span v-else class="badge">active</span>
+          <button
+            class="icon-btn icon-btn--text"
+            title="删除相机"
+            @click.stop="removeCamera(camera.id)"
+          >删除</button>
         </div>
         <p v-if="cameras.length === 0" class="empty">还没有相机</p>
       </div>
