@@ -374,8 +374,9 @@ function refreshScenes() {
 }
 
 // 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
-function onProjectOpened(scene: number) {
-  projectOpen.value = true
+// `isProject` 为 false 表示这是外部场景导入：场景能编辑，但没有项目可写盘，不能开自动保存。
+function onProjectOpened(scene: number, isProject = true) {
+  projectOpen.value = isProject
   sceneDirty.value = false
   lastSceneEdit = 0
   refreshScenes()
@@ -487,9 +488,9 @@ watch([selectedScene, selectedActor], ([scene, actor]) => {
 })
 
 /** 开始页创建/打开项目后进入编辑器；默认相机由 selectScene -> ensureCamera 创建。 */
-function enterProject(scene: number) {
+function enterProject(scene: number, isProject = true) {
   started.value = true
-  onProjectOpened(scene)
+  onProjectOpened(scene, isProject)
 }
 
 function ensureCamera(scene: number) {  if (corona.listCameras(scene).length > 0) return

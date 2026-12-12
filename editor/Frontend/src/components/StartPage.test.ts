@@ -1,0 +1,100 @@
+import { createApp, nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+  pickPath: vi.fn(),
+  create: vi.fn(),
+  current: vi.fn(),
+  recent: vi.fn(),
+  open: vi.fn(),
+  importScene: vi.fn(),
+  save: vi.fn(),
+  close: vi.fn(),
+}))
+
+vi.mock('../corona', () => ({
+  bridgeAvailable: true,
+  pickPath: mocks.pickPath,
+  project: {
+    create: mocks.create,
+    current: mocks.current,
+    recent: mocks.recent,
+    open: mocks.open,
+    importScene: mocks.importScene,
+    save: mocks.save,
+    close: mocks.close,
+  },
+}))
+
+import StartPage from './StartPage.vue'
+
+const hosts: HTMLElement[] = []
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 5; index += 1) {
+    await Promise.resolve()
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+}
+
+function mount(handlers: { onOpened?: (...args: unknown[]) => void } = {}): HTMLElement {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  createApp(StartPage, handlers).mount(host)
+  return host
+}
+
+function action(host: HTMLElement, name: string): HTMLButtonElement {
+  const button = host.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)
+  if (!button) throw new Error(`missing action ${name}`)
+  return button
+}
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset()
+  mocks.current.mockResolvedValue(null)
+  mocks.recent.mockResolvedValue([])
+})
+
+afterEach(() => {
+  while (hosts.length) hosts.pop()?.remove()
+})
+
+describe('StartPage', () => {
+  it('opens a Corona project folder through the folder picker', async () => {
+    mocks.pickPath.mockResolvedValue('D:\\projects\\MyProject_1')
+    mocks.open.mockResolvedValue({ scene: 4, name: 'MyProject_1', project_path: 'D:\\projects\\MyProject_1' })
+    const opened: unknown[][] = []
+    const host = mount({ onOpened: (...args) => opened.push(args) })
+    await flush()
+
+    action(host, 'start-open').click()
+    await flush()
+
+    expect(mocks.pickPath).toHaveBeenCalledWith('打开项目文件夹', '', true)
+    expect(mocks.open).toHaveBeenCalledWith('D:\\projects\\MyProject_1')
+    expect(opened).toEqual([[4, true]])
+  })
+
+  it('imports an external project from a chosen scene file', async () => {
+    mocks.pickPath.mockResolvedValue('E:\\桌面\\staircase\\scene_v3.xml')
+    mocks.importScene.mockResolvedValue({
+      scene: 9,
+      archive_type: 'mitsuba',
+      source_path: 'E:\\桌面\\staircase\\scene_v3.xml',
+      diagnostics: [],
+    })
+    const opened: unknown[][] = []
+    const host = mount({ onOpened: (...args) => opened.push(args) })
+    await flush()
+
+    action(host, 'start-import').click()
+    await flush()
+
+    expect(mocks.pickPath).toHaveBeenCalledWith('导入外部场景', '*.xml,*.pbrt,*.snapshot.json')
+    expect(mocks.importScene).toHaveBeenCalledWith('E:\\桌面\\staircase\\scene_v3.xml')
+    expect(opened).toEqual([[9, false]])
+  })
+})

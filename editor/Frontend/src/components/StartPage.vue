@@ -4,13 +4,17 @@ import { bridgeAvailable, pickPath, project, type RecentProject } from '../coron
 import { describeError } from '../ui/errors'
 import { resumeTarget, type ResumeTarget } from '../ui/resume'
 
-const emit = defineEmits<{ (event: 'opened', scene: number): void }>()
+const emit = defineEmits<{
+  (event: 'opened', scene: number, isProject?: boolean): void
+}>()
 
 const RECENT_KEY = 'corona.recentProjects'
 const baseDir = ref('CoronaProjects')
 const projectName = ref('MyProject')
 const recent = ref<RecentProject[]>([])
 const busy = ref(false)
+/** Which action is in flight; only that button shows its own progress label. */
+const pending = ref<'create' | 'open' | 'import' | null>(null)
 const error = ref<string | null>(null)
 const resume = ref<ResumeTarget | null>(null)
 
@@ -80,9 +84,13 @@ function resumeProject(): void {
   emit('opened', resume.value.scene)
 }
 
-async function run(action: () => Promise<unknown>): Promise<void> {
+async function run(
+  action: () => Promise<unknown>,
+  kind: 'create' | 'open' | 'import',
+): Promise<void> {
   if (busy.value) return
   busy.value = true
+  pending.value = kind
   error.value = null
   try {
     const result = (await action()) as {
@@ -93,12 +101,15 @@ async function run(action: () => Promise<unknown>): Promise<void> {
     if (typeof result?.scene !== 'number') {
       throw new Error('项目已打开，但没有返回场景句柄')
     }
-    if (result.project_path) remember(result.project_path, result.name)
-    emit('opened', result.scene)
+    // 外部场景导入只建场景、不建项目：编辑器不能给它开项目保存/自动保存，最近项目也不该记它。
+    const projectPath = result.project_path ?? ''
+    if (projectPath) remember(projectPath, result.name)
+    emit('opened', result.scene, projectPath.length > 0)
   } catch (reason) {
     error.value = describeError(reason)
   } finally {
     busy.value = false
+    pending.value = null
   }
 }
 
@@ -109,7 +120,7 @@ function createAndEnter(): void {
     error.value = '请填写项目目录和项目名'
     return
   }
-  void run(() => project.create({ base_dir: base, dir_stem: name }))
+  void run(() => project.create({ base_dir: base, dir_stem: name }), 'create')
 }
 
 async function browseAndOpen(): Promise<void> {
@@ -117,11 +128,24 @@ async function browseAndOpen(): Promise<void> {
   error.value = null
   const chosen = await pickPath('打开项目文件夹', '', true)
   if (!chosen) return
-  await run(() => project.open(chosen))
+  await run(() => project.open(chosen), 'open')
+}
+
+/**
+ * External projects are files, not `project.json` folders: Mitsuba scenes, PBRT scenes and
+ * scene snapshots are parsed by `project.import` into a temporary scene. Without this entry
+ * the start page could only reach them after creating an unrelated project first.
+ */
+async function browseAndImport(): Promise<void> {
+  if (busy.value || !bridgeAvailable) return
+  error.value = null
+  const chosen = await pickPath('导入外部场景', '*.xml,*.pbrt,*.snapshot.json')
+  if (!chosen) return
+  await run(() => project.importScene(chosen), 'import')
 }
 
 function openRecent(entry: RecentProject): void {
-  void run(() => project.open(entry.path))
+  void run(() => project.open(entry.path), 'open')
 }
 </script>
 
@@ -181,7 +205,7 @@ function openRecent(entry: RecentProject): void {
               :disabled="busy || !bridgeAvailable"
               @click="createAndEnter"
             >
-              {{ busy ? '创建中…' : '创建并进入' }}
+              {{ pending === 'create' ? '创建中…' : '创建并进入' }}
             </button>
             <p class="hint">目录相对于引擎工作目录；会自动创建项目目录、默认场景和相机。</p>
           </section>
@@ -190,12 +214,28 @@ function openRecent(entry: RecentProject): void {
             <h2>打开项目</h2>
             <button
               class="btn start__submit"
+              data-action="start-open"
               :disabled="busy || !bridgeAvailable"
               @click="browseAndOpen"
             >
-              {{ busy ? '打开中…' : '浏览项目文件夹…' }}
+              {{ pending === 'open' ? '打开中…' : '浏览项目文件夹…' }}
             </button>
-            <p class="hint">弹出文件管理器，选择包含 project.json 的项目文件夹。</p>
+            <p class="hint">包含 project.json 的项目文件夹；外部场景在下方导入。</p>
+          </section>
+
+          <section class="start__section">
+            <h2>导入外部项目</h2>
+            <button
+              class="btn start__submit"
+              data-action="start-import"
+              :disabled="busy || !bridgeAvailable"
+              @click="browseAndImport"
+            >
+              {{ pending === 'import' ? '导入中…' : '选择场景文件…' }}
+            </button>
+            <p class="hint">
+              Mitsuba（.xml）、PBRT（.pbrt）与快照（.snapshot.json）；临时场景，不写回磁盘。
+            </p>
           </section>
         </div>
 
