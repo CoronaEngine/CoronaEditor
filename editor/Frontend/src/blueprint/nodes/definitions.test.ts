@@ -9,8 +9,8 @@ import {
 } from './definitions'
 
 describe('node definitions', () => {
-  it('defines 31 nodes with unique types', () => {
-    expect(NODE_DEFINITIONS).toHaveLength(31)
+  it('defines 53 nodes with unique types', () => {
+    expect(NODE_DEFINITIONS).toHaveLength(53)
     expect(new Set(nodeTypes()).size).toBe(NODE_DEFINITIONS.length)
   })
 
@@ -37,7 +37,7 @@ describe('node definitions', () => {
 
   it('makes event nodes execute-entry points', () => {
     const events = NODE_DEFINITIONS.filter((definition) => definition.category === 'events')
-    expect(events).toHaveLength(4)
+    expect(events).toHaveLength(12)
     for (const event of events) {
       expect(event.inputs.some((port) => port.type === 'exec'), event.type).toBe(false)
       expect(event.outputs.some((port) => port.type === 'exec'), event.type).toBe(true)
@@ -48,7 +48,7 @@ describe('node definitions', () => {
     const execNodes = NODE_DEFINITIONS.filter(
       (definition) => definition.category === 'actions' || definition.category === 'control',
     )
-    expect(execNodes.length).toBe(14)
+    expect(execNodes.length).toBe(25)
     for (const node of execNodes) {
       if (node.type === 'branch' || node.type === 'repeat' || node.type === 'while') {
         expect(node.inputs.some((port) => port.type === 'exec'), node.type).toBe(true)

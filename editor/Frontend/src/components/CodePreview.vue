@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { CompiledScript } from '../blueprint/compiler/types'
+import type { CompiledScript } from '../blueprint/types'
 
 const props = defineProps<{
   compiled: CompiledScript

@@ -109,6 +109,15 @@
   padding-top: 4px;
 }
 
+/* 分组表单的语义容器：不带盒子，只为把 disabled 传给所有控件 */
+.section__fields {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 /* ---- 对象标题（Actor 页） ---- */
 .object-head {
   display: flex;

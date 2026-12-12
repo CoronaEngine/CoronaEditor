@@ -4,11 +4,12 @@
  * 这里不 import Vue，供节点定义、检查逻辑与测试共用。
  */
 
-export type BlueprintCategory = 'events' | 'actions' | 'control' | 'math' | 'logic' | 'text'
+export type BlueprintCategory = 'events' | 'actions' | 'variables' | 'control' | 'math' | 'logic' | 'text'
 
 export const CATEGORY_LABELS: Record<BlueprintCategory, string> = {
   events: '事件',
   actions: '动作',
+  variables: '变量',
   control: '流程',
   math: '数学',
   logic: '逻辑',
@@ -19,6 +20,7 @@ export const CATEGORY_LABELS: Record<BlueprintCategory, string> = {
 export const CATEGORY_COLOURS: Record<BlueprintCategory, string> = {
   events: '#b45309',
   actions: '#1d4ed8',
+  variables: '#0f766e',
   control: '#6d28d9',
   math: '#0e7490',
   logic: '#15803d',
@@ -28,6 +30,7 @@ export const CATEGORY_COLOURS: Record<BlueprintCategory, string> = {
 export const CATEGORY_ORDER: BlueprintCategory[] = [
   'events',
   'actions',
+  'variables',
   'control',
   'math',
   'logic',

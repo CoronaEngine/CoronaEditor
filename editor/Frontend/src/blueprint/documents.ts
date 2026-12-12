@@ -7,10 +7,21 @@ import type {
   BlueprintGraph,
   BlueprintNode,
   BlueprintSummary,
+  BlueprintVariable,
   BlockingIssue,
 } from './types'
 
 export { inspectGraph }
+
+const PYTHON_KEYWORDS = new Set([
+  'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class',
+  'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global',
+  'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return',
+  'try', 'while', 'with', 'yield',
+])
+
+/** Python 标识符（允许中文，学生更容易读）。 */
+const IDENTIFIER = /^[\p{L}_][\p{L}\p{N}_]*$/u
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -35,8 +46,52 @@ export function createDocument(scene: number, existing: BlueprintSummary[] = [])
     name: nextName(existing),
     scene,
     updated_at: Date.now(),
+    variables: [],
     graph: emptyGraph(),
   }
+}
+
+/** 生成模块自己会绑定的名字：变量同名会遮蔽参数或覆盖契约常量。 */
+const RESERVED_VARIABLE_NAMES = new Set([
+  'ctx',
+  'event',
+  'dt',
+  'HANDLERS',
+  'math',
+  'random',
+  '__blueprint_id__',
+  '__blueprint_name__',
+  '__line_map__',
+])
+
+/** 变量名必须是合法 Python 标识符且不是关键字（生成时直接写成全局变量名）。 */
+export function isVariableName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    IDENTIFIER.test(name) &&
+    !PYTHON_KEYWORDS.has(name) &&
+    !RESERVED_VARIABLE_NAMES.has(name)
+  )
+}
+
+/** 变量表：丢掉非标识符、Python 关键字与重名（保留第一条）。 */
+export function sanitizeVariables(raw: unknown): BlueprintVariable[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const variables: BlueprintVariable[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const name = item.name
+    if (!isVariableName(name) || seen.has(name)) continue
+    seen.add(name)
+    const type = item.type === 'text' || item.type === 'bool' ? item.type : 'number'
+    let value: string | number | boolean = item.value as string | number | boolean
+    if (type === 'text' && typeof value !== 'string') value = ''
+    else if (type === 'bool' && typeof value !== 'boolean') value = false
+    else if (type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) value = 0
+    variables.push({ name, value, type })
+  }
+  return variables
 }
 
 function sanitizeNode(raw: unknown): BlueprintNode | null {
@@ -125,7 +180,7 @@ export function sanitizeDocument(raw: unknown): BlueprintDocument | null {
   if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null
   const graph = sanitizeGraph(raw.graph)
   if (!graph) return null
-  return { id, name, scene, updated_at: updatedAt, graph }
+  return { id, name, scene, updated_at: updatedAt, variables: sanitizeVariables(raw.variables), graph }
 }
 
 export function sanitizeSummary(raw: unknown): BlueprintSummary | null {
@@ -140,7 +195,7 @@ export function sanitizeSummary(raw: unknown): BlueprintSummary | null {
 /** 结构检查：事件是否齐、执行流是否可达、对象引用是否还有效。 */
 export function inspectDocument(
   document: BlueprintDocument,
-  known?: { actors?: Set<number>; cameras?: Set<number> },
+  known?: { actors?: Set<string>; cameras?: Set<number>; variables?: Set<string> },
 ): BlockingIssue[] {
   return inspectGraph(document.graph, known)
 }

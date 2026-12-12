@@ -85,6 +85,28 @@
   margin-left: auto;
 }
 
+.topbar__saveall {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--c-line-control);
+  border-radius: var(--r-control);
+  background: var(--c-widget);
+  color: var(--c-text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.topbar__saveall:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.topbar__saveall:hover:not(:disabled) {
+  background: var(--c-widget-hover);
+  color: var(--c-text);
+}
+
 .topbar__modes button {
   height: 20px;
   padding: 0 12px;
@@ -183,6 +205,19 @@
 }
 
 /* ---- 工作区 ---- */
+/* 中间区域：场景工作区与蓝图编辑器叠在同一格里；场景工作区始终挂载，
+   只在蓝图模式下隐藏（display:none）。销毁/重建视口元素会让引擎丢掉场景图层。 */
+.main-area {
+  position: relative;
+  display: grid;
+  min-height: 0;
+}
+
+.main-area > * {
+  grid-area: 1 / 1;
+  min-height: 0;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: var(--w-left) minmax(0, 1fr) var(--w-right);

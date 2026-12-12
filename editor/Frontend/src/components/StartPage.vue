@@ -1,7 +1,8 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { bridgeAvailable, pickPath, project, type RecentProject } from '../corona'
 import { describeError } from '../ui/errors'
+import { resumeTarget, type ResumeTarget } from '../ui/resume'
 
 const emit = defineEmits<{ (event: 'opened', scene: number): void }>()
 
@@ -11,6 +12,7 @@ const projectName = ref('MyProject')
 const recent = ref<RecentProject[]>([])
 const busy = ref(false)
 const error = ref<string | null>(null)
+const resume = ref<ResumeTarget | null>(null)
 
 function readHistory(): RecentProject[] {
   try {
@@ -58,7 +60,25 @@ async function loadRecent(): Promise<void> {
 
 onMounted(() => {
   void loadRecent()
+  void detectOpenProject()
 })
+
+/**
+ * 页面刷新后引擎里的项目还开着：启动页要给一个回到编辑态的入口，
+ * 否则再点「打开」只会拿到「A project is already open」。
+ */
+async function detectOpenProject(): Promise<void> {
+  try {
+    resume.value = resumeTarget(await project.current())
+  } catch {
+    // 没有打开的项目，或旧运行时没有 project.current。
+  }
+}
+
+function resumeProject(): void {
+  if (resume.value === null) return
+  emit('opened', resume.value.scene)
+}
 
 async function run(action: () => Promise<unknown>): Promise<void> {
   if (busy.value) return
@@ -123,6 +143,16 @@ function openRecent(entry: RecentProject): void {
 
       <div class="start__columns">
         <div class="start__column">
+          <section v-if="resume" class="start__section">
+            <h2>继续当前项目</h2>
+            <button
+              class="btn btn--primary start__submit"
+              data-action="start-resume"
+              @click="resumeProject"
+            >继续 {{ resume.name }}</button>
+            <p class="hint">引擎里已经打开了这个项目（例如刚刷新过页面）。</p>
+          </section>
+
           <section class="start__section">
             <h2>新建项目</h2>
             <label class="start__field">
@@ -165,7 +195,7 @@ function openRecent(entry: RecentProject): void {
             >
               {{ busy ? '打开中…' : '浏览项目文件夹…' }}
             </button>
-            <p class="hint">弹出文件管理器，选择包含 scene.ini 的项目文件夹。</p>
+            <p class="hint">弹出文件管理器，选择包含 project.json 的项目文件夹。</p>
           </section>
         </div>
 
@@ -189,4 +219,5 @@ function openRecent(entry: RecentProject): void {
     </section>
   </main>
 </template>
+
 

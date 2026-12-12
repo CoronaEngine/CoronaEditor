@@ -3,44 +3,54 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NodeCanvas from './NodeCanvas.vue'
 import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
-import { compileGraph } from '../blueprint/compiler/codegen'
-import type { CompiledScript } from '../blueprint/compiler/types'
-import { createDocument as makeDocument, inspectDocument, normalizeImportedGraph } from '../blueprint/documents'
+import { createDocument as makeDocument, inspectDocument, isVariableName, normalizeImportedGraph, sanitizeVariables } from '../blueprint/documents'
 import { emptyGraph } from '../blueprint/nodes/graph'
 import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
 import { setSceneActors, setSceneCameras } from '../blueprint/sceneOptions'
+import { createSaveQueue } from '../blueprint/saveQueue'
+import { setSceneVariables } from '../blueprint/variableOptions'
 import { BlueprintStore } from '../blueprint/storage'
+import type { RenderDiagnostic } from '../blueprint/storage'
 import type {
   BlueprintDocument,
   BlueprintGraph,
   BlueprintSummary,
+  BlueprintVariable,
   BlockingIssue,
+  CompiledScript,
+  StorageBackend,
 } from '../blueprint/types'
-import { corona } from '../corona'
+import { corona, on } from '../corona'
 
 const props = defineProps<{ scene: number | null }>()
 
+const emit = defineEmits<{ (event: 'dirty', dirty: boolean): void }>()
+
 const store = new BlueprintStore()
+const saves = createSaveQueue()
 const documents = ref<BlueprintSummary[]>([])
 const current = ref<BlueprintDocument | null>(null)
 const issues = ref<BlockingIssue[]>([])
 const dirty = ref(false)
 const error = ref<string | null>(null)
 const savedAt = ref<number | null>(null)
+const saving = ref(false)
+const backend = ref<StorageBackend>('local')
 const canvasKey = ref(0)
 const confirmDelete = ref<string | null>(null)
-const knownActors = ref<Set<number>>(new Set())
+const knownActors = ref<Set<string>>(new Set())
 const knownCameras = ref<Set<number>>(new Set())
 const canvas = ref<InstanceType<typeof NodeCanvas> | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
 const compiled = ref<CompiledScript | null>(null)
 const compiledStale = ref(false)
+const serverDiagnostics = ref<RenderDiagnostic[]>([])
 
 let saveTimer: number | null = null
 
 const backendLabel = computed(() => {
-  if (store.backend === 'bridge') return '引擎桥接（blueprint.*）'
-  if (store.backend === 'local') return '浏览器本地存储（引擎接口未接）'
+  if (backend.value === 'signal') return '工程（blueprints/）'
+  if (backend.value === 'local') return '浏览器本地存储（当前场景不在工程里）'
   return '仅本次会话（localStorage 不可用）'
 })
 
@@ -52,15 +62,42 @@ const compileSummary = computed(() => {
   return warnings > 0 ? `通过（${warnings} 个警告）` : '通过'
 })
 
-/** 节点库：按分类分组。 */
-const palette = computed(() =>
-  CATEGORY_ORDER.map((category) => ({
+/** 节点库：按分类分组，搜索框按标签/类型/提示过滤。 */
+const paletteQuery = ref('')
+const palette = computed(() => {
+  const query = paletteQuery.value.trim().toLowerCase()
+  return CATEGORY_ORDER.map((category) => ({
     category,
     label: CATEGORY_LABELS[category],
     colour: CATEGORY_COLOURS[category],
-    nodes: NODE_DEFINITIONS.filter((definition) => definition.category === category),
-  })).filter((group) => group.nodes.length > 0),
-)
+    nodes: NODE_DEFINITIONS.filter(
+      (definition) =>
+        definition.category === category &&
+        (query.length === 0 ||
+          definition.label.toLowerCase().includes(query) ||
+          definition.type.includes(query) ||
+          (definition.tooltip ?? '').toLowerCase().includes(query)),
+    ),
+  })).filter((group) => group.nodes.length > 0)
+})
+
+/** 结构检查 + 编译诊断合成到节点 id，画布据此描边。 */
+const issuesByNode = computed<Record<string, 'error' | 'warning'>>(() => {
+  const map: Record<string, 'error' | 'warning'> = {}
+  const consider = (nodeId: string | undefined, level: 'error' | 'warning'): void => {
+    if (!nodeId || map[nodeId] === 'error') return
+    map[nodeId] = level
+  }
+  for (const issue of issues.value) consider(issue.nodeId, issue.level)
+  for (const diagnostic of compiled.value?.diagnostics ?? []) {
+    consider(diagnostic.nodeId, diagnostic.severity === 'error' ? 'error' : 'warning')
+  }
+  // 保存被 Python 侧拒绝时带回的节点诊断（例如删了仍被引用的变量）。
+  for (const diagnostic of serverDiagnostics.value) {
+    consider(diagnostic.node_id ?? undefined, diagnostic.severity)
+  }
+  return map
+})
 
 function describe(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
@@ -79,10 +116,12 @@ function timeLabel(timestamp: number): string {
 }
 
 function inspect(): void {
-  if (!current.value) return
-  issues.value = inspectDocument(current.value, {
+  const document = current.value
+  if (!document) return
+  issues.value = inspectDocument(document, {
     actors: knownActors.value,
     cameras: knownCameras.value,
+    variables: new Set(document.variables.map((variable) => variable.name)),
   })
 }
 
@@ -97,12 +136,12 @@ function loadActors(): void {
     return
   }
   try {
-    const actors = corona.listActors(scene).map((actor) => ({ id: actor.id, name: actor.name }))
-    const cameras = corona.listCameras(scene).map((camera) => ({ id: camera.id }))
+    const actors = corona.listActors(scene).map((actor) => ({ guid: actor.guid, name: actor.name }))
+    const cameras = corona.listCameras(scene).map((_camera, index) => ({ index }))
     setSceneActors(actors)
     setSceneCameras(cameras)
-    knownActors.value = new Set(actors.map((actor) => actor.id))
-    knownCameras.value = new Set(cameras.map((camera) => camera.id))
+    knownActors.value = new Set(actors.map((actor) => actor.guid))
+    knownCameras.value = new Set(cameras.map((camera) => camera.index))
   } catch {
     // 桥接未注入或场景刚被删除：下拉退回「没有对象」，不阻塞画布。
     setSceneActors([])
@@ -139,27 +178,55 @@ function captureCanvas(): void {
   }
 }
 
-function saveToScene(scene: number): void {
+/** 图 → 源码。图的副本在入队前取好，防止保存途中继续编辑。 */
+function snapshotJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+async function saveToScene(scene: number): Promise<boolean> {
   const document = current.value
-  if (!document) return
+  if (!document) return true
   clearSaveTimer()
+  const name = document.name
+  const graph = snapshotJson(document.graph)
+  const variables = snapshotJson(document.variables)
+  const graphAtSave = JSON.stringify(graph)
   try {
     error.value = null
-    store.save(scene, document.id, { name: document.name, graph: document.graph })
-    document.updated_at = Date.now()
-    savedAt.value = document.updated_at
-    dirty.value = false
-    documents.value = store.list(scene)
+    serverDiagnostics.value = []
+    saving.value = true
+    const saved = await saves.run(document.id, () =>
+      store.save(scene, document.id, { name, graph, variables }),
+    )
+    if (current.value?.id === saved.id) {
+      document.updated_at = saved.updated_at
+      savedAt.value = saved.updated_at
+      if (JSON.stringify(document.graph) === graphAtSave) dirty.value = false
+    }
+    // 只更新这一条的摘要：重新 list 会把切换场景后到达的结果盖掉。
+    const index = documents.value.findIndex((item) => item.id === saved.id)
+    if (index >= 0) documents.value[index] = { ...documents.value[index], updated_at: saved.updated_at }
+    else {
+      documents.value = [...documents.value, { id: saved.id, name, updated_at: saved.updated_at }]
+        .sort((left, right) => right.updated_at - left.updated_at)
+    }
+    if (props.scene === scene) backend.value = store.backend
+    return true
   } catch (reason) {
     error.value = describe(reason)
+    const details = (reason as { details?: { diagnostics?: RenderDiagnostic[] } }).details
+    if (details?.diagnostics) serverDiagnostics.value = details.diagnostics
+    return false
+  } finally {
+    saving.value = false
   }
 }
 
-function saveNow(): void {
+async function saveNow(): Promise<boolean> {
   const scene = props.scene
-  if (scene === null) return
+  if (scene === null) return false
   captureCanvas()
-  saveToScene(scene)
+  return saveToScene(scene)
 }
 
 function scheduleSave(): void {
@@ -170,13 +237,26 @@ function scheduleSave(): void {
   }, 600)
 }
 
-/** 切换文档、场景或离开页面前把未保存的内容落盘。 */
-function flush(scene: number | null = props.scene): void {
-  if (dirty.value && scene !== null) saveToScene(scene)
-  else clearSaveTimer()
+/** 切换文档、场景或离开页面前把未保存的内容落盘；返回 false 表示这次保存失败。 */
+async function flush(scene: number | null = props.scene): Promise<boolean> {
+  if (dirty.value && scene !== null) return saveToScene(scene)
+  clearSaveTimer()
+  return true
 }
 
-function selectDocument(id: string, options: { discard?: boolean } = {}): void {
+watch(dirty, (value) => emit('dirty', value), { immediate: true })
+defineExpose({
+  isDirty: () => dirty.value,
+  saveNow,
+})
+
+/** 磁盘上的模块被删或被手改：按图重新生成并写回。 */
+async function healStale(scene: number, document: BlueprintDocument): Promise<void> {
+  if (current.value?.id !== document.id) return
+  await saveToScene(scene)
+}
+
+async function selectDocument(id: string, options: { discard?: boolean } = {}): Promise<void> {
   const scene = props.scene
   if (scene === null) return
   if (options.discard) {
@@ -185,31 +265,33 @@ function selectDocument(id: string, options: { discard?: boolean } = {}): void {
     dirty.value = false
   } else {
     captureCanvas()
-    flush()
+    // 保存失败就不切走：切走会丢掉这次编辑，而且没有任何重试入口。
+    if (!(await flush())) return
   }
-  let document: BlueprintDocument | null = null
+  let loaded: Awaited<ReturnType<BlueprintStore['get']>> = null
   try {
-    document = store.get(scene, id)
+    loaded = await store.get(scene, id)
   } catch (reason) {
     error.value = describe(reason)
     return
   }
-  if (!document) {
+  if (!loaded) {
     error.value = `蓝图 ${id} 读取失败`
     return
   }
-  error.value = null
-  current.value = document
+  backend.value = store.backend
+  current.value = loaded.document
   dirty.value = false
-  savedAt.value = document.updated_at
+  savedAt.value = loaded.document.updated_at
   compiled.value = null
   compiledStale.value = false
   inspect()
   // 强制重建画布，把载入的图放到新的工作区上。
   canvasKey.value += 1
+  if (loaded.source_stale) void healStale(scene, loaded.document)
 }
 
-function reload(preferredId?: string): void {
+async function reload(preferredId?: string): Promise<void> {
   const scene = props.scene
   if (scene === null) {
     documents.value = []
@@ -219,8 +301,10 @@ function reload(preferredId?: string): void {
     return
   }
   try {
-    error.value = null
-    documents.value = store.list(scene)
+    documents.value = await store.list(scene)
+    // 场景已经切走：这份列表属于上一个场景，落地会盖掉新场景的结果。
+    if (props.scene !== scene) return
+    backend.value = store.backend
   } catch (reason) {
     error.value = describe(reason)
     documents.value = []
@@ -231,7 +315,7 @@ function reload(preferredId?: string): void {
   const currentId = current.value?.id
   const keepCurrent = currentId !== undefined && documents.value.some((item) => item.id === currentId)
   const target = preferredId ?? (keepCurrent ? currentId : undefined) ?? documents.value[0]?.id
-  if (target) selectDocument(target)
+  if (target) void selectDocument(target)
   else {
     current.value = null
     issues.value = []
@@ -240,16 +324,20 @@ function reload(preferredId?: string): void {
   }
 }
 
-function createNew(): void {
+async function createNew(): Promise<void> {
   const scene = props.scene
   if (scene === null) return
   captureCanvas()
-  flush()
+  if (!(await flush())) return
   try {
     error.value = null
     const document = makeDocument(scene, documents.value)
-    store.save(scene, document.id, { name: document.name, graph: document.graph })
-    reload(document.id)
+    await store.save(scene, document.id, {
+      name: document.name,
+      graph: document.graph,
+      variables: document.variables,
+    })
+    await reload(document.id)
   } catch (reason) {
     error.value = describe(reason)
   }
@@ -272,14 +360,97 @@ function renameCurrent(): void {
   scheduleSave()
 }
 
-function compilePreview(): void {
+/** 变量名变了要同步节点的下拉选项，改名还要改写引用它的节点字段。 */
+function syncVariables(): void {
+  setSceneVariables(current.value?.variables.map((variable) => variable.name) ?? [])
+}
+
+function markEdited(): void {
+  dirty.value = true
+  if (compiled.value) compiledStale.value = true
+  inspect()
+  syncVariables()
+  scheduleSave()
+}
+
+function addVariable(): void {
   const document = current.value
   if (!document) return
+  let index = 1
+  while (document.variables.some((variable) => variable.name === `变量${index}`)) index += 1
+  document.variables.push({ name: `变量${index}`, value: 0, type: 'number' })
+  markEdited()
+}
+
+function renameVariable(variable: BlueprintVariable, event: Event): void {
+  const document = current.value
+  const input = event.target as HTMLInputElement
+  const next = input.value.trim()
+  if (!document || next === variable.name) return
+  if (!isVariableName(next) || document.variables.some((item) => item.name === next)) {
+    error.value = `变量名「${next}」无效、是关键字或已存在`
+    input.value = variable.name
+    return
+  }
+  const previous = variable.name
+  variable.name = next
+  for (const node of document.graph.nodes) {
+    if (node.fields.VAR === previous) node.fields.VAR = next
+  }
+  error.value = null
+  // 节点内部存的是字段副本，改名后重建画布才能看到新的下拉值。
+  canvasKey.value += 1
+  markEdited()
+}
+
+function setVariableType(variable: BlueprintVariable, event: Event): void {
+  const kind = (event.target as HTMLSelectElement).value
+  variable.type = kind === 'text' || kind === 'bool' ? kind : 'number'
+  variable.value = variable.type === 'text' ? '' : variable.type === 'bool' ? false : 0
+  markEdited()
+}
+
+function setVariableValue(variable: BlueprintVariable, event: Event): void {
+  const raw = (event.target as HTMLInputElement).value
+  if (variable.type === 'number') variable.value = Number(raw) || 0
+  else if (variable.type === 'bool') variable.value = raw === 'true'
+  else variable.value = raw
+  markEdited()
+}
+
+function removeVariable(variable: BlueprintVariable): void {
+  const document = current.value
+  if (!document) return
+  // 不强制：仍被节点引用时，结构检查会把那些节点标成红色错误。
+  document.variables = document.variables.filter((item) => item.name !== variable.name)
+  markEdited()
+}
+
+async function compilePreview(): Promise<void> {
+  const document = current.value
+  const scene = props.scene
+  if (!document || scene === null) return
   // 代码面板会改变画布高度：先记住视图中心，展开后把画面放回原处。
   canvas.value?.captureCenter()
   try {
     error.value = null
-    compiled.value = compileGraph(document.graph, { id: document.id, name: document.name })
+    const rendered = await store.render(scene, {
+      id: document.id,
+      name: document.name,
+      graph: document.graph,
+      variables: document.variables,
+    })
+    compiled.value = {
+      source: rendered.source,
+      diagnostics: rendered.diagnostics.map((item) => ({
+        severity: item.severity,
+        message: item.message,
+        nodeId: item.node_id ?? undefined,
+      })),
+      lineMap: rendered.line_map.map((entry) => ({ line: entry.line, nodeId: entry.node_id })),
+      ok: rendered.ok,
+      handlerCount: rendered.handler_count,
+    }
     compiledStale.value = false
   } catch (reason) {
     error.value = `编译失败：${describe(reason)}`
@@ -326,7 +497,7 @@ function requestDelete(id: string): void {
   confirmDelete.value = id
 }
 
-function confirmRemove(): void {
+async function confirmRemove(): Promise<void> {
   const scene = props.scene
   const id = confirmDelete.value
   confirmDelete.value = null
@@ -335,9 +506,9 @@ function confirmRemove(): void {
   clearSaveTimer()
   dirty.value = false
   try {
-    store.remove(scene, id)
+    await store.remove(scene, id)
     if (current.value?.id === id) current.value = null
-    reload()
+    await reload()
   } catch (reason) {
     error.value = describe(reason)
   }
@@ -349,6 +520,7 @@ function exportJson(): void {
   const payload = {
     format: 'corona.blueprint.v2',
     name: document.name,
+    variables: document.variables,
     graph: document.graph,
   }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
@@ -367,7 +539,7 @@ function onImport(event: Event): void {
   if (!file || scene === null) return
   file
     .text()
-    .then((text) => {
+    .then(async (text) => {
       const parsed: unknown = JSON.parse(text)
       const graph = normalizeImportedGraph(parsed)
       if (!graph) throw new Error('文件里没有可用的节点图数据')
@@ -376,10 +548,12 @@ function onImport(event: Event): void {
         ? `${payload.name}（导入）`
         : undefined
       captureCanvas()
-      flush()
+      if (!(await flush())) throw new Error('当前蓝图保存失败，已取消导入')
       const document = makeDocument(scene, documents.value)
-      store.save(scene, document.id, { name: baseName ?? document.name, graph })
-      reload(document.id)
+      const name = baseName ?? document.name
+      const variables = sanitizeVariables(payload.variables)
+      await store.save(scene, document.id, { name, graph, variables })
+      await reload(document.id)
     })
     .catch((reason) => {
       error.value = `导入失败：${describe(reason)}`
@@ -400,9 +574,30 @@ function addPaletteNode(type: string): void {
   canvas.value?.addNodeAtCenter(type)
 }
 
-onMounted(() => reload())
+let refreshTimer: number | null = null
+let stopSceneEvents: (() => void) | null = null
+
+onMounted(() => {
+  void reload()
+  // 场景里增删对象后自动刷新下拉，不用再手动点"刷新对象"。
+  stopSceneEvents = on('scene.changed', () => {
+    if (props.scene === null) return
+    if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+    refreshTimer = window.setTimeout(() => {
+      refreshTimer = null
+      loadActors()
+    }, 200)
+  })
+})
+
+watch(
+  () => current.value?.variables.map((variable) => `${variable.name}:${variable.type}`).join('|') ?? '',
+  () => syncVariables(),
+)
 
 onBeforeUnmount(() => {
+  stopSceneEvents?.()
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
   captureCanvas()
   flush()
 })
@@ -412,8 +607,7 @@ watch(
   (next, previous) => {
     // 场景切换后 props.scene 已经是新值：旧场景的未保存内容必须写回旧场景。
     captureCanvas()
-    flush(previous ?? null)
-    reload()
+    void flush(previous ?? null).then(() => reload())
   },
 )
 </script>
@@ -446,6 +640,7 @@ watch(
 
       <div class="bp__palette">
         <div class="bp__palette-title">节点库</div>
+        <input v-model="paletteQuery" class="input bp__search" placeholder="搜索节点" />
         <div v-for="group in palette" :key="group.category" class="palette-group">
           <p class="palette-title" :style="{ color: group.colour }">{{ group.label }}</p>
           <button
@@ -475,7 +670,7 @@ watch(
             title="蓝图名称"
             @change="renameCurrent"
           />
-          <button class="btn btn--primary" :disabled="!dirty" @click="saveNow">保存</button>
+          <button class="btn btn--primary" :disabled="!dirty || saving" @click="saveNow">保存</button>
           <button class="btn" @click="reloadCurrent">重新载入</button>
           <button class="btn" @click="clearCanvas">清空</button>
           <button class="btn" @click="canvas?.resetView()">整理视图</button>
@@ -483,7 +678,7 @@ watch(
           <button class="btn" @click="exportJson">导出</button>
           <button class="btn" @click="importInput?.click()">导入</button>
           <span class="hint bp__state">
-            {{ dirty ? '未保存' : savedAt ? `已保存 ${timeLabel(savedAt)}` : '' }}
+            {{ saving ? '保存中…' : dirty ? '未保存' : savedAt ? `已保存 ${timeLabel(savedAt)}` : '' }}
           </span>
         </template>
         <span v-else class="hint">
@@ -504,6 +699,7 @@ watch(
           ref="canvas"
           :key="canvasKey"
           :graph="current.graph"
+          :issues="issuesByNode"
           @change="onCanvasChange"
         />
         <div v-else class="bp__empty">选择或新建一份蓝图</div>
@@ -537,6 +733,52 @@ watch(
           Python：{{ compileSummary }} · {{ compiled.handlerCount }} 个处理函数
         </p>
         <p v-else class="hint">编译后可以查看生成的 Python；错误会标到具体节点。</p>
+      </section>
+
+      <section class="section">
+        <div class="section__title">变量</div>
+        <div class="actions">
+          <button class="btn btn--small" :disabled="!current" @click="addVariable">新建变量</button>
+        </div>
+        <div v-for="variable in current?.variables ?? []" :key="variable.name" class="bp-var-row">
+          <input
+            class="input bp-var-name"
+            :value="variable.name"
+            title="变量名（Python 标识符）"
+            @change="renameVariable(variable, $event)"
+          />
+          <select
+            class="bp-var-type"
+            :value="variable.type"
+            @change="setVariableType(variable, $event)"
+          >
+            <option value="number">数字</option>
+            <option value="text">文本</option>
+            <option value="bool">真假</option>
+          </select>
+          <select
+            v-if="variable.type === 'bool'"
+            class="bp-var-value"
+            :value="String(variable.value)"
+            @change="setVariableValue(variable, $event)"
+          >
+            <option value="true">真</option>
+            <option value="false">假</option>
+          </select>
+          <input
+            v-else
+            class="input bp-var-value"
+            :type="variable.type === 'number' ? 'number' : 'text'"
+            :value="String(variable.value)"
+            title="初始值"
+            @change="setVariableValue(variable, $event)"
+          />
+          <button class="icon-btn" title="删除变量" @click="removeVariable(variable)">×</button>
+        </div>
+        <p v-if="current && current.variables.length === 0" class="hint">
+          还没有变量；变量会变成生成脚本里的全局变量。
+        </p>
+        <p v-if="!current" class="hint">选中一份蓝图后编辑</p>
       </section>
 
       <section class="section">

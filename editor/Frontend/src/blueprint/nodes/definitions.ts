@@ -30,6 +30,7 @@ const any = (id: string, label: string, fallback: string | number = ''): NodePor
 const numberOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'number' })
 const textOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'text' })
 const boolOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'boolean' })
+const anyOut = (id = 'value', label = '结果'): NodePortDef => ({ id, label, type: 'any' })
 
 const select = (
   id: string,
@@ -53,7 +54,18 @@ const textField = (id: string, label: string, fallback: string): NodeFieldDef =>
 })
 
 const actorField = (): NodeFieldDef => ({ id: 'ACTOR', kind: 'actor', label: '对象', default: '0' })
-const cameraField = (): NodeFieldDef => ({ id: 'CAMERA', kind: 'camera', label: '相机', default: '0' })
+const variableField = (): NodeFieldDef => ({ id: 'VAR', kind: 'variable', label: '变量', default: '' })
+
+const BOOL_OPTIONS = [
+  { value: 'true', label: '真' },
+  { value: 'false', label: '假' },
+]
+
+const MOUSE_BUTTON_OPTIONS = [
+  { value: 'left', label: '左键' },
+  { value: 'right', label: '右键' },
+  { value: 'middle', label: '中键' },
+]
 
 const ARITHMETIC_OPTIONS = [
   { value: 'ADD', label: '+' },
@@ -65,7 +77,7 @@ const ARITHMETIC_OPTIONS = [
 ]
 
 /**
- * 全部蓝图节点（31 个）。
+ * 全部蓝图节点（37 个）。
  *
  * 事件节点没有执行输入，是执行流的起点；动作与流程节点左侧是执行输入，
  * 右侧是执行输出；数学/逻辑/文本节点只有数据端口。
@@ -105,6 +117,77 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     inputs: [],
     outputs: [exec('then', '松开')],
     fields: [{ id: 'KEY', kind: 'key', label: '按键', options: KEY_OPTIONS, default: 'Space' }],
+  },
+  {
+    type: 'on_interact',
+    label: '当交互',
+    category: 'events',
+    tooltip: '靠近可交互对象并按 E 时执行',
+    inputs: [],
+    outputs: [exec('then', '交互')],
+  },
+  {
+    type: 'on_message',
+    label: '当收到消息',
+    category: 'events',
+    tooltip: '收到广播消息时执行',
+    inputs: [],
+    outputs: [exec('then', '收到')],
+    fields: [textField('MESSAGE', '消息', 'ping')],
+  },
+  {
+    type: 'on_mouse_down',
+    label: '当鼠标按下',
+    category: 'events',
+    tooltip: '按下鼠标键时执行',
+    inputs: [],
+    outputs: [exec('then', '按下')],
+    fields: [select('BUTTON', '鼠标键', MOUSE_BUTTON_OPTIONS, 'left')],
+  },
+  {
+    type: 'on_mouse_up',
+    label: '当鼠标松开',
+    category: 'events',
+    tooltip: '松开鼠标键时执行',
+    inputs: [],
+    outputs: [exec('then', '松开')],
+    fields: [select('BUTTON', '鼠标键', MOUSE_BUTTON_OPTIONS, 'left')],
+  },
+  {
+    type: 'on_animation_end',
+    label: '当动画结束',
+    category: 'events',
+    tooltip: '指定对象的非循环动画播放到结尾时执行一次',
+    inputs: [],
+    outputs: [exec('then', '结束')],
+    fields: [actorField()],
+  },
+  {
+    type: 'on_asset_ready',
+    label: '当对象就绪',
+    category: 'events',
+    tooltip: '指定对象的模型和动画加载完成时执行一次',
+    inputs: [],
+    outputs: [exec('then', '就绪')],
+    fields: [actorField()],
+  },
+  {
+    type: 'on_trigger_enter',
+    label: '当进入区域',
+    category: 'events',
+    tooltip: '对象进入 game.json 配置的触发区域时执行一次',
+    inputs: [],
+    outputs: [exec('then', '进入')],
+    fields: [actorField()],
+  },
+  {
+    type: 'on_trigger_exit',
+    label: '当离开区域',
+    category: 'events',
+    tooltip: '对象离开触发区域时执行一次',
+    inputs: [],
+    outputs: [exec('then', '离开')],
+    fields: [actorField()],
   },
 
   // ---- 动作 ---------------------------------------------------------------
@@ -186,10 +269,10 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     type: 'switch_camera',
     label: '切换相机',
     category: 'actions',
-    tooltip: '把当前渲染相机切换成指定相机',
+    tooltip: '把当前渲染相机切换成场景里的第几个相机（从 0 数）',
     inputs: [exec('exec')],
     outputs: [exec('then')],
-    fields: [cameraField()],
+    fields: [numberField('CAMERA_INDEX', '相机序号', 0)],
   },
   {
     type: 'log',
@@ -200,12 +283,160 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     outputs: [exec('then')],
   },
   {
+    type: 'win',
+    label: '胜利',
+    category: 'actions',
+    tooltip: '宣布胜利并结束本关',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'lose',
+    label: '失败',
+    category: 'actions',
+    tooltip: '宣布失败并结束本关',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'set_hud',
+    label: '设置界面文字',
+    category: 'actions',
+    tooltip: '把文字写进界面槽位；分数/血量用变量拼',
+    inputs: [exec('exec'), text('SLOT', '槽位', '分数'), any('TEXT', '内容', '')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'broadcast',
+    label: '广播消息',
+    category: 'actions',
+    tooltip: '向所有蓝图广播一条消息',
+    inputs: [exec('exec'), text('MESSAGE', '消息', 'ping')],
+    outputs: [exec('then')],
+  },
+  {
+    type: 'pause_animation',
+    label: '暂停/继续动画',
+    category: 'actions',
+    tooltip: '冻结或恢复对象的动画播放',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+    fields: [actorField(), select('PAUSED', '暂停', BOOL_OPTIONS, 'true')],
+  },
+  {
+    type: 'stop_animation',
+    label: '停止动画',
+    category: 'actions',
+    tooltip: '停止播放并回到绑定姿态',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+    fields: [actorField()],
+  },
+  {
+    type: 'set_animation_speed',
+    label: '设置动画速度',
+    category: 'actions',
+    tooltip: '0 冻结，1 正常，2 两倍速',
+    inputs: [exec('exec'), num('SPEED', '速度', 1)],
+    outputs: [exec('then')],
+    fields: [actorField()],
+  },
+  {
+    type: 'set_animation_loop',
+    label: '设置动画循环',
+    category: 'actions',
+    tooltip: '关闭循环后播完会触发「当动画结束」',
+    inputs: [exec('exec')],
+    outputs: [exec('then')],
+    fields: [actorField(), select('LOOP', '循环', BOOL_OPTIONS, 'true')],
+  },
+  {
     type: 'wait',
     label: '延时',
     category: 'actions',
     tooltip: '暂停该蓝图一段时间（单位：秒）',
     inputs: [exec('exec'), num('SECONDS', '秒', 1)],
     outputs: [exec('then')],
+  },
+  {
+    type: 'play_animation',
+    label: '播放动画',
+    category: 'actions',
+    tooltip: '让对象播放模型自带的动画片段',
+    inputs: [exec('exec'), num('BLEND', '过渡秒数', 0.2)],
+    outputs: [exec('then')],
+    fields: [actorField(), textField('CLIP', '动画名', '')],
+  },
+  {
+    type: 'play_sound',
+    label: '播放音效',
+    category: 'actions',
+    tooltip: '播放一个音频文件；来源对象留空表示场景音',
+    inputs: [exec('exec'), num('VOLUME', '音量', 1)],
+    outputs: [exec('then')],
+    fields: [
+      textField('PATH', '音频', ''),
+      select(
+        'LOOP',
+        '循环',
+        [
+          { value: 'true', label: '循环' },
+          { value: 'false', label: '一次' },
+        ],
+        'false',
+      ),
+      { id: 'SOURCE', kind: 'actor', label: '来源对象', default: '0' },
+    ],
+  },
+  {
+    type: 'get_position',
+    label: '对象位置',
+    category: 'actions',
+    tooltip: '读取对象当前的世界坐标（米）',
+    inputs: [],
+    outputs: [numberOut('X', 'x'), numberOut('Y', 'y'), numberOut('Z', 'z')],
+    fields: [actorField()],
+  },
+
+  // ---- 变量 ---------------------------------------------------------------
+  {
+    type: 'set_var',
+    label: '设置变量',
+    category: 'variables',
+    tooltip: '把变量设成指定内容；没有变量时先在右栏新建',
+    inputs: [exec('exec'), any('VALUE', '值', '')],
+    outputs: [exec('then')],
+    fields: [variableField()],
+  },
+  {
+    type: 'change_var',
+    label: '修改变量',
+    category: 'variables',
+    tooltip: '在变量原来的数值上加减乘',
+    inputs: [exec('exec'), num('VALUE', '值', 1)],
+    outputs: [exec('then')],
+    fields: [
+      variableField(),
+      select(
+        'OP',
+        '运算',
+        [
+          { value: 'ADD', label: '+' },
+          { value: 'SUB', label: '-' },
+          { value: 'MUL', label: '×' },
+        ],
+        'ADD',
+      ),
+    ],
+  },
+  {
+    type: 'get_var',
+    label: '变量值',
+    category: 'variables',
+    tooltip: '读取变量的当前值',
+    inputs: [],
+    outputs: [anyOut('value', '值')],
+    fields: [variableField()],
   },
 
   // ---- 流程 ---------------------------------------------------------------

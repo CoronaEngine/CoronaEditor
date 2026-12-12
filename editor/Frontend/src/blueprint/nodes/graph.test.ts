@@ -151,19 +151,41 @@ describe('reachability and inspection', () => {
     expect(inspectGraph(graph)).toEqual([])
   })
 
-  it('warns about missing actor and camera references', () => {
+  it('warns about legacy and unknown actor references', () => {
     const graph = makeGraph(
       [
         makeNode('on_start', 'a'),
         { ...makeNode('move_actor', 'b'), fields: { ACTOR: '9', DX: 0, DY: 0, DZ: 0 } },
-        { ...makeNode('switch_camera', 'c'), fields: { CAMERA: '7' } },
+        { ...makeNode('move_actor', 'c'), fields: { ACTOR: 'g-missing', DX: 0, DY: 0, DZ: 0 } },
       ],
       [edge('e1', 'a', 'then', 'b', 'exec'), edge('e2', 'b', 'then', 'c', 'exec')],
     )
-    const issues = inspectGraph(graph, { actors: new Set([1]), cameras: new Set([2]) })
+    const issues = inspectGraph(graph, { actors: new Set(['g-1']) })
     expect(issues).toEqual([
-      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('#9') }),
-      expect.objectContaining({ nodeId: 'c', message: expect.stringContaining('相机 #7') }),
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('旧版对象引用（#9）') }),
+      expect.objectContaining({ nodeId: 'c', message: expect.stringContaining('不在当前场景') }),
+    ])
+  })
+
+  it('warns when the camera index is out of range', () => {
+    const graph = makeGraph(
+      [makeNode('on_start', 'a'), { ...makeNode('switch_camera', 'b'), fields: { CAMERA_INDEX: 7 } }],
+      [edge('e1', 'a', 'then', 'b', 'exec')],
+    )
+    const issues = inspectGraph(graph, { cameras: new Set([0, 1]) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('相机序号 7') }),
+    ])
+  })
+
+  it('warns about a legacy camera id instead of retargeting it silently', () => {
+    const graph = makeGraph(
+      [makeNode('on_start', 'a'), { ...makeNode('switch_camera', 'b'), fields: { CAMERA: '2' } }],
+      [edge('e1', 'a', 'then', 'b', 'exec')],
+    )
+    const issues = inspectGraph(graph, { cameras: new Set([0, 1, 2]) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('旧版相机引用') }),
     ])
   })
 
@@ -171,11 +193,11 @@ describe('reachability and inspection', () => {
     const graph = makeGraph(
       [
         makeNode('on_start', 'a'),
-        { ...makeNode('move_actor', 'b'), fields: { ACTOR: '1', DX: 0, DY: 0, DZ: 0 } },
+        { ...makeNode('move_actor', 'b'), fields: { ACTOR: 'g-1', DX: 0, DY: 0, DZ: 0 } },
       ],
       [edge('e1', 'a', 'then', 'b', 'exec')],
     )
-    expect(inspectGraph(graph, { actors: new Set([1]), cameras: new Set() })).toEqual([])
+    expect(inspectGraph(graph, { actors: new Set(['g-1']), cameras: new Set() })).toEqual([])
   })
 
   it('reports unknown node types', () => {
@@ -188,10 +210,35 @@ describe('reachability and inspection', () => {
       ]),
     )
   })
+
+  it('reports a variable the document does not declare', () => {
+    const graph = makeGraph([
+      makeNode('on_start', 'a'),
+      { ...makeNode('get_var', 'b'), fields: { VAR: 'nope' } },
+      { ...makeNode('get_var', 'c'), fields: { VAR: 'score' } },
+    ])
+    const issues = inspectGraph(graph, { variables: new Set(['score']) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', level: 'error', message: expect.stringContaining('nope') }),
+    ])
+  })
 })
 
 describe('emptyGraph', () => {
   it('returns a versioned empty graph', () => {
     expect(emptyGraph()).toEqual({ version: 1, nodes: [], edges: [] })
+  })
+})
+
+describe('play_sound source reference', () => {
+  it('warns when the sound source actor is gone', () => {
+    const graph = makeGraph(
+      [makeNode('on_start', 'a'), { ...makeNode('play_sound', 'b'), fields: { PATH: 'a.wav', LOOP: 'false', SOURCE: 'g-missing' } }],
+      [edge('e1', 'a', 'then', 'b', 'exec')],
+    )
+    const issues = inspectGraph(graph, { actors: new Set(['g-1']) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('不在当前场景') }),
+    ])
   })
 })

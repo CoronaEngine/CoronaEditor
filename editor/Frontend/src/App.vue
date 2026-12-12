@@ -12,14 +12,28 @@ import { publishSelection, subscribeSelection, type Selection } from './selectio
 import { describeError } from './ui/errors'
 import { assetStateLabel } from './ui/labels'
 import { pruneSelection } from './ui/lists'
+import { actorDescWithBody } from './sceneDesc'
 
 // 蓝图（节点图）只在需要时加载：默认的场景模式不必背画布代码。
 const BlueprintPanel = defineAsyncComponent(() => import('./components/BlueprintPanel.vue'))
 
 // ---- 模式切换 -------------------------------------------------------------
-// 模式写进 hash，file:// 下刷新或重新打开页面可以回到上次的界面。
+// 模式只存在内存/会话里：写 URL hash 会触发 CEF 的同文档导航，
+// 叠加整页换层会让引擎丢掉场景图层（实测蓝图↔场景往返后视口变黑）。
 type ViewMode = 'scene' | 'blueprint'
-const mode = ref<ViewMode>(window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene')
+
+function storedMode(): ViewMode | null {
+  try {
+    const value = sessionStorage.getItem('corona.mode')
+    return value === 'scene' || value === 'blueprint' ? value : null
+  } catch {
+    return null
+  }
+}
+
+const mode = ref<ViewMode>(
+  storedMode() ?? (window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene'),
+)
 
 type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor'
 const propertyTab = ref<PropertyTab>('camera')
@@ -30,10 +44,9 @@ function setMode(next: ViewMode) {
   pressed.clear()
   dragMode = null
   try {
-    window.history.replaceState(null, '', `#${next}`)
+    sessionStorage.setItem('corona.mode', next)
   } catch {
-    // file:// 下个别宿主禁止 replaceState，退回直接改 hash。
-    window.location.hash = next
+    // 隐私模式禁用存储时只保留内存状态。
   }
 }
 
@@ -45,6 +58,16 @@ const error = ref<string | null>(null)
 const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
+const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
+const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
+const projectOpen = ref(false)
+const sceneDirty = ref(false)
+const blueprintDirty = ref(false)
+const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value)
+let lastSceneEdit = 0
+let autoSaveBusy = false
+const AUTOSAVE_IDLE_MS = 4000
+const AUTOSAVE_TICK_MS = 2000
 const importingActor = ref(false)
 const menuOpen = ref(false)
 /** 原生停靠面板的入口；dock 模式结构优化不在本次范围，只保留能力。 */
@@ -275,6 +298,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 function onKeyDown(event: KeyboardEvent) {
   // 蓝图模式下的按键属于画布，不移动相机。
   if (mode.value !== 'scene') return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
   if (isTypingTarget(event.target)) return
   const key = event.key.toLowerCase()
   if (key.length !== 1 || !'wasdqe'.includes(key)) return
@@ -285,6 +309,16 @@ function onKeyDown(event: KeyboardEvent) {
 
 function onKeyUp(event: KeyboardEvent) {
   pressed.delete(event.key.toLowerCase())
+}
+
+/** 快捷键走捕获阶段：相机的 WASD 监听不会再看到 Ctrl+S 的 S。 */
+function onShortcutKeyDown(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+  if (event.key.toLowerCase() !== 's') return
+  event.preventDefault()
+  event.stopPropagation()
+  pressed.delete('s')
+  void (event.shiftKey ? saveAll() : saveCurrent())
 }
 
 /** 每帧根据按住的键移动相机：W/S 前后、A/D 左右、E/Q 上下。 */
@@ -341,6 +375,9 @@ function refreshScenes() {
 
 // 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
 function onProjectOpened(scene: number) {
+  projectOpen.value = true
+  sceneDirty.value = false
+  lastSceneEdit = 0
   refreshScenes()
   selectScene(scene)
   publishSelection({ scene, actor: null })
@@ -350,6 +387,66 @@ function onProjectOpened(scene: number) {
 function onStatus(payload: { tone: 'info' | 'success' | 'error'; text: string }): void {
   statusTone.value = payload.tone
   statusText.value = payload.text
+}
+
+function markSceneDirty(): void {
+  sceneDirty.value = true
+  lastSceneEdit = Date.now()
+}
+
+function onSceneEdited(): void {
+  refreshActors()
+  markSceneDirty()
+}
+
+function onProjectSaved(): void {
+  sceneDirty.value = false
+  lastSceneEdit = 0
+}
+
+function onProjectClosed(): void {
+  refreshScenes()
+  projectOpen.value = false
+  sceneDirty.value = false
+  lastSceneEdit = 0
+}
+
+async function saveCurrent(): Promise<void> {
+  if (mode.value === 'blueprint') {
+    const saved = await blueprintPanel.value?.saveNow()
+    if (saved) onStatus({ tone: 'success', text: '蓝图已保存' })
+    return
+  }
+  if (!projectOpen.value) {
+    onStatus({ tone: 'info', text: '没有打开的工程' })
+    return
+  }
+  await projectBar.value?.save()
+}
+
+async function saveAll(): Promise<void> {
+  if (mode.value === 'blueprint') {
+    await blueprintPanel.value?.saveNow()
+  }
+  if (!projectOpen.value) {
+    onStatus({ tone: 'info', text: '没有打开的工程' })
+    return
+  }
+  const saved = await projectBar.value?.save()
+  if (saved) onStatus({ tone: 'success', text: '全部保存完成' })
+}
+
+function runAutoSave(): void {
+  if (autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
+  if (Date.now() - lastSceneEdit < AUTOSAVE_IDLE_MS) return
+  autoSaveBusy = true
+  void (async () => {
+    try {
+      await projectBar.value?.save(true)
+    } finally {
+      autoSaveBusy = false
+    }
+  })()
 }
 
 /** Open one native dock panel on demand (the ☰ menu owns the entry points). */
@@ -430,19 +527,24 @@ function createScene() {
     const id = corona.createScene('scene')
     refreshScenes()
     selectScene(id)
+    markSceneDirty()
   })
 }
 
 function createActor() {
   if (selectedScene.value === null) return
   withErrors(() => {
-    const id = corona.createActor(selectedScene.value as number, {
-      name: 'actor',
-      transform: { position: [0, 0, 0] },
-    })
+    const id = corona.createActor(
+      selectedScene.value as number,
+      actorDescWithBody({
+        name: 'actor',
+        transform: { position: [0, 0, 0] },
+      }),
+    )
     refreshActors()
     selectedActor.value = id
     propertyTab.value = 'actor'
+    markSceneDirty()
   })
 }
 
@@ -470,6 +572,7 @@ async function importActorFile(): Promise<void> {
     refreshActors()
     selectedActor.value = id
     propertyTab.value = 'actor'
+    markSceneDirty()
   } catch (reason) {
     error.value = describeError(reason)
   } finally {
@@ -487,9 +590,16 @@ onMounted(() => {
     refreshActors()
   }))
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
+  window.addEventListener('keydown', onShortcutKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', () => pressed.clear())
+  window.setInterval(runAutoSave, AUTOSAVE_TICK_MS)
+  window.addEventListener('beforeunload', (event) => {
+    if (!sceneDirty.value && !blueprintDirty.value) return
+    event.preventDefault()
+    event.returnValue = ''
+  })
   // ☰ 面板菜单：点空白处或按 Esc 收起。
   window.addEventListener('click', () => {
     menuOpen.value = false
@@ -515,7 +625,20 @@ onMounted(() => {
     <header class="topbar">
       <span class="topbar__brand">C</span>
       <span class="topbar__title">Corona</span>
-      <ProjectBar @opened="onProjectOpened" @closed="refreshScenes" @status="onStatus" />
+      <ProjectBar
+        ref="projectBar"
+        :dirty="editingDirty"
+        @opened="onProjectOpened"
+        @saved="onProjectSaved"
+        @closed="onProjectClosed"
+        @status="onStatus"
+      />
+      <button
+        class="topbar__saveall"
+        :disabled="!projectOpen"
+        title="保存工程和蓝图（Ctrl+Shift+S）"
+        @click="saveAll"
+      >保存全部</button>
       <nav class="topbar__modes">
         <button
           :class="{ 'is-active': mode === 'scene' }"
@@ -542,7 +665,8 @@ onMounted(() => {
       </div>
     </header>
 
-    <div v-if="mode === 'scene'" class="workspace">
+    <div class="main-area">
+    <div v-show="mode === 'scene'" class="workspace">
       <aside class="dock dock--left">
         <div class="dock__head">层级</div>
         <div class="dock__body">
@@ -657,7 +781,7 @@ onMounted(() => {
             <CameraPanel
               v-if="propertyTab === 'camera' && selectedScene !== null"
               :scene="selectedScene"
-              @changed="refreshActors"
+              @changed="onSceneEdited"
             />
             <AudioPanel
               v-else-if="propertyTab === 'audio' && selectedScene !== null"
@@ -667,7 +791,7 @@ onMounted(() => {
             <AssetPanel
               v-else-if="propertyTab === 'assets' && selectedScene !== null"
               :scene="selectedScene"
-              @changed="refreshActors"
+              @changed="onSceneEdited"
             />
             <template
               v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
@@ -675,12 +799,12 @@ onMounted(() => {
               <PropertiesPanel
                 :scene="selectedScene"
                 :actor="selectedActor"
-                @changed="refreshActors"
+                @changed="onSceneEdited"
               />
               <MaterialPanel
                 :scene="selectedScene"
                 :actor="selectedActor"
-                @changed="refreshActors"
+                @changed="onSceneEdited"
               />
             </template>
             <p v-if="selectedScene === null" class="empty">新建或选择一个场景</p>
@@ -693,7 +817,8 @@ onMounted(() => {
       </aside>
     </div>
 
-    <BlueprintPanel v-else :scene="selectedScene" />
+    <BlueprintPanel v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="selectedScene" @dirty="blueprintDirty = $event" />
+    </div>
 
     <footer class="statusbar">
       <span>{{ selectedSceneName }}</span>
@@ -710,5 +835,6 @@ onMounted(() => {
     </footer>
   </div>
 </template>
+
 
 

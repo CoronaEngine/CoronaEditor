@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   createDocument,
   inspectDocument,
+  isVariableName,
   nextName,
   normalizeImportedGraph,
   sanitizeDocument,
   sanitizeGraph,
+  sanitizeVariables,
 } from './documents'
 import { createId } from './ids'
 import type { BlueprintDocument, BlueprintGraph, BlueprintSummary } from './types'
@@ -26,7 +28,7 @@ function graph(nodes: unknown[], edges: unknown[] = []): BlueprintGraph {
 }
 
 function documentWith(value: BlueprintGraph): BlueprintDocument {
-  return { id: 'doc', name: '蓝图 1', scene: 1, updated_at: 0, graph: value }
+  return { id: 'doc', name: '蓝图 1', scene: 1, updated_at: 0, variables: [], graph: value }
 }
 
 describe('createId', () => {
@@ -152,7 +154,58 @@ describe('inspectDocument', () => {
         [{ id: 'e1', source: 'a', sourcePort: 'then', target: 'b', targetPort: 'exec' }],
       ),
     )
-    const issues = inspectDocument(document, { actors: new Set([1]) })
-    expect(issues).toEqual([expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('#9') })])
+    const issues = inspectDocument(document, { actors: new Set(['g-1']) })
+    expect(issues).toEqual([
+      expect.objectContaining({ nodeId: 'b', message: expect.stringContaining('旧版对象引用（#9）') }),
+    ])
+  })
+})
+
+describe('sanitizeVariables', () => {
+  it('keeps the first of two variables with the same name', () => {
+    expect(
+      sanitizeVariables([
+        { name: 'score', value: 0, type: 'number' },
+        { name: 'score', value: 1, type: 'number' },
+      ]),
+    ).toEqual([{ name: 'score', value: 0, type: 'number' }])
+  })
+
+  it('drops names that are not Python identifiers', () => {
+    expect(sanitizeVariables([{ name: '1x', value: 0, type: 'number' }])).toEqual([])
+    expect(sanitizeVariables([{ name: '', value: 0, type: 'number' }])).toEqual([])
+  })
+
+  it('drops Python keywords and defaults a missing value', () => {
+    expect(sanitizeVariables([{ name: 'while', value: 0, type: 'number' }])).toEqual([])
+    expect(sanitizeVariables([{ name: '得分', type: 'number' }])).toEqual([
+      { name: '得分', value: 0, type: 'number' },
+    ])
+  })
+
+  it('keeps a document round trip with variables', () => {
+    const parsed = sanitizeDocument({
+      id: 'a', name: 'A', scene: 1, updated_at: 1, graph: { version: 1, nodes: [], edges: [] },
+      variables: [{ name: 'score', value: 3, type: 'number' }],
+    })
+    expect(parsed?.variables).toEqual([{ name: 'score', value: 3, type: 'number' }])
+  })
+
+  it('accepts identifiers and rejects keywords by name', () => {
+    expect(isVariableName('score')).toBe(true)
+    expect(isVariableName('得分')).toBe(true)
+    expect(isVariableName('while')).toBe(false)
+    expect(isVariableName('1x')).toBe(false)
+    expect(isVariableName('')).toBe(false)
+    expect(isVariableName(3)).toBe(false)
+  })
+})
+
+describe('reserved variable names', () => {
+  it('rejects names the generated module already binds', () => {
+    for (const name of ['ctx', 'event', 'dt', 'HANDLERS', 'math', 'random', '__line_map__']) {
+      expect(isVariableName(name), name).toBe(false)
+    }
+    expect(isVariableName('score')).toBe(true)
   })
 })
