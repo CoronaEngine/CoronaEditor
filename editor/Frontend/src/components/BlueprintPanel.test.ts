@@ -175,4 +175,57 @@ describe('BlueprintPanel', () => {
     )
     expect(host.querySelector('.bp-code')?.textContent).toContain('HANDLERS')
   })
+
+  it('creates a new blueprint with a starter event node', async () => {
+    await mountPanel()
+
+    const plus = host.querySelector('button[title="新建蓝图"]')
+    expect(plus).not.toBeNull()
+    click(plus as Element)
+    await flush()
+
+    const saveCall = requestMock.mock.calls.find(([name]) => name === 'blueprint.save')
+    expect(saveCall).toBeTruthy()
+    const payload = saveCall?.[1] as { graph: { nodes: { type: string }[] } }
+    expect(payload.graph.nodes.map((node) => node.type)).toContain('on_start')
+  })
+
+  it('clears the canvas without saving an empty graph', async () => {
+    await mountPanel()
+    expect(requestMock.mock.calls.some(([name]) => name === 'blueprint.save')).toBe(false)
+
+    click(button(host, '清空'))
+    await flush()
+
+    expect(requestMock.mock.calls.some(([name]) => name === 'blueprint.save')).toBe(false)
+  })
+
+  it('drops the cleared canvas when switching documents', async () => {
+    await mountPanel()
+
+    click(button(host, '清空'))
+    await flush()
+
+    click(host.querySelectorAll('.row')[1])
+    await flush()
+
+    expect(requestMock.mock.calls.some(([name]) => name === 'blueprint.save')).toBe(false)
+    expect((host.querySelector('.bp__name') as HTMLInputElement).value).toBe('B')
+  })
+
+  it('does not save a cleared canvas through the explicit save hook', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    app = createApp(BlueprintPanel, { scene: 1 })
+    const panel = app.mount(host) as unknown as { saveNow: () => Promise<boolean> }
+    await flush()
+
+    click(button(host, '清空'))
+    await flush()
+
+    await panel.saveNow()
+    await flush()
+
+    expect(requestMock.mock.calls.some(([name]) => name === 'blueprint.save')).toBe(false)
+  })
 })

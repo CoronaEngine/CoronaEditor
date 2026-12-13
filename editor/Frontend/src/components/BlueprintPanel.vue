@@ -4,7 +4,7 @@ import NodeCanvas from './NodeCanvas.vue'
 import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
 import { createDocument as makeDocument, inspectDocument, isVariableName, normalizeImportedGraph, sanitizeVariables } from '../blueprint/documents'
-import { emptyGraph } from '../blueprint/nodes/graph'
+import { emptyGraph, createNode } from '../blueprint/nodes/graph'
 import { NODE_DEFINITIONS } from '../blueprint/nodes/definitions'
 import { setSceneActors, setSceneCameras } from '../blueprint/sceneOptions'
 import { createSaveQueue } from '../blueprint/saveQueue'
@@ -225,6 +225,8 @@ async function saveToScene(scene: number): Promise<boolean> {
 async function saveNow(): Promise<boolean> {
   const scene = props.scene
   if (scene === null) return false
+  // 没有待保存改动时不写盘：清空画布只是本地复位，空图保存会被后端拒绝。
+  if (!dirty.value) return true
   captureCanvas()
   return saveToScene(scene)
 }
@@ -332,6 +334,10 @@ async function createNew(): Promise<void> {
   try {
     error.value = null
     const document = makeDocument(scene, documents.value)
+    // 蓝图没有事件节点就无法编译（保存会被 Python 侧拒绝）；新蓝图先放一个
+    // 「当游戏开始」，用户可以直接接动作，也能立刻保存成功。
+    const start = createNode('on_start', { x: 80, y: 120 })
+    if (start) document.graph.nodes.push(start)
     await store.save(scene, document.id, {
       name: document.name,
       graph: document.graph,
@@ -481,12 +487,15 @@ function reloadCurrent(): void {
 function clearCanvas(): void {
   const document = current.value
   if (!document) return
+  // 只清空画布，不自动保存：空图没有事件节点，保存会被 Python 侧拒绝。
+  // 也不把它当成待保存改动——切走时从磁盘原样载回，避免用空图覆盖文件。
+  clearSaveTimer()
   document.graph = emptyGraph()
-  dirty.value = true
+  dirty.value = false
+  savedAt.value = null
   if (compiled.value) compiledStale.value = true
   inspect()
   canvasKey.value += 1
-  saveNow()
 }
 
 function runCheck(): void {
