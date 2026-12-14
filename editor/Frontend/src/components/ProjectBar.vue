@@ -6,7 +6,7 @@ import { errorText } from '../ui/errors'
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
 // the archive and the engine builds the scene. These buttons only forward the outcome to the
 // status bar through the `status` event — the editor shell owns where it is displayed.
-const props = defineProps<{ dirty?: boolean }>()
+const props = defineProps<{ dirty?: boolean; disabled?: boolean }>()
 
 const emit = defineEmits<{
   (event: 'opened', scene: number): void
@@ -19,7 +19,7 @@ const busy = ref(false)
 const openedName = ref('')
 const diagnostics = ref<Array<{ code?: string; message?: string }>>([])
 
-const canAct = computed(() => !busy.value)
+const canAct = computed(() => !busy.value && !props.disabled)
 
 onMounted(() => {
   // The start page may have created/opened the project before this component mounts.

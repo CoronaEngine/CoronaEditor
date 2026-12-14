@@ -7,7 +7,7 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
-import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, play, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, play, type ActorSummary, type PlayState, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 import { describeError } from './ui/errors'
 import { assetStateLabel } from './ui/labels'
@@ -62,8 +62,14 @@ const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(n
 const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
 const projectOpen = ref(false)
 const playing = ref(false)
+const playBusy = ref(false)
+const playPhase = ref('idle')
 let projectOpenBeforePlay = false
 let playPollBusy = false
+let playEpoch = 0
+let sceneNameBeforePlay: string | null = null
+let actorGuidBeforePlay: string | null = null
+let propertyTabBeforePlay: PropertyTab = 'camera'
 const sceneDirty = ref(false)
 const blueprintDirty = ref(false)
 const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value)
@@ -318,6 +324,17 @@ function onKeyUp(event: KeyboardEvent) {
 
 /** 快捷键走捕获阶段：相机的 WASD 监听不会再看到 Ctrl+S 的 S。 */
 function onShortcutKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'F5') {
+    if (!started.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.shiftKey) {
+      void stopPlay()
+    } else {
+      void startPlay()
+    }
+    return
+  }
   if (playing.value) return
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   if (event.key.toLowerCase() !== 's') return
@@ -435,20 +452,22 @@ async function saveCurrent(): Promise<void> {
   await projectBar.value?.save()
 }
 
-async function saveAll(): Promise<void> {
+async function saveAll(): Promise<boolean> {
   if (playing.value) {
     onStatus({ tone: 'info', text: 'Play 运行中，请先停止' })
-    return
+    return false
   }
   if (mode.value === 'blueprint') {
-    await blueprintPanel.value?.saveNow()
+    const saved = await blueprintPanel.value?.saveNow()
+    if (!saved) return false
   }
   if (!projectOpen.value) {
     onStatus({ tone: 'info', text: '没有打开的工程' })
-    return
+    return false
   }
   const saved = await projectBar.value?.save()
   if (saved) onStatus({ tone: 'success', text: '全部保存完成' })
+  return Boolean(saved)
 }
 
 function runAutoSave(): void {
@@ -595,32 +614,111 @@ async function importActorFile(): Promise<void> {
   }
 }
 
+function capturePlaySelection(): void {
+  sceneNameBeforePlay = selectedScene.value === null
+    ? null
+    : scenes.value.find((scene) => scene.id === selectedScene.value)?.name ?? null
+  actorGuidBeforePlay = selectedActor.value === null
+    ? null
+    : actors.value.find((actor) => actor.id === selectedActor.value)?.guid ?? null
+  propertyTabBeforePlay = propertyTab.value
+}
+
+function restorePlaySelection(): void {
+  withErrors(refreshScenes)
+  if (sceneNameBeforePlay) {
+    const scene = scenes.value.find((item) => item.name === sceneNameBeforePlay)
+    if (scene) selectScene(scene.id)
+  }
+  if (selectedScene.value === null) return
+  refreshActors()
+  if (!actorGuidBeforePlay) return
+  const actor = actors.value.find((item) => item.guid === actorGuidBeforePlay)
+  if (actor) {
+    selectedActor.value = actor.id
+    propertyTab.value = propertyTabBeforePlay
+  }
+}
+
+function applyPlayState(state: PlayState): void {
+  if (state.active === playing.value) {
+    if (state.active && state.state && state.state !== playPhase.value) {
+      playPhase.value = state.state
+      if (state.state === 'playing') onStatus({ tone: 'info', text: 'Play 运行中' })
+    }
+    return
+  }
+  if (state.active) {
+    capturePlaySelection()
+    projectOpenBeforePlay = projectOpen.value
+    playing.value = true
+    playPhase.value = state.state ?? 'starting'
+    pressed.clear()
+    dragMode = null
+    selectedScene.value = null
+    selectedActor.value = null
+    scenes.value = []
+    actors.value = []
+    projectOpen.value = false
+    sceneDirty.value = false
+    lastSceneEdit = 0
+    onStatus({ tone: 'info', text: state.state === 'playing' ? 'Play 运行中' : 'Play 启动中…' })
+  } else {
+    playing.value = false
+    playPhase.value = 'idle'
+    projectOpen.value = projectOpenBeforePlay
+    onStatus(state.error
+      ? { tone: 'error', text: `Play 失败：${state.error}` }
+      : { tone: 'info', text: 'Play 已停止' })
+    restorePlaySelection()
+  }
+}
+
+async function startPlay(): Promise<void> {
+  if (playBusy.value || playing.value) return
+  if (!projectOpen.value) {
+    onStatus({ tone: 'info', text: '没有打开的工程' })
+    return
+  }
+  playBusy.value = true
+  try {
+    if (!(await saveAll())) {
+      onStatus({ tone: 'error', text: '保存失败，已取消 Play' })
+      return
+    }
+    playEpoch += 1
+    const state = await play.start()
+    applyPlayState(state)
+  } catch (reason) {
+    onStatus({ tone: 'error', text: describeError(reason) })
+  } finally {
+    playBusy.value = false
+  }
+}
+
+async function stopPlay(): Promise<void> {
+  if (playBusy.value || !playing.value) return
+  playBusy.value = true
+  try {
+    playEpoch += 1
+    onStatus({ tone: 'info', text: '正在停止 Play…' })
+    const state = await play.stop()
+    applyPlayState(state)
+  } catch (reason) {
+    onStatus({ tone: 'error', text: describeError(reason) })
+  } finally {
+    playBusy.value = false
+  }
+}
+
 async function refreshPlayState(): Promise<void> {
-  if (!bridgeAvailable || playPollBusy) return
+  if (!bridgeAvailable || playPollBusy || playBusy.value) return
   playPollBusy = true
+  const epoch = playEpoch
   try {
     const state = await play.state()
-    if (state.active === playing.value) return
-    if (state.active) {
-      projectOpenBeforePlay = projectOpen.value
-      playing.value = true
-      pressed.clear()
-      dragMode = null
-      selectedScene.value = null
-      selectedActor.value = null
-      scenes.value = []
-      actors.value = []
-      projectOpen.value = false
-      sceneDirty.value = false
-      lastSceneEdit = 0
-      onStatus({ tone: 'info', text: 'Play 运行中' })
-    } else {
-      playing.value = false
-      projectOpen.value = projectOpenBeforePlay
-      onStatus({ tone: 'info', text: 'Play 已停止' })
-      withErrors(refreshScenes)
-      if (selectedScene.value !== null) refreshActors()
-    }
+    if (epoch !== playEpoch) return
+    applyPlayState(state)
   } catch {
     // Older hosts have no editor.play_state signal; the editor still works.
   } finally {
@@ -681,6 +779,7 @@ onMounted(() => {
       <ProjectBar
         ref="projectBar"
         :dirty="editingDirty"
+        :disabled="playing"
         @opened="onProjectOpened"
         @saved="onProjectSaved"
         @closed="onProjectClosed"
@@ -688,19 +787,35 @@ onMounted(() => {
       />
       <button
         class="topbar__saveall"
-        :disabled="!projectOpen"
+        :disabled="!projectOpen || playing"
         title="保存工程和蓝图（Ctrl+Shift+S）"
         @click="saveAll"
       >保存全部</button>
+      <button
+        class="topbar__play"
+        data-action="play-start"
+        :disabled="!projectOpen || playing || playBusy"
+        title="运行（F5）"
+        @click="startPlay"
+      >▶ Play</button>
+      <button
+        class="topbar__stop"
+        data-action="play-stop"
+        :disabled="!playing || playPhase === 'stopping' || playBusy"
+        title="停止（Shift+F5）"
+        @click="stopPlay"
+      >■ Stop</button>
       <nav class="topbar__modes">
         <button
           :class="{ 'is-active': mode === 'scene' }"
           data-action="mode-scene"
+          :disabled="playing"
           @click="setMode('scene')"
         >场景</button>
         <button
           :class="{ 'is-active': mode === 'blueprint' }"
           data-action="mode-blueprint"
+          :disabled="playing"
           @click="setMode('blueprint')"
         >蓝图</button>
       </nav>

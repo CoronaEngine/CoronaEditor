@@ -107,6 +107,46 @@
   color: var(--c-text);
 }
 
+.topbar__play,
+.topbar__stop {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--c-line-control);
+  border-radius: var(--r-control);
+  background: var(--c-widget);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.topbar__play {
+  color: #9fe0a8;
+  border-color: rgba(120, 200, 140, 0.35);
+}
+
+.topbar__stop {
+  color: #ffb4a8;
+  border-color: rgba(230, 120, 100, 0.35);
+}
+
+.topbar__play:disabled,
+.topbar__stop:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.topbar__play:hover:not(:disabled),
+.topbar__stop:hover:not(:disabled) {
+  background: var(--c-widget-hover);
+  color: var(--c-text);
+}
+
+.topbar__modes button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .topbar__modes button {
   height: 20px;
   padding: 0 12px;
