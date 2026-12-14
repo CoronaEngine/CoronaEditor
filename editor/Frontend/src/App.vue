@@ -7,7 +7,7 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
-import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, type ActorSummary, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, play, type ActorSummary, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 import { describeError } from './ui/errors'
 import { assetStateLabel } from './ui/labels'
@@ -61,6 +61,9 @@ const statusTone = ref<'info' | 'success' | 'error'>('info')
 const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
 const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
 const projectOpen = ref(false)
+const playing = ref(false)
+let projectOpenBeforePlay = false
+let playPollBusy = false
 const sceneDirty = ref(false)
 const blueprintDirty = ref(false)
 const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value)
@@ -136,7 +139,7 @@ function viewBasis(): { forward: Vec3; right: Vec3; up: Vec3 } {
 }
 
 function applyView() {
-  if (selectedScene.value === null) return
+  if (playing.value || selectedScene.value === null) return
   try {
     const scene = selectedScene.value
     let camera = activeCameraId(scene)
@@ -256,7 +259,7 @@ function focusSelection() {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (event.button !== 2) return
+  if (playing.value || event.button !== 2) return
   // 右键默认会触发菜单，必须拦掉。
   event.preventDefault()
   dragMode = 'look'
@@ -282,6 +285,7 @@ function onPointerUp() {
 }
 
 function onWheel(event: WheelEvent) {
+  if (playing.value) return
   const { forward } = viewBasis()
   const step = event.deltaY > 0 ? -0.5 : 0.5
   view.position[0] += forward[0] * step
@@ -296,6 +300,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  if (playing.value) return
   // 蓝图模式下的按键属于画布，不移动相机。
   if (mode.value !== 'scene') return
   if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -313,6 +318,7 @@ function onKeyUp(event: KeyboardEvent) {
 
 /** 快捷键走捕获阶段：相机的 WASD 监听不会再看到 Ctrl+S 的 S。 */
 function onShortcutKeyDown(event: KeyboardEvent): void {
+  if (playing.value) return
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   if (event.key.toLowerCase() !== 's') return
   event.preventDefault()
@@ -413,6 +419,10 @@ function onProjectClosed(): void {
 }
 
 async function saveCurrent(): Promise<void> {
+  if (playing.value) {
+    onStatus({ tone: 'info', text: 'Play 运行中，请先停止' })
+    return
+  }
   if (mode.value === 'blueprint') {
     const saved = await blueprintPanel.value?.saveNow()
     if (saved) onStatus({ tone: 'success', text: '蓝图已保存' })
@@ -426,6 +436,10 @@ async function saveCurrent(): Promise<void> {
 }
 
 async function saveAll(): Promise<void> {
+  if (playing.value) {
+    onStatus({ tone: 'info', text: 'Play 运行中，请先停止' })
+    return
+  }
   if (mode.value === 'blueprint') {
     await blueprintPanel.value?.saveNow()
   }
@@ -438,7 +452,7 @@ async function saveAll(): Promise<void> {
 }
 
 function runAutoSave(): void {
-  if (autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
+  if (playing.value || autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
   if (Date.now() - lastSceneEdit < AUTOSAVE_IDLE_MS) return
   autoSaveBusy = true
   void (async () => {
@@ -581,15 +595,53 @@ async function importActorFile(): Promise<void> {
   }
 }
 
+async function refreshPlayState(): Promise<void> {
+  if (!bridgeAvailable || playPollBusy) return
+  playPollBusy = true
+  try {
+    const state = await play.state()
+    if (state.active === playing.value) return
+    if (state.active) {
+      projectOpenBeforePlay = projectOpen.value
+      playing.value = true
+      pressed.clear()
+      dragMode = null
+      selectedScene.value = null
+      selectedActor.value = null
+      scenes.value = []
+      actors.value = []
+      projectOpen.value = false
+      sceneDirty.value = false
+      lastSceneEdit = 0
+      onStatus({ tone: 'info', text: 'Play 运行中' })
+    } else {
+      playing.value = false
+      projectOpen.value = projectOpenBeforePlay
+      onStatus({ tone: 'info', text: 'Play 已停止' })
+      withErrors(refreshScenes)
+      if (selectedScene.value !== null) refreshActors()
+    }
+  } catch {
+    // Older hosts have no editor.play_state signal; the editor still works.
+  } finally {
+    playPollBusy = false
+  }
+}
+
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
   subscribeSelection(applyRemoteSelection)
+  void refreshPlayState()
+  window.setInterval(refreshPlayState, 500)
   // 引擎推送的场景变更事件：场景/actor 增删改后自动刷新列表。
-  on('scene.changed', () => withErrors(() => {
-    refreshScenes()
-    refreshActors()
-  }))
+  on('scene.changed', () => {
+    if (playing.value) return
+    withErrors(() => {
+      refreshScenes()
+      refreshActors()
+    })
+  })
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
   window.addEventListener('keydown', onShortcutKeyDown, true)
   window.addEventListener('keydown', onKeyDown)

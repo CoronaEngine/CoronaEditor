@@ -364,7 +364,7 @@ export async function waitForSignal(id: number, timeoutMs = 900_000): Promise<Si
  * Post one signal and resolve with its parsed result.
  * A refused handler throws an Error carrying the business `code`.
  */
-export async function request(name: string, payload: unknown = {}): Promise<unknown> {
+export async function request<T = unknown>(name: string, payload: unknown = {}): Promise<T> {
   const id = editor.signal(name, payload)
   if (id <= 0) throw new Error('编辑器信号队列已满，请稍后重试')
   const settled = await waitForSignal(id)
@@ -378,7 +378,7 @@ export async function request(name: string, payload: unknown = {}): Promise<unkn
     }
     throw error
   }
-  return data
+  return data as T
 }
 
 export const project = {
@@ -391,6 +391,22 @@ export const project = {
   save: (metadata?: Record<string, unknown>) => request('project.save', { metadata }),
   importScene: (path: string) => request('project.import', { path }),
   close: () => request('project.close'),
+}
+
+export interface PlayState {
+  active: boolean
+  project?: string | null
+  scene?: number | null
+  modules?: number
+  error?: string | null
+  state?: string | null
+}
+
+/** In-process Play: saves the editor project, runs a GameRuntime, and restores on stop. */
+export const play = {
+  state: () => request<PlayState>('editor.play_state'),
+  start: () => request<PlayState>('editor.play'),
+  stop: () => request<PlayState>('editor.stop'),
 }
 
 /** Native file dialog; resolves with an absolute path, or null when the host has none. */
