@@ -78,6 +78,32 @@ export interface MaterialState {
   [key: string]: unknown
 }
 
+export interface AnimationClipInfo {
+  id: string
+  name: string
+  duration_seconds: number
+}
+
+export interface AnimationState {
+  clips: AnimationClipInfo[]
+  current_clip: string
+  target_clip: string
+  time_seconds: number
+  transition_weight: number
+  speed_scale: number
+  paused: boolean
+  loop: boolean
+  finished: boolean
+  load_status: string
+  load_error: string
+}
+
+export interface AnimationDefault {
+  clip: string
+  loop: boolean
+  speed: number
+}
+
 export interface CameraInfo {
   id: number
   active: boolean
@@ -217,6 +243,18 @@ export const corona = {
     call<void>('actor.set_foot_plant', scene, actor, bone, chainLength, damping, weightDecay),
   clearFootPlant: (scene: number, actor: number, bone: string) =>
     call<void>('actor.clear_foot_plant', scene, actor, bone),
+  animationState: (scene: number, actor: number) =>
+    call<AnimationState>('actor.animation_state', scene, actor),
+  playAnimation: (scene: number, actor: number, clip: string, blendSeconds = 0.2) =>
+    call<void>('actor.play_animation', scene, actor, clip, blendSeconds),
+  pauseAnimation: (scene: number, actor: number, paused: boolean) =>
+    call<void>('actor.pause_animation', scene, actor, paused),
+  stopAnimation: (scene: number, actor: number) =>
+    call<void>('actor.stop_animation', scene, actor),
+  setAnimationSpeed: (scene: number, actor: number, speed: number) =>
+    call<void>('actor.set_animation_speed', scene, actor, speed),
+  setAnimationLoop: (scene: number, actor: number, loop: boolean) =>
+    call<void>('actor.set_animation_loop', scene, actor, loop),
 
   // cameras
   listCameras: (scene: number) => call<CameraInfo[]>('camera.list', scene),
@@ -391,6 +429,18 @@ export const project = {
   save: (metadata?: Record<string, unknown>) => request('project.save', { metadata }),
   importScene: (path: string) => request('project.import', { path }),
   close: () => request('project.close'),
+  actorAnimationGet: (scene: number, actorGuid: string) =>
+    request<AnimationDefault>('project.actor_animation_get', { scene, actor_guid: actorGuid }),
+  actorAnimationSet: (
+    scene: number,
+    actorGuid: string,
+    animation: AnimationDefault,
+  ) =>
+    request<AnimationDefault>('project.actor_animation_set', {
+      scene,
+      actor_guid: actorGuid,
+      ...animation,
+    }),
 }
 
 export interface PlayState {

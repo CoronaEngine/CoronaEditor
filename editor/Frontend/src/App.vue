@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
+import AnimationPanel from './components/AnimationPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
 import CameraPanel from './components/CameraPanel.vue'
 import MaterialPanel from './components/MaterialPanel.vue'
@@ -35,7 +36,7 @@ const mode = ref<ViewMode>(
   storedMode() ?? (window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene'),
 )
 
-type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor'
+type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor' | 'animation'
 const propertyTab = ref<PropertyTab>('camera')
 
 function setMode(next: ViewMode) {
@@ -944,6 +945,12 @@ onMounted(() => {
               data-action="tab-actor"
               @click="propertyTab = 'actor'"
             >Actor</button>
+            <button
+              class="tabs__item"
+              :class="{ 'is-active': propertyTab === 'animation' }"
+              data-action="tab-animation"
+              @click="propertyTab = 'animation'"
+            >动画</button>
           </nav>
           <div class="inspector__body">
             <CameraPanel
@@ -975,6 +982,12 @@ onMounted(() => {
                 @changed="onSceneEdited"
               />
             </template>
+            <AnimationPanel
+              v-else-if="propertyTab === 'animation' && selectedScene !== null"
+              :scene="selectedScene"
+              :actor="selectedActor"
+              @changed="onSceneEdited"
+            />
             <p v-if="selectedScene === null" class="empty">新建或选择一个场景</p>
             <p
               v-else-if="propertyTab === 'actor' && selectedActor === null"
