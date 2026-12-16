@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AnimationPanel from './components/AnimationPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -11,6 +11,8 @@ import StartPage from './components/StartPage.vue'
 import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, play, type ActorSummary, type PlayState, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 import { describeError } from './ui/errors'
+import { createDebouncedRefresh } from './ui/invalidation'
+import { useActorStatusPolling } from './ui/useActorStatusPolling'
 import { assetStateLabel } from './ui/labels'
 import { pruneSelection } from './ui/lists'
 import { actorDescWithBody } from './sceneDesc'
@@ -557,6 +559,10 @@ function refreshActors() {
   })
 }
 
+// scene.changed 的批量失效只覆盖“actor 已创建”，几何资源就绪发生在之后；
+// 列表里还有 queued/loading 时定时重拉，全部进入 ready/failed 后自动停止。
+useActorStatusPolling(selectedScene, actors, refreshActors)
+
 function createScene() {
   withErrors(() => {
     const id = corona.createScene('scene')
@@ -727,20 +733,22 @@ async function refreshPlayState(): Promise<void> {
   }
 }
 
+const debouncedSceneChanged = createDebouncedRefresh(() => {
+  if (playing.value) return
+  withErrors(() => {
+    refreshScenes()
+    refreshActors()
+  })
+})
+
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
   subscribeSelection(applyRemoteSelection)
   void refreshPlayState()
   window.setInterval(refreshPlayState, 500)
-  // 引擎推送的场景变更事件：场景/actor 增删改后自动刷新列表。
-  on('scene.changed', () => {
-    if (playing.value) return
-    withErrors(() => {
-      refreshScenes()
-      refreshActors()
-    })
-  })
+  // 引擎推送的场景变更事件：批量 actor.create 会连续触发多条；这里合并成一次列表刷新。
+  on('scene.changed', () => debouncedSceneChanged.schedule())
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
   window.addEventListener('keydown', onShortcutKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
@@ -763,6 +771,8 @@ onMounted(() => {
   // 右键用于轨道旋转，屏蔽浏览器右键菜单。
   window.addEventListener('contextmenu', (event) => event.preventDefault())
 })
+
+onBeforeUnmount(() => debouncedSceneChanged.cancel())
 </script>
 
 <template>

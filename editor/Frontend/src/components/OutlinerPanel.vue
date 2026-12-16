@@ -3,6 +3,8 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { corona, importModelAndCreateActor, on, pickPath, type ActorSummary, type SceneInfo } from '../corona'
 import { publishSelection, readSelection, subscribeSelection, type Selection } from '../selection'
 import { assetStateLabel } from '../ui/labels'
+import { createDebouncedRefresh } from '../ui/invalidation'
+import { useActorStatusPolling } from '../ui/useActorStatusPolling'
 import { pruneSelection } from '../ui/lists'
 
 const scenes = ref<SceneInfo[]>([])
@@ -49,6 +51,9 @@ function loadActors(): void {
     }
   })
 }
+
+// Geometry readiness does not emit scene.changed; poll while any actor is still loading.
+useActorStatusPolling(selectedScene, actors, loadActors)
 
 function apply(selection: Selection): void {
   syncing = true
@@ -105,15 +110,18 @@ function refresh(): void {
   if (selectedScene.value !== null) loadActors()
 }
 
+const scheduledSceneRefresh = createDebouncedRefresh(refresh)
+
 onMounted(() => {
   apply(readSelection())
   loadScenes()
   if (selectedScene.value !== null) loadActors()
   unsubscribeSelection = subscribeSelection(apply)
-  unsubscribeScene = on('scene.changed', refresh)
+  unsubscribeScene = on('scene.changed', () => scheduledSceneRefresh.schedule())
 })
 
 onBeforeUnmount(() => {
+  scheduledSceneRefresh.cancel()
   unsubscribeSelection?.()
   unsubscribeScene?.()
 })
