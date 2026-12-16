@@ -231,12 +231,10 @@ onMounted(load)
           <option value="path_tracing">path tracing</option>
           <option value="restir">ReSTIR</option>
           <option value="ssat">SSAT</option>
-          <option value="svgf">SVGF</option>
           <option value="progressive_path_tracing">progressive PT</option>
         </select>
         <select class="select" v-model="vision.denoiser">
           <option value="scene">scene</option>
-          <option value="svgf">svgf</option>
           <option value="reblur">ReBLUR</option>
           <option value="relax">ReLAX</option>
         </select>
@@ -271,5 +269,4 @@ onMounted(load)
     </div>
   </div>
 </template>
-
 
