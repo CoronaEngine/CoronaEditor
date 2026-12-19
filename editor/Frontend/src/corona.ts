@@ -195,7 +195,6 @@ function call<T>(method: string, ...args: unknown[]): T {
 
 export const corona = {
   // engine
-  info: () => call<{ version: string; initialized: boolean; should_exit: boolean }>('engine.info'),
   /** Create one native ImGui-docked editor panel (camera/audio/assets/actor/material). */
   createPanel: (kind: string) => call<void>('editor.create_panel', kind),
 

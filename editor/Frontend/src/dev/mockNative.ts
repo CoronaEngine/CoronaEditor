@@ -200,8 +200,6 @@ function seedBlueprints(): void {
 }
 
 const bridge: Record<string, Handler> = {
-  'engine.info': () => ({ version: '0.0.0-mock', initialized: true, should_exit: false }),
-
   'scene.list': () => scenes.map((scene) => ({ ...scene })),
   'scene.create': (name) => {
     const id = scenes.length + 1
