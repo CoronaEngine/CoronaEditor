@@ -84,6 +84,12 @@ const dirty = computed(
     savedSnapshot.value !== null &&
     JSON.stringify(doc.value) !== savedSnapshot.value,
 )
+const needsSave = computed(
+  () => doc.value !== null && (dirty.value || pageStale.value || unmanaged.value),
+)
+const statusLabel = computed(() =>
+  saving.value ? '保存中…' : dirty.value ? '未保存' : needsSave.value ? '待保存' : '已保存',
+)
 
 const canUndo = computed(() => historyTick.value >= 0 && history.canUndo)
 const canRedo = computed(() => historyTick.value >= 0 && history.canRedo)
@@ -297,7 +303,7 @@ function performSave(): Promise<boolean> {
   return (async () => {
     const current = doc.value
     if (!current) return false
-    if (!dirty.value) return true
+    const generation = loadGeneration
     const snapshot = JSON.stringify(current)
     const documentForSave = JSON.parse(snapshot) as UiDocument
     saving.value = true
@@ -315,15 +321,14 @@ function performSave(): Promise<boolean> {
         return saved
       })
       if (result === null) return false
+      if (generation !== loadGeneration) return false
       if (!result.saved) {
         error.value = '保存失败'
         return false
       }
       unmanaged.value = false
       pageStale.value = false
-      if (doc.value && JSON.stringify(doc.value) === snapshot) {
-        savedSnapshot.value = snapshot
-      }
+      savedSnapshot.value = snapshot
       return true
     } catch (reason) {
       error.value = describeError(reason)
@@ -336,7 +341,14 @@ function performSave(): Promise<boolean> {
 
 function saveNow(): Promise<boolean> {
   if (saveInFlight) return saveInFlight
-  saveInFlight = performSave().finally(() => {
+  saveInFlight = (async () => {
+    if (!doc.value) return true
+    let ok = true
+    while (ok && doc.value && needsSave.value) {
+      ok = await performSave()
+    }
+    return ok
+  })().finally(() => {
     saveInFlight = null
   })
   return saveInFlight
@@ -433,7 +445,7 @@ defineExpose({ saveNow })
           type="button"
           class="btn btn--small"
           data-action="save"
-          :disabled="!dirty || saving"
+          :disabled="!needsSave || saving"
           @click="saveNow"
         >保存</button>
         <button
@@ -456,7 +468,7 @@ defineExpose({ saveNow })
           :disabled="!canRedo"
           @click="redo"
         >重做</button>
-        <span class="ui-editor-panel__status">{{ saving ? '保存中…' : dirty ? '未保存' : '已保存' }}</span>
+        <span class="ui-editor-panel__status">{{ statusLabel }}</span>
       </header>
 
       <div v-if="error" class="banner ui-editor-panel__banner">{{ error }}</div>

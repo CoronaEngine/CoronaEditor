@@ -151,6 +151,27 @@ describe('UiCanvas', () => {
     })
   })
 
+  it('suppresses the click that follows a drag or resize gesture', async () => {
+    const { host, select } = mountCanvas({ selectedId: 'w-one' })
+    await flush()
+    const moveable = instances.at(-1)!
+    expect(typeof moveable.handlers.dragStart).toBe('function')
+    moveable.handlers.dragStart?.({})
+    moveable.handlers.drag?.({ left: 120, top: 60 })
+    moveable.handlers.dragEnd?.({})
+    await flush()
+    ;(host.querySelector('.ui-editor-canvas') as HTMLElement).click()
+    expect(select).not.toHaveBeenCalled()
+
+    expect(typeof moveable.handlers.resizeStart).toBe('function')
+    moveable.handlers.resizeStart?.({})
+    moveable.handlers.resize?.({ width: 200, height: 80, drag: { left: 40, top: 30 } })
+    moveable.handlers.resizeEnd?.({})
+    await flush()
+    ;(host.querySelector('.ui-editor-canvas') as HTMLElement).click()
+    expect(select).not.toHaveBeenCalled()
+  })
+
   it('selects a clicked widget and clears on an empty click', async () => {
     const { host, select } = mountCanvas()
     await flush()

@@ -65,9 +65,11 @@ function mountPanel(options: {
     disabled: false,
     onDirty: (value: boolean) => dirtyEvents.push(value),
   })
-  app.mount(host)
+  const instance = app.mount(host) as unknown as {
+    saveNow?: () => Promise<boolean>
+  } | null
   mounted.push(app)
-  return { host, app, dirtyEvents }
+  return { host, app, instance, dirtyEvents }
 }
 
 function click(host: HTMLElement, selector: string): void {
@@ -191,12 +193,16 @@ describe('UiEditorPanel', () => {
     expect(dirtyEvents.at(-1)).toBe(true)
   })
 
-  it('keeps the document dirty when it changes while a save is in flight', async () => {
-    let resolveSave: (value: UiSaveResult) => void = () => {}
-    const pending = new Promise<UiSaveResult>((resolve) => {
-      resolveSave = resolve
+  it('saves again when the document changes while a save is in flight', async () => {
+    let resolveFirst: (value: UiSaveResult) => void = () => {}
+    let resolveSecond: (value: UiSaveResult) => void = () => {}
+    const first = new Promise<UiSaveResult>((resolve) => {
+      resolveFirst = resolve
     })
-    saveMock.mockReturnValueOnce(pending)
+    const second = new Promise<UiSaveResult>((resolve) => {
+      resolveSecond = resolve
+    })
+    saveMock.mockReturnValueOnce(first).mockReturnValueOnce(second)
     const { host, dirtyEvents } = mountPanel()
     await flush()
     click(host, '[data-action="add-box"]')
@@ -207,10 +213,82 @@ describe('UiEditorPanel', () => {
 
     click(host, '[data-action="add-box"]')
     await flush()
-    resolveSave({ saved: true, sha256: 'ok' })
+    resolveFirst({ saved: true, sha256: 'one' })
     await flush()
+    expect(saveMock).toHaveBeenCalledTimes(2)
+    expect((saveMock.mock.calls[1][0] as UiDocument).screens[0].widgets).toHaveLength(2)
     expect(dirtyEvents.at(-1)).toBe(true)
-    expect(host.querySelectorAll('[data-layer-id]')).toHaveLength(2)
+
+    resolveSecond({ saved: true, sha256: 'two' })
+    await flush()
+    expect(dirtyEvents.at(-1)).toBe(false)
+  })
+
+  it('saves the reverted content if the user undoes during a save', async () => {
+    let resolveFirst: (value: UiSaveResult) => void = () => {}
+    let resolveSecond: (value: UiSaveResult) => void = () => {}
+    const first = new Promise<UiSaveResult>((resolve) => {
+      resolveFirst = resolve
+    })
+    const second = new Promise<UiSaveResult>((resolve) => {
+      resolveSecond = resolve
+    })
+    saveMock.mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const { host, dirtyEvents } = mountPanel()
+    await flush()
+    click(host, '[data-action="add-box"]')
+    await flush()
+    click(host, '[data-action="save"]')
+    await flush()
+    click(host, '[data-action="undo"]')
+    await flush()
+
+    resolveFirst({ saved: true, sha256: 'one' })
+    await flush()
+    expect(saveMock).toHaveBeenCalledTimes(2)
+    expect((saveMock.mock.calls[1][0] as UiDocument).screens[0].widgets).toHaveLength(0)
+    expect(dirtyEvents.at(-1)).toBe(true)
+
+    resolveSecond({ saved: true, sha256: 'two' })
+    await flush()
+    expect(dirtyEvents.at(-1)).toBe(false)
+  })
+
+  it('allows saving a clean document whose generated page is stale', async () => {
+    const document = createDefaultDocument()
+    loadMock.mockResolvedValue({
+      ...MISSING_LOAD,
+      document,
+      exists: true,
+      page_stale: true,
+    })
+    const { host } = mountPanel()
+    await flush()
+    const saveButton = host.querySelector('[data-action="save"]') as HTMLButtonElement
+    expect(saveButton.disabled).toBe(false)
+    click(host, '[data-action="save"]')
+    await flush()
+    expect(saveMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows saving a default document over an unmanaged page', async () => {
+    loadMock.mockResolvedValue({ ...MISSING_LOAD, unmanaged: true })
+    const { host } = mountPanel()
+    await flush()
+    const saveButton = host.querySelector('[data-action="save"]') as HTMLButtonElement
+    expect(saveButton.disabled).toBe(false)
+    click(host, '[data-action="save"]')
+    await flush()
+    expect(saveMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not block the project save path when the UI document failed to load', async () => {
+    loadMock.mockRejectedValue(new Error('ui.json is corrupt'))
+    const { host, instance } = mountPanel()
+    await flush()
+    expect(host.textContent).toContain('ui.json is corrupt')
+    await expect(instance?.saveNow?.()).resolves.toBe(true)
+    expect(saveMock).not.toHaveBeenCalled()
   })
 
   it('undoes and redoes edits and clears a vanished selection', async () => {

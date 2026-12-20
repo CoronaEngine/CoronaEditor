@@ -35,6 +35,7 @@ let moveable: Moveable | null = null
 let observer: ResizeObserver | null = null
 let pendingDrag: UiRect | null = null
 let pendingResize: UiRect | null = null
+let suppressClick = false
 
 function px(value: number): string {
   return `${value}px`
@@ -75,6 +76,7 @@ function destroyMoveable(): void {
   moveable = null
   pendingDrag = null
   pendingResize = null
+  suppressClick = false
 }
 
 function setupMoveable(): void {
@@ -102,6 +104,9 @@ function setupMoveable(): void {
     snapGridHeight: 8 * factor,
     bounds: { left: 0, top: 0, right: width * factor, bottom: height * factor },
   })
+  instance.on('dragStart', () => {
+    suppressClick = true
+  })
   instance.on('drag', (event) => {
     target.style.left = px(event.left)
     target.style.top = px(event.top)
@@ -115,6 +120,9 @@ function setupMoveable(): void {
   instance.on('dragEnd', () => {
     if (pendingDrag) emit('rectCommit', { id: widget.id, rect: clampRect(pendingDrag) })
     pendingDrag = null
+  })
+  instance.on('resizeStart', () => {
+    suppressClick = true
   })
   instance.on('resize', (event) => {
     target.style.width = px(event.width)
@@ -140,6 +148,12 @@ function setupMoveable(): void {
   moveable = instance
 }
 
+function onCanvasPointerDown(): void {
+  // A new gesture starts here; only a drag/resize inside it should swallow the
+  // click that the browser dispatches after the gesture.
+  suppressClick = false
+}
+
 function onCanvasClick(event: MouseEvent): void {
   const target = event.target as Element | null
   if (!target) {
@@ -147,6 +161,10 @@ function onCanvasClick(event: MouseEvent): void {
     return
   }
   if (target.closest('.moveable-control-box, .moveable-line, .moveable-control')) return
+  if (suppressClick) {
+    suppressClick = false
+    return
+  }
   const element = target.closest('[data-widget-id]')
   if (element && viewport.value?.contains(element)) {
     emit('select', element.getAttribute('data-widget-id'))
@@ -207,7 +225,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="viewport" class="ui-editor-canvas" @click="onCanvasClick">
+  <div ref="viewport" class="ui-editor-canvas" @pointerdown.capture="onCanvasPointerDown" @click="onCanvasClick">
     <div ref="stage" class="ui-canvas-stage" :style="stageStyle">
       <UiWidgetView
         v-for="widget in screen.widgets"

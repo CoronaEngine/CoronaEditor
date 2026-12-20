@@ -6,6 +6,7 @@ import {
   UI_ACTIONS,
   UI_VISIBLE_WHEN,
   type UiButtonWidget,
+  type UiImageWidget,
   type UiTextWidget,
   type UiWidget,
 } from '../ui-editor/types'
@@ -95,6 +96,24 @@ describe('UiInspector', () => {
     change(opacity, '')
     expect(widget.style.opacity).toBe(0.72)
     expect(opacity.value).toBe('0.72')
+  })
+
+  it('rejects image sources the validator would reject', () => {
+    const image = createWidget('image') as UiImageWidget
+    const { host, changed } = mountInspector(image)
+    const src = field(host, 'src') as HTMLInputElement
+    change(src, 'icon.png')
+    expect(image.src).toBe('')
+    expect(src.value).toBe('')
+    expect(changed).not.toHaveBeenCalled()
+
+    change(src, 'assets/../icon.png')
+    expect(image.src).toBe('')
+    expect(changed).not.toHaveBeenCalled()
+
+    change(src, 'assets/ui/icon.png')
+    expect(image.src).toBe('assets/ui/icon.png')
+    expect(changed).toHaveBeenCalled()
   })
 
   it('edits text, slot binding, font weight, and alignment', () => {

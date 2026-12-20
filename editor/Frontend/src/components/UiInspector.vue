@@ -13,6 +13,7 @@ import {
   type UiVisibleWhen,
   type UiWidget,
 } from '../ui-editor/types'
+import { isValidImageSrc } from '../ui-editor/validation'
 
 const props = defineProps<{
   document: UiDocument
@@ -183,7 +184,12 @@ function onBindSlot(event: Event): void {
 function onSrc(event: Event): void {
   const widget = props.widget
   if (!widget || widget.type !== 'image') return
-  widget.src = (event.target as HTMLInputElement).value
+  const input = event.target as HTMLInputElement
+  if (!isValidImageSrc(input.value)) {
+    input.value = widget.src
+    return
+  }
+  widget.src = input.value
   emit('changed')
 }
 
