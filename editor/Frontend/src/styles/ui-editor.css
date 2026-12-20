@@ -1,0 +1,73 @@
+/*
+ * Game UI editor canvas and widget approximation. The generated game page
+ * carries its own copy of the widget base rules; this file keeps the editor
+ * canvas visually in step with it.
+ */
+.ui-editor-canvas {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--c-sunken);
+}
+
+.ui-canvas-stage {
+  position: relative;
+  flex: none;
+  background: #1c2128;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ui-canvas-stage .corona-widget {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.ui-canvas-stage .corona-text {
+  white-space: pre-wrap;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.ui-canvas-stage .corona-image {
+  display: block;
+}
+
+.ui-canvas-stage .corona-image > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ui-canvas-stage .corona-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 0;
+  font-family: inherit;
+  line-height: 1.2;
+  cursor: default;
+  text-align: center;
+}
+
+.ui-image-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px dashed rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+}
