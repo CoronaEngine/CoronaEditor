@@ -8,6 +8,7 @@ import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
+import UiEditorPanel from './components/UiEditorPanel.vue'
 import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, play, type ActorSummary, type PlayState, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 import { describeError } from './ui/errors'
@@ -23,12 +24,12 @@ const BlueprintPanel = defineAsyncComponent(() => import('./components/Blueprint
 // ---- 模式切换 -------------------------------------------------------------
 // 模式只存在内存/会话里：写 URL hash 会触发 CEF 的同文档导航，
 // 叠加整页换层会让引擎丢掉场景图层（实测蓝图↔场景往返后视口变黑）。
-type ViewMode = 'scene' | 'blueprint'
+type ViewMode = 'scene' | 'blueprint' | 'ui'
 
 function storedMode(): ViewMode | null {
   try {
     const value = sessionStorage.getItem('corona.mode')
-    return value === 'scene' || value === 'blueprint' ? value : null
+    return value === 'scene' || value === 'blueprint' || value === 'ui' ? value : null
   } catch {
     return null
   }
@@ -63,6 +64,9 @@ const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
 const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
 const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
+const uiPanel = ref<{ saveNow: () => Promise<boolean> } | null>(null)
+const uiDirty = ref(false)
+const projectEpoch = ref(0)
 const projectOpen = ref(false)
 const playing = ref(false)
 const playBusy = ref(false)
@@ -75,7 +79,7 @@ let actorGuidBeforePlay: string | null = null
 let propertyTabBeforePlay: PropertyTab = 'camera'
 const sceneDirty = ref(false)
 const blueprintDirty = ref(false)
-const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value)
+const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value || uiDirty.value)
 let lastSceneEdit = 0
 let autoSaveBusy = false
 const AUTOSAVE_IDLE_MS = 4000
@@ -403,6 +407,7 @@ function refreshScenes() {
 // `isProject` 为 false 表示这是外部场景导入：场景能编辑，但没有项目可写盘，不能开自动保存。
 function onProjectOpened(scene: number, isProject = true) {
   projectOpen.value = isProject
+  projectEpoch.value += 1
   sceneDirty.value = false
   lastSceneEdit = 0
   refreshScenes()
@@ -435,6 +440,7 @@ function onProjectClosed(): void {
   refreshScenes()
   projectOpen.value = false
   sceneDirty.value = false
+  uiDirty.value = false
   lastSceneEdit = 0
 }
 
@@ -446,6 +452,11 @@ async function saveCurrent(): Promise<void> {
   if (mode.value === 'blueprint') {
     const saved = await blueprintPanel.value?.saveNow()
     if (saved) onStatus({ tone: 'success', text: '蓝图已保存' })
+    return
+  }
+  if (mode.value === 'ui') {
+    const saved = await uiPanel.value?.saveNow()
+    if (saved) onStatus({ tone: 'success', text: '界面已保存' })
     return
   }
   if (!projectOpen.value) {
@@ -463,6 +474,10 @@ async function saveAll(): Promise<boolean> {
   if (mode.value === 'blueprint') {
     const saved = await blueprintPanel.value?.saveNow()
     if (!saved) return false
+  }
+  if (projectOpen.value) {
+    const uiSaved = await uiPanel.value?.saveNow()
+    if (uiSaved === false) return false
   }
   if (!projectOpen.value) {
     onStatus({ tone: 'info', text: '没有打开的工程' })
@@ -756,7 +771,7 @@ onMounted(() => {
   window.addEventListener('blur', () => pressed.clear())
   window.setInterval(runAutoSave, AUTOSAVE_TICK_MS)
   window.addEventListener('beforeunload', (event) => {
-    if (!sceneDirty.value && !blueprintDirty.value) return
+    if (!sceneDirty.value && !blueprintDirty.value && !uiDirty.value) return
     event.preventDefault()
     event.returnValue = ''
   })
@@ -799,7 +814,7 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
       <button
         class="topbar__saveall"
         :disabled="!projectOpen || playing"
-        title="保存工程和蓝图（Ctrl+Shift+S）"
+        title="保存工程、蓝图和界面（Ctrl+Shift+S）"
         @click="saveAll"
       >保存全部</button>
       <button
@@ -829,6 +844,12 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
           :disabled="playing"
           @click="setMode('blueprint')"
         >蓝图</button>
+        <button
+          :class="{ 'is-active': mode === 'ui' }"
+          data-action="mode-ui"
+          :disabled="playing || !projectOpen"
+          @click="setMode('ui')"
+        >界面</button>
       </nav>
       <span class="topbar__scene">{{ selectedSceneName }}</span>
       <div v-if="nativePanelsAvailable" class="topbar__menu-wrap">
@@ -1009,6 +1030,15 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
     </div>
 
     <BlueprintPanel v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="selectedScene" @dirty="blueprintDirty = $event" />
+    <UiEditorPanel
+      ref="uiPanel"
+      v-show="mode === 'ui'"
+      :project-open="projectOpen"
+      :project-epoch="projectEpoch"
+      :active="mode === 'ui' && !playing"
+      :disabled="playing"
+      @dirty="uiDirty = $event"
+    />
     </div>
 
     <footer class="statusbar">
