@@ -98,6 +98,18 @@ describe('UiInspector', () => {
     expect(opacity.value).toBe('0.72')
   })
 
+  it('preserves the alpha channel when the color picker changes a color', () => {
+    const widget = createWidget('box')
+    widget.style.background = '#11223380'
+    const { host, changed } = mountInspector(widget)
+    const picker = host.querySelector('input[type="color"]') as HTMLInputElement
+    expect(picker).not.toBeNull()
+    picker.value = '#ff0000'
+    picker.dispatchEvent(new Event('change'))
+    expect(widget.style.background).toBe('#ff000080')
+    expect(changed).toHaveBeenCalled()
+  })
+
   it('rejects image sources the validator would reject', () => {
     const image = createWidget('image') as UiImageWidget
     const { host, changed } = mountInspector(image)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assetStateLabel } from './labels'
+import { assetStateLabel, viewModeLabel } from './labels'
 
 describe('assetStateLabel', () => {
   it('maps the four engine states to Chinese', () => {
@@ -11,5 +11,13 @@ describe('assetStateLabel', () => {
 
   it('falls back to the raw value', () => {
     expect(assetStateLabel('weird')).toBe('weird')
+  })
+})
+
+describe('viewModeLabel', () => {
+  it('maps scene, blueprint, and UI modes to Chinese', () => {
+    expect(viewModeLabel('scene')).toBe('场景')
+    expect(viewModeLabel('blueprint')).toBe('蓝图')
+    expect(viewModeLabel('ui')).toBe('界面')
   })
 })

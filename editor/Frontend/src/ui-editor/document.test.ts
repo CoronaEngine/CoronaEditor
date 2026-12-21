@@ -8,6 +8,7 @@ import {
   findWidget,
   moveWidgetLayer,
   removeWidget,
+  widgetLimitMessage,
 } from './document'
 import type { UiButtonWidget, UiTextWidget } from './types'
 
@@ -116,5 +117,40 @@ describe('UI document operations', () => {
     expect(removeWidget(screen, widget.id)).toBe(widget)
     expect(screen.widgets).toEqual([])
     expect(removeWidget(screen, widget.id)).toBeNull()
+  })
+
+  it('reports the per-screen widget limit', () => {
+    const document = createDefaultDocument()
+    const screen = document.screens[0]
+    screen.widgets = Array.from({ length: 200 }, (_, index) => {
+      const widget = createWidget('box')
+      widget.id = `w-${index}`
+      return widget
+    })
+    expect(widgetLimitMessage(document, screen)).toBe('每个界面最多 200 个控件')
+  })
+
+  it('reports the total widget limit for a screen that is not full', () => {
+    const document = createDefaultDocument()
+    document.screens = []
+    for (let screenIndex = 0; screenIndex < 5; screenIndex += 1) {
+      const screen = createScreen(`screen-${screenIndex}`)
+      screen.id = `s-${screenIndex}`
+      screen.widgets = Array.from({ length: 199 }, (_, index) => {
+        const widget = createWidget('box')
+        widget.id = `w-${screenIndex}-${index}`
+        return widget
+      })
+      document.screens.push(screen)
+    }
+    const target = createScreen('target')
+    target.id = 's-target'
+    target.widgets = Array.from({ length: 5 }, (_, index) => {
+      const widget = createWidget('box')
+      widget.id = `w-target-${index}`
+      return widget
+    })
+    document.screens.push(target)
+    expect(widgetLimitMessage(document, target)).toBe('总共最多 1000 个控件')
   })
 })

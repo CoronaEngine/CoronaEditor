@@ -11,6 +11,18 @@ import {
   type UiWidgetType,
 } from './types'
 
+export const MAX_WIDGETS_PER_SCREEN = 200
+export const MAX_WIDGETS_TOTAL = 1000
+
+export function widgetLimitMessage(document: UiDocument, screen: UiScreen): string | null {
+  if (screen.widgets.length >= MAX_WIDGETS_PER_SCREEN) {
+    return '每个界面最多 200 个控件'
+  }
+  const total = document.screens.reduce((count, item) => count + item.widgets.length, 0)
+  if (total >= MAX_WIDGETS_TOTAL) return '总共最多 1000 个控件'
+  return null
+}
+
 export function createScreen(name = '界面'): UiScreen {
   return {
     id: createId('s'),

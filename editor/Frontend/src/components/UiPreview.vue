@@ -4,7 +4,9 @@ import { describeError } from '../ui/errors'
 import { renderUi } from '../ui-editor/storage'
 import type { UiDocument } from '../ui-editor/types'
 
-const props = defineProps<{ document: UiDocument }>()
+const props = withDefaults(defineProps<{ document: UiDocument; active?: boolean }>(), {
+  active: true,
+})
 const emit = defineEmits<{ (event: 'close'): void }>()
 
 type PreviewState = 'playing' | 'won' | 'lost'
@@ -32,13 +34,20 @@ const slotNames = computed(() => Object.keys(slots.value))
 
 let renderTimer: number | null = null
 let generation = 0
+let listening = false
 
 function syncSlots(): void {
-  const next = { ...slots.value }
+  const next: Record<string, string> = {}
+  const seen = new Set<string>()
   for (const screen of props.document.screens) {
     for (const widget of screen.widgets) {
-      if (widget.type === 'text' && widget.bindSlot && !(widget.bindSlot in next)) {
-        next[widget.bindSlot] = widget.text
+      if (widget.type === 'text' && widget.bindSlot && !seen.has(widget.bindSlot)) {
+        seen.add(widget.bindSlot)
+        next[widget.bindSlot] = Object.prototype.hasOwnProperty.call(
+          slots.value, widget.bindSlot,
+        )
+          ? slots.value[widget.bindSlot]
+          : widget.text
       }
     }
   }
@@ -116,6 +125,22 @@ function onKeyDown(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
 }
 
+function syncListeners(): void {
+  if (props.active && !listening) {
+    window.addEventListener('message', onMessage)
+    window.addEventListener('keydown', onKeyDown)
+    listening = true
+    return
+  }
+  if (!props.active && listening) {
+    window.removeEventListener('message', onMessage)
+    window.removeEventListener('keydown', onKeyDown)
+    listening = false
+  }
+}
+
+watch(() => props.active, syncListeners, { immediate: true })
+
 watch(
   () => props.document,
   () => {
@@ -126,8 +151,6 @@ watch(
 )
 
 onMounted(() => {
-  window.addEventListener('message', onMessage)
-  window.addEventListener('keydown', onKeyDown)
   void render()
 })
 
@@ -135,6 +158,7 @@ onBeforeUnmount(() => {
   if (renderTimer !== null) window.clearTimeout(renderTimer)
   renderTimer = null
   generation += 1
+  listening = false
   window.removeEventListener('message', onMessage)
   window.removeEventListener('keydown', onKeyDown)
 })

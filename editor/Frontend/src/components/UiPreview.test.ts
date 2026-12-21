@@ -1,4 +1,4 @@
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, h, nextTick, reactive, ref, type App } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 vi.mock('../ui-editor/storage', () => ({ renderUi: vi.fn() }))
@@ -28,18 +28,24 @@ function makeDocument() {
   return uiDocument
 }
 
-function mountPreview() {
-  const uiDocument = makeDocument()
+function mountPreview(initialActive = true) {
+  const uiDocument = reactive(makeDocument())
   const host = globalThis.document.createElement('div')
   globalThis.document.body.appendChild(host)
   const close = vi.fn()
-  const app = createApp(UiPreview, {
-    document: uiDocument,
-    onClose: close,
+  const active = ref(initialActive)
+  const app = createApp({
+    setup() {
+      return () => h(UiPreview, {
+        document: uiDocument,
+        active: active.value,
+        onClose: close,
+      })
+    },
   })
   app.mount(host)
   mounted.push(app)
-  return { app, host, document: uiDocument, close }
+  return { app, host, document: uiDocument, close, active }
 }
 
 beforeEach(() => {
@@ -82,6 +88,17 @@ describe('UiPreview', () => {
     }, '*')
   })
 
+  it('drops preview slot inputs when the binding disappears', async () => {
+    const { host, document } = mountPreview()
+    await flush()
+    expect(host.querySelector('[data-preview-slot="目标"]')).not.toBeNull()
+    const text = document.screens[0].widgets[0] as UiTextWidget
+    delete text.bindSlot
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    await flush()
+    expect(host.querySelector('[data-preview-slot="目标"]')).toBeNull()
+  })
+
   it('updates the toolbar from preview state messages without reposting', async () => {
     const { host } = mountPreview()
     await flush()
@@ -98,6 +115,30 @@ describe('UiPreview', () => {
     expect((host.querySelector('[data-preview="ui"]') as HTMLInputElement).checked).toBe(true)
     expect((host.querySelector('[data-preview="state"]') as HTMLSelectElement).value).toBe('won')
     expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it('ignores preview events while inactive and resumes when active', async () => {
+    const { host, close, active } = mountPreview(false)
+    await flush()
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'corona-ui-preview-info', ui: true, state: 'won' },
+    }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect((host.querySelector('[data-preview="ui"]') as HTMLInputElement).checked).toBe(false)
+    expect((host.querySelector('[data-preview="state"]') as HTMLSelectElement).value).toBe('playing')
+    expect(close).not.toHaveBeenCalled()
+
+    active.value = true
+    await flush()
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'corona-ui-preview-info', ui: true, state: 'won' },
+    }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect((host.querySelector('[data-preview="ui"]') as HTMLInputElement).checked).toBe(true)
+    expect((host.querySelector('[data-preview="state"]') as HTMLSelectElement).value).toBe('won')
+    expect(close).toHaveBeenCalledTimes(1)
   })
 
   it('posts updated toolbar state when the user changes it', async () => {

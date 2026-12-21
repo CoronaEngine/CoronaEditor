@@ -14,7 +14,7 @@ import { publishSelection, subscribeSelection, type Selection } from './selectio
 import { describeError } from './ui/errors'
 import { createDebouncedRefresh } from './ui/invalidation'
 import { useActorStatusPolling } from './ui/useActorStatusPolling'
-import { assetStateLabel } from './ui/labels'
+import { assetStateLabel, viewModeLabel, type ViewMode } from './ui/labels'
 import { pruneSelection } from './ui/lists'
 import { actorDescWithBody } from './sceneDesc'
 
@@ -24,8 +24,6 @@ const BlueprintPanel = defineAsyncComponent(() => import('./components/Blueprint
 // ---- 模式切换 -------------------------------------------------------------
 // 模式只存在内存/会话里：写 URL hash 会触发 CEF 的同文档导航，
 // 叠加整页换层会让引擎丢掉场景图层（实测蓝图↔场景往返后视口变黑）。
-type ViewMode = 'scene' | 'blueprint' | 'ui'
-
 function storedMode(): ViewMode | null {
   try {
     const value = sessionStorage.getItem('corona.mode')
@@ -1052,7 +1050,7 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
       >{{ statusText }}</span>
       <span class="statusbar__spacer"></span>
       <span class="statusbar__hint">右键转头 · WASD/QE 移动 · 滚轮推拉 · 双击聚焦</span>
-      <span>{{ mode === 'scene' ? '场景' : '蓝图' }}</span>
+      <span>{{ viewModeLabel(mode) }}</span>
     </footer>
   </div>
 </template>

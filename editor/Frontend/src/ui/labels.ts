@@ -9,3 +9,15 @@ const ASSET_STATE_LABELS: Record<string, string> = {
 export function assetStateLabel(state: string): string {
   return ASSET_STATE_LABELS[state] ?? state
 }
+
+export type ViewMode = 'scene' | 'blueprint' | 'ui'
+
+const VIEW_MODE_LABELS: Record<ViewMode, string> = {
+  scene: '场景',
+  blueprint: '蓝图',
+  ui: '界面',
+}
+
+export function viewModeLabel(mode: ViewMode): string {
+  return VIEW_MODE_LABELS[mode]
+}

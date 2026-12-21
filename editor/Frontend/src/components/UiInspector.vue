@@ -145,7 +145,12 @@ function onColorPicker(key: string, event: Event): void {
   if (!widget) return
   const value = (event.target as HTMLInputElement).value
   if (!COLOR_RE.test(value)) return
-  ;(widget.style as unknown as Record<string, string>)[key] = value
+  const style = widget.style as unknown as Record<string, string>
+  const previous = style[key] ?? ''
+  const previousHasAlpha = /^#[0-9a-fA-F]{8}$/.test(previous)
+  style[key] = previousHasAlpha && /^#[0-9a-fA-F]{6}$/.test(value)
+    ? `${value}${previous.slice(7)}`
+    : value
   emit('changed')
 }
 

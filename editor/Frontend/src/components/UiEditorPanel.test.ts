@@ -291,6 +291,26 @@ describe('UiEditorPanel', () => {
     expect(saveMock).not.toHaveBeenCalled()
   })
 
+  it('refuses to duplicate a widget past the per-screen limit', async () => {
+    const document = createDefaultDocument()
+    const screen = document.screens[0]
+    screen.widgets = Array.from({ length: 200 }, (_, index) => {
+      const widget = createWidget('box')
+      widget.id = `w-${index}`
+      widget.name = `w-${index}`
+      return widget
+    })
+    loadMock.mockResolvedValue({ ...MISSING_LOAD, document, exists: true })
+    const { host } = mountPanel()
+    await flush()
+    click(host, '[data-layer-id="w-0"]')
+    await flush()
+    click(host, '[data-action="duplicate"]')
+    await flush()
+    expect(host.querySelectorAll('[data-layer-id]')).toHaveLength(200)
+    expect(host.querySelector('.ui-editor-panel__banner')?.textContent).toContain('200')
+  })
+
   it('undoes and redoes edits and clears a vanished selection', async () => {
     const { host } = mountPanel()
     await flush()

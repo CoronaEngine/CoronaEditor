@@ -14,6 +14,7 @@ import {
   findWidget,
   moveWidgetLayer,
   removeWidget,
+  widgetLimitMessage,
 } from '../ui-editor/document'
 import { loadUi, saveUi } from '../ui-editor/storage'
 import type {
@@ -186,8 +187,9 @@ function addWidget(type: UiWidgetType): void {
   const current = doc.value
   const screen = activeScreen.value
   if (!current || !screen) return
-  if (screen.widgets.length >= 200) {
-    error.value = '每个界面最多 200 个控件'
+  const limit = widgetLimitMessage(current, screen)
+  if (limit) {
+    error.value = limit
     return
   }
   const widget = createWidget(type)
@@ -209,8 +211,14 @@ function removeSelected(): void {
 }
 
 function duplicateSelected(): void {
+  const current = doc.value
   const screen = activeScreen.value
-  if (!screen || selectedWidgetId.value === null) return
+  if (!current || !screen || selectedWidgetId.value === null) return
+  const limit = widgetLimitMessage(current, screen)
+  if (limit) {
+    error.value = limit
+    return
+  }
   const copy = duplicateWidget(screen, selectedWidgetId.value)
   if (!copy) return
   selectedWidgetId.value = copy.id
@@ -564,7 +572,7 @@ defineExpose({ saveNow })
         </aside>
       </div>
 
-      <UiPreview v-if="previewOpen" :document="doc" @close="previewOpen = false" />
+      <UiPreview v-if="previewOpen" :document="doc" :active="active" @close="previewOpen = false" />
     </template>
 
     <div v-else class="ui-editor-panel__empty">
