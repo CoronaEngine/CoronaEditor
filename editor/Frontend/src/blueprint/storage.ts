@@ -1,11 +1,9 @@
 /**
  * Blueprint documents live in the project or, without one, in the page.
  *
- * The engine stores documents through the generic request/response channel
- * (`editor.signal` / `editor.results`, wrapped by `request` in corona.ts); this module
- * never names a native function. Without a host, or when the current scene is not part of
- * the open project, it falls back to localStorage so a plain browser keeps working.
+ * Editor documents use the same Python RPC client as project operations.
  */
+import { hasEditorRpc } from '../editorRpc'
 import { request as hostRequest } from '../corona'
 import { sanitizeDocument, sanitizeSummary } from './documents'
 import { createId } from './ids'
@@ -65,14 +63,8 @@ function safeLocalStorage(): Storage | null {
   }
 }
 
-/** The signal channel is usable only when both halves of the mailbox are installed. */
 function hostRequestOrNull(): RequestFn | null {
-  const native = (globalThis as unknown as { coronaNative?: Record<string, unknown> })
-    .coronaNative
-  if (!native) return null
-  if (typeof native['editor.signal'] !== 'function') return null
-  if (typeof native['editor.results'] !== 'function') return null
-  return hostRequest
+  return hasEditorRpc() ? hostRequest : null
 }
 
 export class BlueprintStore {

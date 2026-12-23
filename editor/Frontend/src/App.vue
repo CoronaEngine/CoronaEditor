@@ -377,18 +377,30 @@ function tickMovement(now: number) {
 }
 
 
-function withErrors(action: () => void) {
+async function withErrors(action: () => void | Promise<void>) {
   try {
     error.value = null
-    action()
+    await action()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
-function refreshScenes() {
+let sceneRevision = 0
+let actorRevision = 0
+
+async function refreshScenes() {
   if (!started.value) return
-  scenes.value = corona.listScenes()
+  const revision = ++sceneRevision
+  let rows: SceneInfo[]
+  try {
+    rows = await corona.listScenes()
+  } catch (reason) {
+    if (revision === sceneRevision) error.value = describeError(reason)
+    return
+  }
+  if (revision !== sceneRevision) return
+  scenes.value = rows
   // A scene created or destroyed outside the UI (for example through MCP) may not be the one the
   // panel still points at; drop a dead selection instead of keeping stale actor ids.
   if (selectedScene.value !== null && !scenes.value.some((scene) => scene.id === selectedScene.value)) {
@@ -559,14 +571,19 @@ function selectScene(id: number) {
     propertyTab.value = 'camera'
     ensureCamera(id)
     syncViewFromCamera(id)
-    actors.value = corona.listActors(id)
+    actors.value = []
+    void refreshActors()
   })
 }
 
-function refreshActors() {
-  if (selectedScene.value === null) return
-  withErrors(() => {
-    actors.value = corona.listActors(selectedScene.value as number)
+async function refreshActors() {
+  const scene = selectedScene.value
+  if (scene === null) return
+  const revision = ++actorRevision
+  await withErrors(async () => {
+    const rows = await corona.listActors(scene)
+    if (revision !== actorRevision || selectedScene.value !== scene) return
+    actors.value = rows
     // Actor 可能在引擎侧被删掉：列表里没有的选中项必须作废，否则后面的写入会打到死 id。
     selectedActor.value = pruneSelection(actors.value, selectedActor.value)
   })
@@ -577,8 +594,8 @@ function refreshActors() {
 useActorStatusPolling(selectedScene, actors, refreshActors)
 
 function createScene() {
-  withErrors(() => {
-    const id = corona.createScene('scene')
+  withErrors(async () => {
+    const id = await corona.createScene('scene')
     refreshScenes()
     selectScene(id)
     markSceneDirty()
@@ -587,15 +604,18 @@ function createScene() {
 
 function createActor() {
   if (selectedScene.value === null) return
-  withErrors(() => {
-    const id = corona.createActor(
-      selectedScene.value as number,
+  const scene = selectedScene.value
+  withErrors(async () => {
+    const id = await corona.createActor(
+      scene,
       actorDescWithBody({
         name: 'actor',
         transform: { position: [0, 0, 0] },
       }),
     )
-    refreshActors()
+    if (selectedScene.value !== scene) return
+    await refreshActors()
+    if (selectedScene.value !== scene) return
     selectedActor.value = id
     propertyTab.value = 'actor'
     markSceneDirty()
@@ -622,8 +642,12 @@ async function importActorFile(): Promise<void> {
   importingActor.value = true
   try {
     error.value = null
-    const id = await importModelAndCreateActor(selectedScene.value, chosen)
-    refreshActors()
+    const scene = selectedScene.value
+    if (scene === null) return
+    const id = await importModelAndCreateActor(scene, chosen)
+    if (selectedScene.value !== scene) return
+    await refreshActors()
+    if (selectedScene.value !== scene) return
     selectedActor.value = id
     propertyTab.value = 'actor'
     markSceneDirty()
@@ -644,14 +668,14 @@ function capturePlaySelection(): void {
   propertyTabBeforePlay = propertyTab.value
 }
 
-function restorePlaySelection(): void {
-  withErrors(refreshScenes)
+async function restorePlaySelection() {
+  await refreshScenes()
   if (sceneNameBeforePlay) {
     const scene = scenes.value.find((item) => item.name === sceneNameBeforePlay)
     if (scene) selectScene(scene.id)
   }
   if (selectedScene.value === null) return
-  refreshActors()
+  await refreshActors()
   if (!actorGuidBeforePlay) return
   const actor = actors.value.find((item) => item.guid === actorGuidBeforePlay)
   if (actor) {

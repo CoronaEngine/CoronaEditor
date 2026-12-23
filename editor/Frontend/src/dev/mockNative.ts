@@ -40,6 +40,7 @@ interface MockMaterial {
 }
 
 interface MockActor {
+  scene?: number
   id: number
   guid: string
   name: string
@@ -118,7 +119,6 @@ let nextCameraId = 2
 let nextModelId = 1
 let nextSoundId = 1
 let nextShotId = 1
-let nextSignalId = 1
 let projectName = ''
 
 const cameraMap = new Map<number, MockCamera>()
@@ -132,7 +132,6 @@ cameraMap.set(1, {
 
 const sounds = new Set<number>()
 const shotStates = new Map<number, { done: boolean; ok: boolean; status: string; path: string }>()
-const signalResults: Array<{ id: number; ok: boolean; json: string }> = []
 
 interface MockBlueprint {
   id: string
@@ -200,75 +199,20 @@ function seedBlueprints(): void {
 }
 
 const bridge: Record<string, Handler> = {
-  'engine.info': () => ({ version: '0.0.0-mock', initialized: true, should_exit: false }),
 
-  'scene.list': () => scenes.map((scene) => ({ ...scene })),
-  'scene.create': (name) => {
-    const id = scenes.length + 1
-    scenes.push({ id, name: String(name), enabled: true, simulation: false })
-    return id
-  },
-  'scene.destroy': (id) => {
-    const index = scenes.findIndex((scene) => scene.id === id)
-    if (index >= 0) scenes.splice(index, 1)
-  },
-  'scene.info': (id) => {
-    const list = [...actorMap.values()]
-    return {
-      ...(scenes.find((scene) => scene.id === id) ?? scenes[0]),
-      assets: {
-        ready: list.filter((item) => item.asset === 'ready').length,
-        loading: list.filter((item) => item.asset === 'loading').length,
-        failed: list.filter((item) => item.asset === 'failed').length,
-      },
-      actors: list.length,
-      cameras: cameraMap.size,
-    }
-  },
-  'scene.set_enabled': () => undefined,
-
-  'actor.list': () => [...actorMap.values()].map(summary),
-  'actor.create': (_scene, desc) => {
-    const value = (desc ?? {}) as { name?: string; transform?: Partial<MockTransform> }
-    const id = nextActorId++
-    const created = actor(id, value.name ?? `actor ${id}`, 'ready', [0, 0, 0])
-    if (value.transform?.position) created.transform.position = [...value.transform.position] as Vec3
-    actorMap.set(id, created)
-    return id
-  },
-  'actor.destroy': (_scene, id) => {
-    actorMap.delete(Number(id))
-  },
   'actor.info': (_scene, id) => {
     const item = actorMap.get(Number(id))
     if (!item) throw new Error(`actor ${String(id)} not found`)
     return { ...summary(item), bounds: item.bounds, materials: item.materials }
   },
-  'actor.set_transform': (_scene, id, value) => {
-    const item = actorMap.get(Number(id))
-    if (!item) return
-    const next = value as Partial<MockTransform>
-    if (next.position) item.transform.position = [...next.position] as Vec3
-    if (next.rotation) item.transform.rotation = { ...item.transform.rotation, ...next.rotation }
-    if (next.scale) item.transform.scale = [...next.scale] as Vec3
-  },
-  'actor.set_visible': (_scene, id, visible) => {
-    const item = actorMap.get(Number(id))
-    if (item) item.visible = Boolean(visible)
-  },
-  'actor.set_name': (_scene, id, name) => {
-    const item = actorMap.get(Number(id))
-    if (item) item.name = String(name)
-  },
   'actor.set_materials': (_scene, id, materials) => {
     const item = actorMap.get(Number(id))
     if (item) item.materials = (materials as MockMaterial[]) ?? []
   },
-  'actor.mechanics': (_scene, id) => actorMap.get(Number(id))?.mechanics ?? mechanics(),
-  'actor.set_mechanics': (_scene, id, value) => {
-    const item = actorMap.get(Number(id))
-    if (item) item.mechanics = value as MockMechanics
-  },
+}
+
+
+const mockActions: Record<string, Handler> = {
   'actor.set_foot_plant': (_scene, id, bone) => {
     const item = actorMap.get(Number(id))
     if (item) item.footBone = String(bone)
@@ -289,6 +233,8 @@ const bridge: Record<string, Handler> = {
     rotation: [0, 0, 0],
   }),
 
+}
+Object.assign(bridge, {
   'camera.list': () => [...cameraMap.values()].map(cameraInfo),
   'camera.create': (_scene, desc) => {
     const value = (desc ?? {}) as {
@@ -331,6 +277,8 @@ const bridge: Record<string, Handler> = {
     if (item) item.vision = { ...item.vision, ...(settings as Partial<MockCamera['vision']>) }
   },
 
+} satisfies Record<string, Handler>)
+Object.assign(mockActions, {
   'scene.play_sound': () => {
     const id = nextSoundId++
     sounds.add(id)
@@ -341,6 +289,8 @@ const bridge: Record<string, Handler> = {
   },
   'scene.sound_count': () => sounds.size,
 
+} satisfies Record<string, Handler>)
+Object.assign(bridge, {
   'scene.request_screenshot': (_scene, desc) => {
     const id = nextShotId++
     const value = (desc ?? {}) as { path?: string }
@@ -361,79 +311,127 @@ const bridge: Record<string, Handler> = {
   'editor.pick_path': () => {
     window.setTimeout(() => emit('editor.path', { path: null }), 0)
   },
-  'editor.signal': (name, raw) => {
-    const id = nextSignalId++
-    const payload = raw ? (JSON.parse(String(raw)) as Record<string, unknown>) : {}
-    let data: unknown = {}
+} satisfies Record<string, Handler>)
+
+let nextSceneId = 2
+interface PreviewCall {
+  op: string
+  name: string
+  target?: { scene: number; actor?: number }
+  args?: unknown[]
+  kwargs?: { desc?: { name?: string; transform?: Partial<MockTransform> } }
+  value?: unknown
+  calls?: PreviewCall[]
+}
+
+function mockReflection(call: PreviewCall): unknown {
+  const { op, name, target, value, args = [] } = call
+  if (op === 'batch') return call.calls?.map(mockReflection)
+  if (name === 'engine.scenes') return scenes.map(({ simulation, ...s }) => ({ ...s, simulation_enabled: simulation }))
+  if (name === 'engine.create_scene') {
+    const id = nextSceneId++
+    scenes.push({ id, name: String(args[0]), enabled: true, simulation: false })
+    return { id }
+  }
+  if (!target) return mockActions[name](...args)
+  const scene = scenes.find(s => s.id === target.scene)
+  if (!scene) throw new Error('Unknown scene')
+  const actors = [...actorMap.values()].filter(a => (a.scene ?? 1) === scene.id)
+  if (target.actor === undefined) {
     switch (name) {
-      case 'project.create':
-      case 'project.open':
-        projectName = String(payload.dir_stem ?? payload.path ?? 'MyProject')
-        data = { scene: 1, name: projectName, project_path: `CoronaProjects/${projectName}` }
-        break
-      case 'project.save':
-        data = { name: projectName }
-        break
-      case 'project.import':
-        data = { scene: 1, name: 'Imported', diagnostics: [] }
-        break
-      case 'project.current':
-        data = projectName ? { name: projectName, scene: 1 } : null
-        break
-      case 'project.recent':
-        data = []
-        break
-      case 'project.close':
-        projectName = ''
-        data = {}
-        break
-      case 'blueprint.list':
-        data = {
-          scene_id: 'mock',
-          documents: [...blueprints.values()].map(({ id, name, updated_at }) => ({ id, name, updated_at })),
-        }
-        break
-      case 'blueprint.get': {
-        const found = blueprints.get(String(payload.id ?? ''))
-        data = found ? { ...found, source: '', source_stale: false } : null
-        break
+      case 'actors': return actors.map(a => ({ ...summary(a), asset_state: a.asset, has_body: true }))
+      case 'enabled': scene.enabled = Boolean(value); return
+      case 'destroy':
+        actors.forEach(a => actorMap.delete(a.id))
+        scenes.splice(scenes.indexOf(scene), 1)
+        return
+      case 'create_actor': {
+        const desc = call.kwargs?.desc
+        const id = nextActorId++
+        const item = actor(id, desc?.name ?? `actor ${id}`, 'ready', [0, 0, 0])
+        item.scene = scene.id
+        Object.assign(item.transform, desc?.transform)
+        actorMap.set(id, item)
+        return { id }
       }
-      case 'blueprint.save': {
-        const id = String(payload.id ?? `bp-mock-${blueprints.size + 1}-000000`)
-        const record: MockBlueprint = {
-          id,
-          name: String(payload.name ?? '蓝图'),
-          updated_at: Date.now(),
-          graph: payload.graph ?? { version: 1, nodes: [], edges: [] },
-          variables: Array.isArray(payload.variables) ? payload.variables : [],
-        }
-        blueprints.set(id, record)
-        data = { id, updated_at: record.updated_at, source_stale: false }
-        break
-      }
-      case 'blueprint.delete':
-        data = { deleted: blueprints.delete(String(payload.id ?? '')) }
-        break
-      case 'blueprint.render':
-        data = {
-          source: '# mock\nHANDLERS = {"start": [], "tick": [], "key_down": [], "key_up": []}\n',
-          line_map: [],
-          diagnostics: [],
-          ok: true,
-          handler_count: 0,
-        }
-        break
-      default:
-        data = {}
+      default: return mockActions['scene.' + name](scene.id, ...args)
     }
-    signalResults.push({ id, ok: true, json: JSON.stringify(data) })
-    return id
-  },
-  'editor.results': () => {
-    const drained = [...signalResults]
-    signalResults.length = 0
-    return drained
-  },
+  }
+  const item = actors.find(a => a.id === target.actor)
+  if (!item) throw new Error('Unknown actor')
+  if (name === 'destroy') { actorMap.delete(item.id); return }
+  if (name === 'has_body') return true
+  if (op === 'set') { Object.assign(item, { [name]: value }); return }
+  if (name in item) return item[name as keyof MockActor]
+  return mockActions['actor.' + name](scene.id, item.id, ...args)
+}
+
+function mockRequest(name: string, raw: unknown) {
+  const payload = (raw ?? {}) as Record<string, unknown>
+  if (name.startsWith('reflection.')) return mockReflection({ ...payload, op: name.slice(11) } as PreviewCall)
+  let data: unknown = {}
+  switch (name) {
+    case 'project.create':
+    case 'project.open':
+      projectName = String(payload.dir_stem ?? payload.path ?? 'MyProject')
+      data = { scene: 1, name: projectName, project_path: `CoronaProjects/${projectName}` }
+      break
+    case 'project.save':
+      data = { name: projectName }
+      break
+    case 'project.import':
+      data = { scene: 1, name: 'Imported', diagnostics: [] }
+      break
+    case 'project.current':
+      data = projectName ? { name: projectName, scene: 1 } : null
+      break
+    case 'project.recent':
+      data = []
+      break
+    case 'project.close':
+      projectName = ''
+      data = {}
+      break
+    case 'blueprint.list':
+      data = {
+        scene_id: 'mock',
+        documents: [...blueprints.values()].map(({ id, name, updated_at }) => ({ id, name, updated_at })),
+      }
+      break
+    case 'blueprint.get': {
+      const found = blueprints.get(String(payload.id ?? ''))
+      data = found ? { ...found, source: '', source_stale: false } : null
+      break
+    }
+    case 'blueprint.save': {
+      const id = String(payload.id ?? `bp-mock-${blueprints.size + 1}-000000`)
+      const record: MockBlueprint = {
+        id,
+        name: String(payload.name ?? '蓝图'),
+        updated_at: Date.now(),
+        graph: payload.graph ?? { version: 1, nodes: [], edges: [] },
+        variables: Array.isArray(payload.variables) ? payload.variables : [],
+      }
+      blueprints.set(id, record)
+      data = { id, updated_at: record.updated_at, source_stale: false }
+      break
+    }
+    case 'blueprint.delete':
+      data = { deleted: blueprints.delete(String(payload.id ?? '')) }
+      break
+    case 'blueprint.render':
+      data = {
+        source: '# mock\nHANDLERS = {"start": [], "tick": [], "key_down": [], "key_up": []}\n',
+        line_map: [],
+        diagnostics: [],
+        ok: true,
+        handler_count: 0,
+      }
+      break
+    default:
+      data = {}
+  }
+  return data
 }
 
 /** 等某个元素出现再点它：启动页挂载、蓝图文档载入都有先后，硬编码延时不可靠。 */
@@ -453,6 +451,7 @@ function clickWhenReady(
 }
 
 function install(): void {
+  Object.assign(window, { __mockEditorRequest: mockRequest })
   ;(window as unknown as { coronaNative?: Record<string, Handler> }).coronaNative = bridge
   if (params.get('mock') !== null) seedBlueprints()
   if (params.get('mode') === 'blueprint') {

@@ -96,8 +96,7 @@ async function mountPanel(): Promise<void> {
 
 beforeEach(() => {
   ;(globalThis as unknown as { coronaNative?: unknown }).coronaNative = {
-    'editor.signal': () => 1,
-    'editor.results': () => [],
+    __rpcEndpoint: () => '',
   }
   requestMock.mockReset()
   requestMock.mockImplementation(hostRequest())

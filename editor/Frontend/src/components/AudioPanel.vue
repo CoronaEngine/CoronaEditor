@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { corona } from '../corona'
 
 const props = defineProps<{ scene: number; actor: number | null }>()
@@ -8,38 +8,43 @@ const path = ref('')
 const volume = ref(1)
 const loop = ref(false)
 const spatial = ref(false)
-const sound = ref<number | null>(null)
+const sound = ref<number | bigint | null>(null)
 const count = ref(0)
 const status = ref<string | null>(null)
 const error = ref<string | null>(null)
 
-function guard(action: () => void) {
+async function guard(action: () => Promise<void>) {
   try {
     error.value = null
-    action()
+    await action()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
 function refreshCount() {
-  guard(() => {
-    count.value = corona.soundCount(props.scene)
+  guard(async () => {
+    const scene = props.scene
+    const value = await corona.soundCount(scene)
+    if (scene === props.scene) count.value = value
   })
 }
 
 function play() {
-  guard(() => {
+  guard(async () => {
     if (!path.value) {
       error.value = '请先填写音频文件路径'
       return
     }
-    sound.value = corona.playSound(props.scene, {
+    const scene = props.scene
+    const value = await corona.playSound(scene, {
       path: path.value,
       volume: volume.value,
       loop: loop.value,
       source: spatial.value && props.actor !== null ? props.actor : undefined,
     })
+    if (scene !== props.scene) return
+    sound.value = value
     status.value = `播放 #${sound.value}${spatial.value && props.actor !== null ? '（空间）' : ''}`
     refreshCount()
   })
@@ -47,15 +52,21 @@ function play() {
 
 function stop() {
   if (sound.value === null) return
-  guard(() => {
-    corona.stopSound(props.scene, sound.value as number)
+  guard(async () => {
+    const id = sound.value!
+    await corona.stopSound(props.scene, id)
+    if (id !== sound.value) return
     status.value = `已停止 #${sound.value}`
     sound.value = null
     refreshCount()
   })
 }
 
-refreshCount()
+watch(() => props.scene, () => {
+  sound.value = null
+  status.value = null
+  refreshCount()
+}, { immediate: true })
 </script>
 
 <template>

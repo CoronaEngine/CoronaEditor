@@ -126,7 +126,9 @@ function inspect(): void {
 }
 
 /** 对象/相机下拉的数据源：当前场景里的对象与相机。 */
-function loadActors(): void {
+let actorRevision = 0
+async function loadActors() {
+  const revision = ++actorRevision
   const scene = props.scene
   if (scene === null) {
     setSceneActors([])
@@ -136,13 +138,16 @@ function loadActors(): void {
     return
   }
   try {
-    const actors = corona.listActors(scene).map((actor) => ({ guid: actor.guid, name: actor.name }))
+    const rows = await corona.listActors(scene)
+    if (revision !== actorRevision) return
+    const actors = rows.map((actor) => ({ guid: actor.guid, name: actor.name }))
     const cameras = corona.listCameras(scene).map((_camera, index) => ({ index }))
     setSceneActors(actors)
     setSceneCameras(cameras)
     knownActors.value = new Set(actors.map((actor) => actor.guid))
     knownCameras.value = new Set(cameras.map((camera) => camera.index))
   } catch {
+    if (revision !== actorRevision) return
     // 桥接未注入或场景刚被删除：下拉退回「没有对象」，不阻塞画布。
     setSceneActors([])
     setSceneCameras([])

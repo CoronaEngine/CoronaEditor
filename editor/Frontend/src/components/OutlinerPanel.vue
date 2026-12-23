@@ -19,18 +19,23 @@ let syncing = false
 let unsubscribeSelection: (() => void) | null = null
 let unsubscribeScene: (() => void) | null = null
 
-function guard(action: () => void): void {
+async function guard(action: () => Promise<void>) {
   try {
     error.value = null
-    action()
+    await action()
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : String(reason)
   }
 }
 
-function loadScenes(): void {
-  guard(() => {
-    scenes.value = corona.listScenes()
+let sceneRevision = 0
+let actorRevision = 0
+function loadScenes() {
+  const revision = ++sceneRevision
+  return guard(async () => {
+    const rows = await corona.listScenes()
+    if (revision !== sceneRevision) return
+    scenes.value = rows
     if (selectedScene.value !== null &&
         !scenes.value.some((scene) => scene.id === selectedScene.value)) {
       selectedScene.value = null
@@ -40,9 +45,13 @@ function loadScenes(): void {
   })
 }
 
-function loadActors(): void {
-  guard(() => {
-    actors.value = selectedScene.value === null ? [] : corona.listActors(selectedScene.value)
+function loadActors() {
+  const revision = ++actorRevision
+  const scene = selectedScene.value
+  return guard(async () => {
+    const rows = scene === null ? [] : await corona.listActors(scene)
+    if (revision !== actorRevision || scene !== selectedScene.value) return
+    actors.value = rows
     // 引擎侧可能删掉了当前选中的 Actor：清掉死 id，并同步给其它窗口。
     const pruned = pruneSelection(actors.value, selectedActor.value)
     if (pruned !== selectedActor.value) {
@@ -78,8 +87,8 @@ function chooseActor(id: number): void {
 }
 
 function createScene(): void {
-  guard(() => {
-    const id = corona.createScene('scene')
+  guard(async () => {
+    const id = await corona.createScene('scene')
     loadScenes()
     chooseScene(id)
   })
@@ -93,8 +102,12 @@ async function importActorFile(): Promise<void> {
   error.value = null
   status.value = '导入中…'
   try {
-    const id = await importModelAndCreateActor(selectedScene.value, chosen)
-    loadActors()
+    const scene = selectedScene.value
+    if (scene === null) return
+    const id = await importModelAndCreateActor(scene, chosen)
+    if (scene !== selectedScene.value) return
+    await loadActors()
+    if (scene !== selectedScene.value) return
     chooseActor(id)
     status.value = '完成'
   } catch (reason) {

@@ -1,8 +1,8 @@
-// Typed facade over window.coronaNative.
-//
-// The engine registers every method on window.coronaNative (see
-// CoronaEngine/docs/cef-dynamic-bridge.md). Calls are synchronous and throw on failure;
-// this module only adds types and keeps the raw names in one place.
+// Editor services and object operations use Python RPC. Camera, material,
+// model and native panel operations retain the current synchronous host API.
+import { reflection } from './reflection'
+import { request } from './editorRpc'
+export { request }
 
 import { actorDescWithBody } from './sceneDesc'
 
@@ -195,43 +195,51 @@ function call<T>(method: string, ...args: unknown[]): T {
 
 export const corona = {
   // engine
-  info: () => call<{ version: string; initialized: boolean; should_exit: boolean }>('engine.info'),
   /** Create one native ImGui-docked editor panel (camera/audio/assets/actor/material). */
   createPanel: (kind: string) => call<void>('editor.create_panel', kind),
 
   // scenes
-  listScenes: () => call<SceneInfo[]>('scene.list'),
-  createScene: (name: string) => call<number>('scene.create', name),
-  destroyScene: (scene: number) => call<void>('scene.destroy', scene),
-  sceneInfo: (scene: number) =>
-    call<SceneInfo & { assets: AssetSummary; actors: number; cameras: number }>(
-      'scene.info',
-      scene,
-    ),
-  setSceneEnabled: (scene: number, enabled: boolean) =>
-    call<void>('scene.set_enabled', scene, enabled),
+  async listScenes(): Promise<SceneInfo[]> {
+    const items = await reflection.invoke<Array<Omit<SceneInfo, 'simulation'> & { simulation_enabled: boolean }>>(
+      'engine.scenes', [], ['id', 'name', 'enabled', 'simulation_enabled'])
+    return items.map(({ simulation_enabled, ...scene }) => ({ ...scene, simulation: simulation_enabled }))
+  },
+  async createScene(name: string) {
+    return (await reflection.invoke<{ id: number }>('engine.create_scene', [name], ['id'])).id
+  },
+  destroyScene: (scene: number) => reflection.scene(scene).invoke<void>('destroy'),
+  setSceneEnabled: (scene: number, enabled: boolean) => reflection.scene(scene).set('enabled', enabled),
 
-  // actors
-  listActors: (scene: number) => call<ActorSummary[]>('actor.list', scene),
-  createActor: (scene: number, desc: ActorDesc) => call<number>('actor.create', scene, desc),
-  destroyActor: (scene: number, actor: number) => call<void>('actor.destroy', scene, actor),
+  // Lists use field projections so repeated refreshes never allocate remote handles.
+  async listActors(scene: number): Promise<ActorSummary[]> {
+    const items = await reflection.scene(scene).get<Array<Omit<ActorSummary, 'asset'> & { asset_state: AssetState }>>(
+      'actors', ['id', 'guid', 'name', 'visible', 'asset_state', 'transform', 'has_body'])
+    return items.map(({ asset_state, ...actor }) => ({ ...actor, asset: asset_state }))
+  },
+  async createActor(scene: number, desc: ActorDesc) {
+    return (await reflection.scene(scene).invoke<{ id: number }>('create_actor', [], ['id'], { desc })).id
+  },
+  destroyActor: (scene: number, actor: number) => reflection.actor(scene, actor).invoke<void>('destroy'),
+  actorProperties: (scene: number, actor: number) =>
+    reflection.actor(scene, actor).read<Pick<ActorInfo, 'name' | 'has_body' | 'transform'>>(
+      ['name', 'has_body', 'transform']),
   actorInfo: (scene: number, actor: number) => call<ActorInfo>('actor.info', scene, actor),
   setTransform: (scene: number, actor: number, transform: Transform) =>
-    call<void>('actor.set_transform', scene, actor, transform),
+    reflection.actor(scene, actor).set('transform', transform),
   setVisible: (scene: number, actor: number, visible: boolean) =>
-    call<void>('actor.set_visible', scene, actor, visible),
+    reflection.actor(scene, actor).set('visible', visible),
   setActorName: (scene: number, actor: number, name: string) =>
-    call<void>('actor.set_name', scene, actor, name),
+    reflection.actor(scene, actor).set('name', name),
   setMaterials: (scene: number, actor: number, materials: MaterialState[]) =>
     call<void>('actor.set_materials', scene, actor, materials),
   actorMechanics: (scene: number, actor: number) =>
-    call<MechanicsState>('actor.mechanics', scene, actor),
+    reflection.actor(scene, actor).get<MechanicsState>('mechanics'),
   setActorMechanics: (scene: number, actor: number, state: MechanicsState) =>
-    call<void>('actor.set_mechanics', scene, actor, state),
+    reflection.actor(scene, actor).set('mechanics', state),
   moveActor: (scene: number, actor: number, input: MoveInput) =>
-    call<void>('actor.move', scene, actor, input),
+    reflection.actor(scene, actor).invoke<void>('move', [input]),
   actorMoveState: (scene: number, actor: number) =>
-    call<MoveState>('actor.move_state', scene, actor),
+    reflection.actor(scene, actor).get<MoveState>('move_state'),
   setFootPlant: (
     scene: number,
     actor: number,
@@ -240,9 +248,9 @@ export const corona = {
     damping = 0.88,
     weightDecay = 0.8,
   ) =>
-    call<void>('actor.set_foot_plant', scene, actor, bone, chainLength, damping, weightDecay),
+    reflection.invoke<void>('actor.set_foot_plant', [scene, actor, bone, chainLength, damping, weightDecay]),
   clearFootPlant: (scene: number, actor: number, bone: string) =>
-    call<void>('actor.clear_foot_plant', scene, actor, bone),
+    reflection.invoke<void>('actor.clear_foot_plant', [scene, actor, bone]),
   animationState: (scene: number, actor: number) =>
     call<AnimationState>('actor.animation_state', scene, actor),
   playAnimation: (scene: number, actor: number, clip: string, blendSeconds = 0.2) =>
@@ -273,10 +281,11 @@ export const corona = {
     call<void>('camera.set_vision', scene, camera, settings),
 
   // audio
-  playSound: (scene: number, desc: SoundDesc) =>
-    call<number>('scene.play_sound', scene, desc),
-  stopSound: (scene: number, sound: number) => call<void>('scene.stop_sound', scene, sound),
-  soundCount: (scene: number) => call<number>('scene.sound_count', scene),
+  playSound: (scene: number, { source, ...desc }: SoundDesc) =>
+    reflection.scene(scene).invoke<number | bigint>('play_sound', [desc, source ?? 0]),
+  stopSound: (scene: number, sound: number | bigint) =>
+    reflection.invoke<void>('scene.stop_sound', [scene, sound]),
+  soundCount: (scene: number) => reflection.invoke<number>('scene.sound_count', [scene]),
 
   // screenshots
   requestScreenshot: (scene: number, desc: ScreenshotDesc) =>
@@ -314,7 +323,7 @@ export async function importModelAndCreateActor(
   const state = await waitForModel(scene, model)
   if (state !== 'ready') throw new Error(`模型导入失败：${state}`)
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
-  const actor = corona.createActor(
+  const actor = await corona.createActor(
     scene,
     actorDescWithBody({ name, geometry: { model_id: model } }),
   )
@@ -349,74 +358,11 @@ export function on(event: string, handler: EventHandler): () => void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Editor signals: the page posts a name, the runtime does the work, the page
-// collects the settled result. C++ only forwards; `embedded_python/signals.py`
-// decides what a name means (project.* and blueprint.* are the ones registered
-// today; the blueprint store uses `request` through this channel).
-// ---------------------------------------------------------------------------
-
-export interface SignalResult {
-  id: number
-  ok: boolean
-  json: string
-}
-
 export const editor = {
-  /** Queue one signal; 0 means the mailbox is full. */
-  signal: (name: string, payload: unknown = {}) =>
-    call<number>('editor.signal', name, JSON.stringify(payload)),
-  /** Settled results the page has not collected yet; reading empties the mailbox. */
-  results: () => call<SignalResult[]>('editor.results'),
   /** Settle pending scene writes so a save sees what the user just did. */
   flush: () => call<void>('engine.flush'),
   /** Native dock panel: one tab per kind (camera/audio/assets/actor/material). */
   createPanel: (kind: string) => call<void>('editor.create_panel', kind),
-}
-
-/** Settled results drained but not claimed yet; the next waiter picks them up. */
-const settledResults: SignalResult[] = []
-
-function collectSettled(): SignalResult[] {
-  settledResults.push(...editor.results())
-  return settledResults
-}
-
-/** Poll until the runtime settles `id`, then return its payload.
- *
- * An import is one blocking call: the scene SDK creates actors one per DAG frame, so a scene with
- * several hundred actors legitimately runs for minutes. The deadline only has to catch a runtime
- * that never settles at all, which is why it is generous.
- */
-export async function waitForSignal(id: number, timeoutMs = 900_000): Promise<SignalResult> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const at = collectSettled().findIndex((entry) => entry.id === id)
-    if (at >= 0) return settledResults.splice(at, 1)[0]
-    if (Date.now() > deadline) throw new Error(`signal ${id} did not settle in time`)
-    await new Promise((resolve) => setTimeout(resolve, 50))
-  }
-}
-
-/**
- * Post one signal and resolve with its parsed result.
- * A refused handler throws an Error carrying the business `code`.
- */
-export async function request<T = unknown>(name: string, payload: unknown = {}): Promise<T> {
-  const id = editor.signal(name, payload)
-  if (id <= 0) throw new Error('编辑器信号队列已满，请稍后重试')
-  const settled = await waitForSignal(id)
-  const data = settled.json ? JSON.parse(settled.json) : {}
-  if (!settled.ok) {
-    const error = new Error((data as { message?: string }).message ?? `${name} 失败`)
-    ;(error as Error & { code?: string }).code = (data as { code?: string }).code
-    const details = (data as { details?: unknown }).details
-    if (details !== undefined) {
-      ;(error as Error & { details?: unknown }).details = details
-    }
-    throw error
-  }
-  return data as T
 }
 
 export const project = {

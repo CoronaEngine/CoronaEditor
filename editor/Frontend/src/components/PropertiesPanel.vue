@@ -10,7 +10,7 @@ import {
 const props = defineProps<{ scene: number; actor: number }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
-const info = ref<ActorInfo | null>(null)
+const info = ref<Pick<ActorInfo, 'name' | 'has_body' | 'transform'> | null>(null)
 const error = ref<string | null>(null)
 const position = reactive({ x: 0, y: 0, z: 0 })
 const rotation = reactive({ pitch: 0, yaw: 0, roll: 0 })
@@ -37,10 +37,13 @@ function copy(value: Vec3Json | undefined, fallback: number) {
   return { x: value?.[0] ?? fallback, y: value?.[1] ?? fallback, z: value?.[2] ?? fallback }
 }
 
-function load() {
+let revision = 0
+async function load() {
+  const current = ++revision
   try {
     error.value = null
-    const actor = corona.actorInfo(props.scene, props.actor)
+    const actor = await corona.actorProperties(props.scene, props.actor)
+    if (current !== revision) return
     info.value = actor
     aliasDraft.value = actor.name
     Object.assign(position, copy(actor.transform.position, 0))
@@ -49,16 +52,20 @@ function load() {
     rotation.pitch = (euler?.pitch ?? 0) * RAD_TO_DEG
     rotation.yaw = (euler?.yaw ?? 0) * RAD_TO_DEG
     rotation.roll = (euler?.roll ?? 0) * RAD_TO_DEG
-    Object.assign(mechanics, corona.actorMechanics(props.scene, props.actor))
+    if (actor.has_body !== false) {
+      const state = await corona.actorMechanics(props.scene, props.actor)
+      if (current === revision) Object.assign(mechanics, state)
+    }
   } catch (e) {
+    if (current !== revision) return
     error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
-function applyTransform() {
+async function applyTransform() {
   try {
     error.value = null
-    corona.setTransform(props.scene, props.actor, {
+    await corona.setTransform(props.scene, props.actor, {
       position: [position.x, position.y, position.z],
       rotation: {
         pitch: rotation.pitch * DEG_TO_RAD,
@@ -82,10 +89,10 @@ function commitAlias() {
   rename(aliasDraft.value)
 }
 
-function rename(name: string) {
+async function rename(name: string) {
   try {
     error.value = null
-    corona.setActorName(props.scene, props.actor, name)
+    await corona.setActorName(props.scene, props.actor, name)
     emit('changed')
     load()
   } catch (e) {
@@ -93,14 +100,14 @@ function rename(name: string) {
   }
 }
 
-function applyMechanics() {
+async function applyMechanics() {
   if (!hasBody.value) {
     error.value = '该对象没有物理刚体，物理参数不可改'
     return
   }
   try {
     error.value = null
-    corona.setActorMechanics(props.scene, props.actor, {
+    await corona.setActorMechanics(props.scene, props.actor, {
       ...mechanics,
       lock_linear: [...mechanics.lock_linear] as [boolean, boolean, boolean],
       lock_angular: [...mechanics.lock_angular] as [boolean, boolean, boolean],
@@ -111,7 +118,7 @@ function applyMechanics() {
   }
 }
 
-function applyFootPlant() {
+async function applyFootPlant() {
   if (!footBone.value.trim()) return
   if (!hasBody.value) {
     error.value = '该对象没有物理刚体，脚部 IK 不可用'
@@ -119,7 +126,7 @@ function applyFootPlant() {
   }
   try {
     error.value = null
-    corona.setFootPlant(
+    await corona.setFootPlant(
       props.scene,
       props.actor,
       footBone.value,
@@ -132,17 +139,17 @@ function applyFootPlant() {
   }
 }
 
-function clearFootPlant() {
+async function clearFootPlant() {
   try {
     error.value = null
-    corona.clearFootPlant(props.scene, props.actor, footBone.value)
+    await corona.clearFootPlant(props.scene, props.actor, footBone.value)
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
 // Actor 切换时同一个组件实例会被复用：必须跟着 props 重新读一次，否则面板停在旧对象上。
-watch(() => [props.scene, props.actor], load, { immediate: true })
+watch(() => [props.scene, props.actor], () => { info.value = null; void load() }, { immediate: true })
 </script>
 
 <template>
