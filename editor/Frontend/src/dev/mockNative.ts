@@ -10,6 +10,7 @@
  *   ?mode=blueprint  进入后直接切到蓝图模式
  *   ?mode=blueprint&compile=1  再点一次「编译预览」，让底部代码面板展开
  */
+import reflectionSchema from './reflection.fixture.json'
 import type { BlueprintGraph } from '../blueprint/types'
 import { createNode } from '../blueprint/nodes/graph'
 
@@ -142,11 +143,6 @@ interface MockBlueprint {
 }
 
 const blueprints = new Map<string, MockBlueprint>()
-
-function emit(name: string, payload: unknown): void {
-  const bridge = window as unknown as { __coronaEmit?: (n: string, p: unknown) => void }
-  bridge.__coronaEmit?.(name, payload)
-}
 
 function summary(item: MockActor): Record<string, unknown> {
   return {
@@ -308,9 +304,7 @@ Object.assign(bridge, {
   'model.release': () => undefined,
 
   'editor.create_panel': () => undefined,
-  'editor.pick_path': () => {
-    window.setTimeout(() => emit('editor.path', { path: null }), 0)
-  },
+  'editor.pick_path': async () => null,
 } satisfies Record<string, Handler>)
 
 let nextSceneId = 2
@@ -326,6 +320,7 @@ interface PreviewCall {
 
 function mockReflection(call: PreviewCall): unknown {
   const { op, name, target, value, args = [] } = call
+  if (op === 'describe') return reflectionSchema
   if (op === 'batch') return call.calls?.map(mockReflection)
   if (name === 'engine.scenes') return scenes.map(({ simulation, ...s }) => ({ ...s, simulation_enabled: simulation }))
   if (name === 'engine.create_scene') {

@@ -1,0 +1,464 @@
+{
+  "functions": {
+    "actor.clear_foot_plant": {
+      "parameters": [
+        {
+          "name": "scene",
+          "type": "int64",
+          "required": true
+        },
+        {
+          "name": "actor",
+          "type": "int64",
+          "required": true
+        },
+        {
+          "name": "bone",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "returnType": "void"
+    },
+    "actor.set_foot_plant": {
+      "parameters": [
+        {
+          "name": "scene",
+          "type": "int64",
+          "required": true
+        },
+        {
+          "name": "actor",
+          "type": "int64",
+          "required": true
+        },
+        {
+          "name": "bone",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "chain_length",
+          "type": "int64",
+          "required": false
+        },
+        {
+          "name": "damping",
+          "type": "double",
+          "required": false
+        },
+        {
+          "name": "weight_decay",
+          "type": "double",
+          "required": false
+        }
+      ],
+      "returnType": "void"
+    },
+    "engine.create_scene": {
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "returnType": "Scene"
+    },
+    "engine.scenes": {
+      "parameters": [],
+      "returnType": "list<Scene>"
+    },
+    "scene.get": {
+      "parameters": [
+        {
+          "name": "scene",
+          "type": "int64",
+          "required": true
+        }
+      ],
+      "returnType": "Scene"
+    },
+    "scene.sound_count": {
+      "parameters": [
+        {
+          "name": "scene",
+          "type": "int64",
+          "required": true
+        }
+      ],
+      "returnType": "int64"
+    },
+    "scene.stop_sound": {
+      "parameters": [
+        {
+          "name": "scene",
+          "type": "int64",
+          "required": true
+        },
+        {
+          "name": "sound",
+          "type": "int64",
+          "required": true
+        }
+      ],
+      "returnType": "void"
+    }
+  },
+  "types": {
+    "Scene": {
+      "properties": {
+        "actor_count": {
+          "name": "actor_count",
+          "kind": "property",
+          "owner": "Scene",
+          "type": "uint64",
+          "writable": false
+        },
+        "actors": {
+          "name": "actors",
+          "kind": "property",
+          "owner": "Scene",
+          "type": "list<Actor>",
+          "writable": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "kind": "property",
+          "owner": "Scene",
+          "type": "bool",
+          "writable": true
+        },
+        "id": {
+          "name": "id",
+          "kind": "property",
+          "owner": "Scene",
+          "type": "uint32",
+          "writable": false
+        },
+        "name": {
+          "name": "name",
+          "kind": "property",
+          "owner": "Scene",
+          "type": "string",
+          "writable": true
+        },
+        "simulation_enabled": {
+          "name": "simulation_enabled",
+          "kind": "property",
+          "owner": "Scene",
+          "type": "bool",
+          "writable": true
+        }
+      },
+      "methods": {
+        "actor_by_guid": {
+          "parameters": [
+            {
+              "name": "guid",
+              "type": "string",
+              "required": true
+            }
+          ],
+          "returnType": "optional<Actor>"
+        },
+        "actor_by_id": {
+          "parameters": [
+            {
+              "name": "id",
+              "type": "int64",
+              "required": true
+            }
+          ],
+          "returnType": "optional<Actor>"
+        },
+        "create_actor": {
+          "parameters": [
+            {
+              "name": "name",
+              "type": "string",
+              "required": false
+            },
+            {
+              "name": "guid",
+              "type": "string",
+              "required": false
+            },
+            {
+              "name": "desc",
+              "type": "ActorDesc",
+              "required": false
+            }
+          ],
+          "returnType": "Actor"
+        },
+        "destroy": {
+          "parameters": [],
+          "returnType": "void"
+        },
+        "play_sound": {
+          "parameters": [
+            {
+              "name": "desc",
+              "type": "SoundDesc",
+              "required": true
+            },
+            {
+              "name": "source",
+              "type": "uint32",
+              "required": false
+            }
+          ],
+          "returnType": "uint64"
+        }
+      }
+    },
+    "Actor": {
+      "properties": {
+        "asset_state": {
+          "name": "asset_state",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "AssetState",
+          "writable": false
+        },
+        "guid": {
+          "name": "guid",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "string",
+          "writable": false
+        },
+        "has_body": {
+          "name": "has_body",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "bool",
+          "writable": false
+        },
+        "id": {
+          "name": "id",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "uint32",
+          "writable": false
+        },
+        "mechanics": {
+          "name": "mechanics",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "MechanicsState",
+          "writable": true
+        },
+        "move_state": {
+          "name": "move_state",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "MoveState",
+          "writable": false
+        },
+        "name": {
+          "name": "name",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "string",
+          "writable": true
+        },
+        "position": {
+          "name": "position",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "Vec3",
+          "writable": true
+        },
+        "rotation": {
+          "name": "rotation",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "Rotation",
+          "writable": true
+        },
+        "transform": {
+          "name": "transform",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "Transform",
+          "writable": true
+        },
+        "visible": {
+          "name": "visible",
+          "kind": "property",
+          "owner": "Actor",
+          "type": "bool",
+          "writable": true
+        }
+      },
+      "methods": {
+        "destroy": {
+          "parameters": [],
+          "returnType": "void"
+        },
+        "move": {
+          "parameters": [
+            {
+              "name": "input",
+              "type": "MoveInput",
+              "required": true
+            }
+          ],
+          "returnType": "void"
+        }
+      }
+    }
+  },
+  "structures": {
+    "ActorDesc": {
+      "name": "string",
+      "guid": "string",
+      "transform": "Transform",
+      "visible": "bool",
+      "geometry": "optional<GeometryDesc>",
+      "mechanics": "optional<MechanicsDesc>",
+      "materials": "list<Material>",
+      "appearance": "optional<PrincipledDesc>"
+    },
+    "Transform": {
+      "position": "Vec3",
+      "rotation": "Rotation",
+      "scale": "Vec3"
+    },
+    "Vec3": {
+      "x": "double",
+      "y": "double",
+      "z": "double"
+    },
+    "Rotation": {
+      "pitch": "double",
+      "yaw": "double",
+      "roll": "double"
+    },
+    "GeometryDesc": {
+      "model": "string",
+      "model_id": "uint64",
+      "import_flags": "uint32",
+      "scale": "double"
+    },
+    "MechanicsDesc": {
+      "body": "BodyType",
+      "mass": "double",
+      "restitution": "double",
+      "damping": "double",
+      "lock_linear": "list<bool>",
+      "lock_angular": "list<bool>"
+    },
+    "Material": {
+      "name": "string",
+      "index": "optional<uint32>",
+      "base_color": "optional<Color>",
+      "emissive": "optional<Vec3>",
+      "specular_color": "optional<Vec3>",
+      "metallic": "optional<double>",
+      "roughness": "optional<double>",
+      "ior": "optional<double>",
+      "specular_factor": "optional<double>",
+      "normal_scale": "optional<double>",
+      "occlusion_strength": "optional<double>",
+      "clearcoat": "optional<double>",
+      "clearcoat_roughness": "optional<double>",
+      "transmission": "optional<double>",
+      "anisotropic": "optional<double>",
+      "unlit": "optional<bool>",
+      "double_sided": "optional<bool>"
+    },
+    "Color": {
+      "r": "double",
+      "g": "double",
+      "b": "double",
+      "a": "double"
+    },
+    "PrincipledDesc": {
+      "material": "string",
+      "index": "optional<uint32>",
+      "base_color": "MaterialSlot",
+      "roughness": "MaterialSlot",
+      "metallic": "MaterialSlot",
+      "transmission": "MaterialSlot",
+      "coat": "MaterialSlot",
+      "coat_roughness": "MaterialSlot",
+      "normal": "optional<MaterialTexture>",
+      "emission": "optional<MaterialSlot>",
+      "two_sided": "bool"
+    },
+    "MaterialSlot": {
+      "constant": "optional<Vec3>",
+      "texture": "optional<MaterialTexture>",
+      "texture_sqrt": "bool"
+    },
+    "MaterialTexture": {
+      "path": "string",
+      "encoding": "string",
+      "resource_id": "optional<uint64>",
+      "uv": "list<double>",
+      "wrap": "string",
+      "filter": "string"
+    },
+    "SoundDesc": {
+      "path": "string",
+      "volume": "double",
+      "loop": "bool"
+    },
+    "MechanicsState": {
+      "body": "BodyType",
+      "mass": "double",
+      "restitution": "double",
+      "damping": "double",
+      "lock_linear": "list<bool>",
+      "lock_angular": "list<bool>"
+    },
+    "MoveState": {
+      "valid": "bool",
+      "in_flight": "bool",
+      "status": "Status",
+      "position": "Vec3",
+      "normal": "Vec3",
+      "rotation": "Vec3",
+      "grounded": "bool",
+      "ceiling": "bool",
+      "collided": "bool"
+    },
+    "MoveInput": {
+      "velocity": "Vec3",
+      "dt": "double",
+      "jump": "bool",
+      "turn": "bool",
+      "facing": "double"
+    }
+  },
+  "enums": {
+    "BodyType": [
+      "dynamic",
+      "kinematic",
+      "phantom",
+      "static"
+    ],
+    "AssetState": [
+      "failed",
+      "loading",
+      "queued",
+      "ready"
+    ],
+    "Status": [
+      "internal",
+      "invalidargument",
+      "ioerror",
+      "notfound",
+      "notready",
+      "ok",
+      "outofmemory",
+      "shuttingdown",
+      "stalehandle",
+      "unsupported",
+      "wrongthread"
+    ]
+  }
+}
