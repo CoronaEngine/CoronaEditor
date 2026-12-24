@@ -235,15 +235,6 @@
   color: #fff;
 }
 
-/* 原生面板页（#/Panel/<kind>）：一个独立页面，不是主窗口的一部分 */
-.panel-page {
-  min-height: 100vh;
-  padding: 10px;
-  overflow: auto;
-  background: var(--c-app);
-  color: var(--c-text);
-}
-
 /* ---- 工作区 ---- */
 /* 中间区域：场景工作区与蓝图编辑器叠在同一格里；场景工作区始终挂载，
    只在蓝图模式下隐藏（display:none）。销毁/重建视口元素会让引擎丢掉场景图层。 */

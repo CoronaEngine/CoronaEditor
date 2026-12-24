@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AssetPanel from './components/AssetPanel.vue'
 import AnimationPanel from './components/AnimationPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -9,7 +9,7 @@ import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
 import UiEditorPanel from './components/UiEditorPanel.vue'
-import { bridgeAvailable, corona, importModelAndCreateActor, nativePanelsAvailable, on, pickPath, play, type ActorSummary, type PlayState, type SceneInfo } from './corona'
+import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, play, type ActorSummary, type PlayState, type SceneInfo } from './corona'
 import { publishSelection, subscribeSelection, type Selection } from './selection'
 import { describeError } from './ui/errors'
 import { createDebouncedRefresh } from './ui/invalidation'
@@ -88,13 +88,15 @@ const AUTOSAVE_IDLE_MS = 4000
 const AUTOSAVE_TICK_MS = 2000
 const importingActor = ref(false)
 const menuOpen = ref(false)
-/** 原生停靠面板的入口；dock 模式结构优化不在本次范围，只保留能力。 */
+const outliner = ref<HTMLElement | null>(null)
+const inspector = ref<HTMLElement | null>(null)
 const PANEL_ITEMS = [
   { kind: 'outliner', label: '场景树' },
   { kind: 'actor', label: 'Actor' },
   { kind: 'camera', label: '相机' },
   { kind: 'audio', label: '音频' },
   { kind: 'assets', label: '资产' },
+  { kind: 'animation', label: '动画' },
 ] as const
 let applyingRemoteSelection = false
 
@@ -533,21 +535,20 @@ function runAutoSave(): void {
   })()
 }
 
-/** Open one native dock panel on demand (the ☰ menu owns the entry points). */
-function openPanel(kind: string): void {
-  try {
-    corona.createPanel(kind)
-  } catch {
-    // Older hosts have no native panel API; the in-page layout keeps working.
+async function choosePanel(kind: (typeof PANEL_ITEMS)[number]['kind']) {
+  menuOpen.value = false
+  if (playing.value) return
+  setMode('scene')
+  if (kind !== 'outliner') propertyTab.value = kind
+  await nextTick()
+  if (kind === 'outliner') {
+    outliner.value?.focus()
+    outliner.value?.querySelector('.row--selected')?.scrollIntoView({ block: 'nearest' })
+  } else {
+    inspector.value?.querySelector<HTMLButtonElement>('.tabs__item.is-active')?.focus()
   }
 }
 
-function choosePanel(kind: string): void {
-  menuOpen.value = false
-  openPanel(kind)
-}
-
-/** Selection lives in the native Outliner panel too; apply it without echoing it back. */
 function applyRemoteSelection(selection: Selection): void {
   if (selection.scene === selectedScene.value && selection.actor === selectedActor.value) return
   applyingRemoteSelection = true
@@ -893,8 +894,8 @@ onBeforeUnmount(() => {
         >界面</button>
       </nav>
       <span class="topbar__scene">{{ selectedSceneName }}</span>
-      <div v-if="nativePanelsAvailable" class="topbar__menu-wrap">
-        <button class="topbar__menu" title="面板" data-action="panel-menu" @click.stop="menuOpen = !menuOpen">☰</button>
+      <div v-if="!playing" class="topbar__menu-wrap">
+        <button class="topbar__menu" title="面板" data-action="panel-menu" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen">☰</button>
         <div v-if="menuOpen" class="topbar__menu-pop" @click.stop>
           <button
             v-for="item in PANEL_ITEMS"
@@ -908,7 +909,7 @@ onBeforeUnmount(() => {
 
     <div class="main-area">
     <div v-show="mode === 'scene'" class="workspace">
-      <aside class="dock dock--left">
+      <aside ref="outliner" class="dock dock--left" tabindex="-1" aria-label="场景树">
         <div class="dock__head">层级</div>
         <div class="dock__body">
           <section class="dock__group">
@@ -990,7 +991,7 @@ onBeforeUnmount(() => {
         <p v-else class="viewport__hint">新建或选择一个场景</p>
       </main>
 
-      <aside class="dock dock--right">
+      <aside ref="inspector" class="dock dock--right">
         <div class="inspector">
           <nav class="tabs">
             <button
