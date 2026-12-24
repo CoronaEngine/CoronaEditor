@@ -1,5 +1,5 @@
-// Editor services and object operations use Python RPC. Camera, material,
-// model and native panel operations retain the current synchronous host API.
+// Editor services and object operations use Python RPC. The native bridge
+// returns a Promise for camera creation and immediate values for snapshots.
 import { reflection } from './reflection'
 import { request } from './editorRpc'
 export { request }
@@ -266,8 +266,10 @@ export const corona = {
 
   // cameras
   listCameras: (scene: number) => call<CameraInfo[]>('camera.list', scene),
-  createCamera: (scene: number, desc: Record<string, unknown>) =>
-    call<number>('camera.create', scene, desc),
+  async createCamera(scene: number, desc: Record<string, unknown>): Promise<number> {
+    // Older native bridges and previews may still return the ID directly.
+    return call<Promise<number> | number>('camera.create', scene, desc)
+  },
   destroyCamera: (scene: number, camera: number) => call<void>('camera.destroy', scene, camera),
   setCameraPose: (scene: number, camera: number, pose: Record<string, unknown>) =>
     call<void>('camera.set_pose', scene, camera, pose),

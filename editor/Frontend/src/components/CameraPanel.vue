@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { corona, project, type CameraInfo } from '../corona'
+import { describeError } from '../ui/errors'
 
 const props = defineProps<{ scene: number }>()
-const emit = defineEmits<{ (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'changed'): void
+  (e: 'creating', request: Promise<number>): void
+}>()
 
 const cameras = ref<CameraInfo[]>([])
 const selected = ref<number | null>(null)
@@ -14,6 +18,11 @@ const vision = reactive({ render_mode: 'path_tracing', denoiser: 'scene', denois
 const screenshotPath = ref('screenshot.png')
 const screenshotStatus = ref<string | null>(null)
 const capturing = ref(false)
+let generation = 0
+let revision = 0
+
+// A late result must not discard a newer selection or an edited form.
+watch([pose, view, vision], () => { revision++ }, { flush: 'sync' })
 
 function guard(action: () => void) {
   try {
@@ -41,6 +50,7 @@ function syncFromCamera() {
 }
 
 function pick(id: number) {
+  revision++
   selected.value = id
   syncFromCamera()
 }
@@ -53,16 +63,34 @@ function load() {
   })
 }
 
-function createCamera() {
+function refresh() {
   guard(() => {
-    const id = corona.createCamera(props.scene, {
+    cameras.value = corona.listCameras(props.scene)
+    if (selected.value === null && !revision && cameras.value.length) pick(cameras.value[0].id)
+  })
+}
+
+defineExpose({ refresh })
+
+async function createCamera() {
+  const scene = props.scene
+  const owner = generation
+  const intent = ++revision
+  error.value = null
+  try {
+    // Every click represents an edit, even when another creation is pending.
+    const request = corona.createCamera(scene, {
       pose: { position: [pose.x, pose.y, pose.z], forward: [0, 0, 1], fov: pose.fov },
       view: { open: true, width: view.width, height: view.height },
     })
-    selected.value = id
-    load()
-    emit('changed')
-  })
+    emit('creating', request)
+    const id = await request
+    if (generation !== owner) return
+    cameras.value = corona.listCameras(scene)
+    if (revision === intent) pick(id)
+  } catch (reason) {
+    if (generation === owner) error.value = describeError(reason)
+  }
 }
 
 function activate(id: number) {
@@ -155,6 +183,13 @@ async function captureScreenshot() {
   }
 }
 
+watch(() => props.scene, () => {
+  generation++
+  revision = 0
+  selected.value = null
+  load()
+}, { flush: 'sync' })
+onBeforeUnmount(() => { generation++ })
 onMounted(load)
 </script>
 

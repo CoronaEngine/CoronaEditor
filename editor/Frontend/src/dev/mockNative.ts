@@ -236,7 +236,7 @@ const mockActions: Record<string, Handler> = {
 }
 Object.assign(bridge, {
   'camera.list': () => [...cameraMap.values()].map(cameraInfo),
-  'camera.create': (_scene, desc) => {
+  'camera.create': async (_scene, desc) => {
     const value = (desc ?? {}) as {
       pose?: Partial<MockCamera['pose']>
       view?: Partial<MockCamera['view']>

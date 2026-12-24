@@ -14,6 +14,7 @@ import { publishSelection, subscribeSelection, type Selection } from './selectio
 import { describeError } from './ui/errors'
 import { createDebouncedRefresh } from './ui/invalidation'
 import { useActorStatusPolling } from './ui/useActorStatusPolling'
+import { createViewportCamera } from './ui/viewportCamera'
 import { assetStateLabel, viewModeLabel, type ViewMode } from './ui/labels'
 import { pruneSelection } from './ui/lists'
 import { actorDescWithBody } from './sceneDesc'
@@ -65,6 +66,8 @@ const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<bool
 const uiPanel = ref<{ saveNow: () => Promise<boolean> } | null>(null)
 const uiDirty = ref(false)
 const projectEpoch = ref(0)
+const pendingCameraEdits = ref(0)
+const cameraPanel = ref<{ refresh: () => void } | null>(null)
 const projectOpen = ref(false)
 const playing = ref(false)
 const playBusy = ref(false)
@@ -76,8 +79,9 @@ let sceneNameBeforePlay: string | null = null
 let actorGuidBeforePlay: string | null = null
 let propertyTabBeforePlay: PropertyTab = 'camera'
 const sceneDirty = ref(false)
+const sceneEditRevision = ref(0)
 const blueprintDirty = ref(false)
-const editingDirty = computed(() => sceneDirty.value || blueprintDirty.value || uiDirty.value)
+const editingDirty = computed(() => pendingCameraEdits.value > 0 || sceneDirty.value || blueprintDirty.value || uiDirty.value)
 let lastSceneEdit = 0
 let autoSaveBusy = false
 const AUTOSAVE_IDLE_MS = 4000
@@ -114,19 +118,13 @@ type DragMode = 'look' | null
 let dragMode: DragMode = null
 let lastX = 0
 let lastY = 0
-let applyPending = false
+let applyFrame = 0
 
 // WASD 前后左右、QE 上下（按键状态由 rAF 循环消费）。
 const pressed = new Set<string>()
 const MOVE_SPEED = 3.5 // 单位/秒
 let moveFrame = 0
 let lastMoveTime = 0
-
-function activeCameraId(scene: number): number | null {
-  const cameras = corona.listCameras(scene)
-  const active = cameras.find((camera) => camera.active) ?? cameras[0]
-  return active ? active.id : null
-}
 
 function viewDirection(): Vec3 {
   const cp = Math.cos(view.pitch)
@@ -149,54 +147,49 @@ function viewBasis(): { forward: Vec3; right: Vec3; up: Vec3 } {
   return { forward, right, up }
 }
 
-function applyView() {
-  if (playing.value || selectedScene.value === null) return
-  try {
-    const scene = selectedScene.value
-    let camera = activeCameraId(scene)
-    if (camera === null) {
-      camera = corona.createCamera(scene, { view: { open: true, width: 1280, height: 720 } })
-      corona.setActiveCamera(scene, camera)
+const viewportCamera = createViewportCamera({
+  read({ position, forward, fov }) {
+    if (position) view.position = [...position]
+    if (forward) {
+      const length = Math.hypot(...forward) || 1
+      view.yaw = Math.atan2(forward[0] / length, forward[2] / length)
+      view.pitch = Math.asin(Math.max(-1, Math.min(1, forward[1] / length)))
     }
+    if (typeof fov === 'number') view.fov = fov
+  },
+  write(scene, camera) {
     corona.setCameraPose(scene, camera, {
-      position: view.position,
+      position: [...view.position],
       forward: viewDirection(),
       world_up: [0, 1, 0],
       fov: view.fov,
     })
-  } catch {
-    // 交互期间的瞬时错误（例如相机刚被删除）直接忽略。
-  }
+  },
+  created: () => cameraPanel.value?.refresh(),
+  failed: reason => { error.value = describeError(reason) },
+})
+
+function applyView() {
+  if (!playing.value) void viewportCamera.apply()
 }
 
 function scheduleApply() {
-  if (applyPending) return
-  applyPending = true
-  requestAnimationFrame(() => {
-    applyPending = false
+  if (applyFrame) return
+  applyFrame = requestAnimationFrame(() => {
+    applyFrame = 0
     applyView()
   })
 }
 
-/** 从当前活动相机读回位姿，避免第一次拖动时视角跳变。 */
-function syncViewFromCamera(scene: number) {
-  try {
-    const cameras = corona.listCameras(scene)
-    const active = cameras.find((camera) => camera.active) ?? cameras[0]
-    if (!active) return
-    const position = active.pose.position
-    if (position) view.position = [position[0], position[1], position[2]]
-    const forward = active.pose.forward
-    if (forward) {
-      const length = Math.hypot(forward[0], forward[1], forward[2]) || 1
-      view.yaw = Math.atan2(forward[0] / length, forward[2] / length)
-      view.pitch = Math.asin(Math.max(-1, Math.min(1, forward[1] / length)))
-    }
-    if (typeof active.pose.fov === 'number') view.fov = active.pose.fov
-  } catch {
-    // 读不到就保持当前状态。
-  }
+function cancelScheduledView() {
+  if (applyFrame) cancelAnimationFrame(applyFrame)
+  applyFrame = 0
 }
+
+watch(selectedScene, scene => {
+  cancelScheduledView()
+  if (scene === null) void viewportCamera.select(null)
+}, { flush: 'sync' })
 
 /** 聚焦：把相机放到选中 actor 前方并看向它（没有选中就回到原点方向）。 */
 /** 按 pitch/yaw/roll（弧度，Rz·Ry·Rx）旋转一个向量。 */
@@ -221,7 +214,7 @@ function rotateVec(value: Vec3, rotation: { pitch?: number; yaw?: number; roll?:
 function focusSelection() {
   if (selectedScene.value === null) return
   // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
-  syncViewFromCamera(selectedScene.value)
+  void viewportCamera.select(selectedScene.value)
   let center: Vec3 = [0, 0, 0]
   let radius = 2
   try {
@@ -416,6 +409,7 @@ async function refreshScenes() {
 // 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
 // `isProject` 为 false 表示这是外部场景导入：场景能编辑，但没有项目可写盘，不能开自动保存。
 function onProjectOpened(scene: number, isProject = true) {
+  resetCameraRequests()
   projectOpen.value = isProject
   projectEpoch.value += 1
   sceneDirty.value = false
@@ -432,8 +426,32 @@ function onStatus(payload: { tone: 'info' | 'success' | 'error'; text: string })
 }
 
 function markSceneDirty(): void {
+  sceneEditRevision.value += 1
   sceneDirty.value = true
   lastSceneEdit = Date.now()
+}
+
+// A panel can be unmounted while its explicit edits are in flight. Keep the
+// project's dirty flag independent of which scene or tab is currently visible.
+let cameraGeneration = 0
+function resetCameraRequests() {
+  cameraGeneration++
+  pendingCameraEdits.value = 0
+  cancelScheduledView()
+  viewportCamera.reset()
+}
+
+async function trackCameraEdit(request: Promise<number>) {
+  const generation = cameraGeneration
+  pendingCameraEdits.value++
+  try {
+    await request
+    if (generation === cameraGeneration) markSceneDirty()
+  } catch {
+    // The originating panel reports failures. A failed request is not an edit.
+  } finally {
+    if (generation === cameraGeneration) pendingCameraEdits.value--
+  }
 }
 
 function onSceneEdited(): void {
@@ -447,6 +465,10 @@ function onProjectSaved(): void {
 }
 
 function onProjectClosed(): void {
+  resetCameraRequests()
+  selectedScene.value = null
+  selectedActor.value = null
+  actors.value = []
   refreshScenes()
   projectOpen.value = false
   sceneDirty.value = false
@@ -499,7 +521,7 @@ async function saveAll(): Promise<boolean> {
 }
 
 function runAutoSave(): void {
-  if (playing.value || autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
+  if (playing.value || pendingCameraEdits.value || autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
   if (Date.now() - lastSceneEdit < AUTOSAVE_IDLE_MS) return
   autoSaveBusy = true
   void (async () => {
@@ -548,31 +570,21 @@ watch([selectedScene, selectedActor], ([scene, actor]) => {
   if (!applyingRemoteSelection) publishSelection({ scene, actor })
 })
 
-/** 开始页创建/打开项目后进入编辑器；默认相机由 selectScene -> ensureCamera 创建。 */
+/** 开始页创建/打开项目后进入编辑器；选择场景时异步补齐默认相机。 */
 function enterProject(scene: number, isProject = true) {
   started.value = true
   onProjectOpened(scene, isProject)
 }
 
-function ensureCamera(scene: number) {  if (corona.listCameras(scene).length > 0) return
-  // 环境参数由引擎默认值决定，前端不覆盖也不提供修改入口。
-  // 新建场景没有相机：给一个能看见原点的默认视角，否则引擎不渲染任何画面。
-  const id = corona.createCamera(scene, {
-    pose: { position: [2.5, 1.5, -3.5], forward: [-0.5, -0.25, 1], world_up: [0, 1, 0], fov: 60 },
-    view: { open: true, width: 1280, height: 720 },
-  })
-  corona.setActiveCamera(scene, id)
-}
-
 function selectScene(id: number) {
+  if (playing.value) return
   withErrors(() => {
     selectedScene.value = id
     selectedActor.value = null
     propertyTab.value = 'camera'
-    ensureCamera(id)
-    syncViewFromCamera(id)
     actors.value = []
     void refreshActors()
+    void viewportCamera.select(id)
   })
 }
 
@@ -693,6 +705,7 @@ function applyPlayState(state: PlayState): void {
     return
   }
   if (state.active) {
+    resetCameraRequests()
     capturePlaySelection()
     projectOpenBeforePlay = projectOpen.value
     playing.value = true
@@ -793,7 +806,7 @@ onMounted(() => {
   window.addEventListener('blur', () => pressed.clear())
   window.setInterval(runAutoSave, AUTOSAVE_TICK_MS)
   window.addEventListener('beforeunload', (event) => {
-    if (!sceneDirty.value && !blueprintDirty.value && !uiDirty.value) return
+    if (!editingDirty.value) return
     event.preventDefault()
     event.returnValue = ''
   })
@@ -809,7 +822,11 @@ onMounted(() => {
   window.addEventListener('contextmenu', (event) => event.preventDefault())
 })
 
-onBeforeUnmount(() => debouncedSceneChanged.cancel())
+onBeforeUnmount(() => {
+  resetCameraRequests()
+  cancelAnimationFrame(moveFrame)
+  debouncedSceneChanged.cancel()
+})
 </script>
 
 <template>
@@ -827,6 +844,8 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
       <ProjectBar
         ref="projectBar"
         :dirty="editingDirty"
+        :pending-edits="pendingCameraEdits > 0"
+        :edit-revision="sceneEditRevision"
         :disabled="playing"
         @opened="onProjectOpened"
         @saved="onProjectSaved"
@@ -835,14 +854,14 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
       />
       <button
         class="topbar__saveall"
-        :disabled="!projectOpen || playing"
+        :disabled="!projectOpen || playing || pendingCameraEdits > 0"
         title="保存工程、蓝图和界面（Ctrl+Shift+S）"
         @click="saveAll"
       >保存全部</button>
       <button
         class="topbar__play"
         data-action="play-start"
-        :disabled="!projectOpen || playing || playBusy"
+        :disabled="!projectOpen || playing || playBusy || pendingCameraEdits > 0"
         title="运行（F5）"
         @click="startPlay"
       >▶ Play</button>
@@ -1008,7 +1027,10 @@ onBeforeUnmount(() => debouncedSceneChanged.cancel())
           <div class="inspector__body">
             <CameraPanel
               v-if="propertyTab === 'camera' && selectedScene !== null"
+              ref="cameraPanel"
+              :key="`${projectEpoch}-${selectedScene}`"
               :scene="selectedScene"
+              @creating="trackCameraEdit"
               @changed="onSceneEdited"
             />
             <AudioPanel

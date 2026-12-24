@@ -6,7 +6,7 @@ import { errorText } from '../ui/errors'
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
 // the archive and the engine builds the scene. These buttons only forward the outcome to the
 // status bar through the `status` event — the editor shell owns where it is displayed.
-const props = defineProps<{ dirty?: boolean; disabled?: boolean }>()
+const props = defineProps<{ dirty?: boolean; disabled?: boolean; pendingEdits?: boolean; editRevision?: number }>()
 
 const emit = defineEmits<{
   (event: 'opened', scene: number): void
@@ -71,7 +71,16 @@ const importScene = async (): Promise<void> => {
 }
 
 const saveProject = async (quiet = false): Promise<boolean> => {
+  if (props.pendingEdits) {
+    if (!quiet) emit('status', { tone: 'info', text: '正在创建相机，请稍后保存' })
+    return false
+  }
+  const revision = props.editRevision
   const saved = await run('保存', () => project.save(), quiet)
+  if (saved && (props.pendingEdits || revision !== props.editRevision)) {
+    if (!quiet) emit('status', { tone: 'info', text: '保存期间有新改动，请再次保存' })
+    return false
+  }
   if (saved) emit('saved')
   return saved
 }
@@ -93,7 +102,7 @@ defineExpose({ save: saveProject })
   <div class="topbar__actions">
     <button class="btn" :disabled="!canAct" @click="openProject">打开项目</button>
     <button class="btn" :disabled="!canAct" @click="importScene">导入场景</button>
-    <button class="btn" :disabled="!canAct || !openedName" @click="saveProject()">保存</button>
+    <button class="btn" :disabled="!canAct || !openedName || pendingEdits" @click="saveProject()">保存</button>
     <button class="btn" :disabled="!canAct || !openedName" @click="closeProject">关闭</button>
     <span v-if="openedName" class="topbar__project" :title="openedName">{{ openedName }}</span>
     <span
