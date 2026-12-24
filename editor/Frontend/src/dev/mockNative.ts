@@ -307,7 +307,6 @@ Object.assign(bridge, {
   'model.state': () => 'ready',
   'model.release': () => undefined,
 
-  'editor.create_panel': () => undefined,
   'editor.pick_path': () => {
     window.setTimeout(() => emit('editor.path', { path: null }), 0)
   },

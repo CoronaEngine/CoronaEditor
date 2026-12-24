@@ -182,9 +182,6 @@ const raw: RawBridge | undefined = (window as unknown as { coronaNative?: RawBri
   .coronaNative
 
 export const bridgeAvailable = raw !== undefined
-export const nativePanelsAvailable =
-  typeof raw?.['editor.create_panel'] === 'function'
-
 function call<T>(method: string, ...args: unknown[]): T {
   const fn = raw?.[method]
   if (!fn) {
@@ -194,10 +191,6 @@ function call<T>(method: string, ...args: unknown[]): T {
 }
 
 export const corona = {
-  // engine
-  /** Create one native ImGui-docked editor panel (camera/audio/assets/actor/material). */
-  createPanel: (kind: string) => call<void>('editor.create_panel', kind),
-
   // scenes
   async listScenes(): Promise<SceneInfo[]> {
     const items = await reflection.invoke<Array<Omit<SceneInfo, 'simulation'> & { simulation_enabled: boolean }>>(
@@ -363,8 +356,6 @@ export function on(event: string, handler: EventHandler): () => void {
 export const editor = {
   /** Settle pending scene writes so a save sees what the user just did. */
   flush: () => call<void>('engine.flush'),
-  /** Native dock panel: one tab per kind (camera/audio/assets/actor/material). */
-  createPanel: (kind: string) => call<void>('editor.create_panel', kind),
 }
 
 export const project = {
