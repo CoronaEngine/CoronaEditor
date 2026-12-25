@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { on, ReflectionClient, type RemoteObject } from './reflection'
+import { BindingClient, Bindings } from './reflectionClient'
 import fixture from './dev/reflection.fixture.json'
 
 it('binds new names from metadata once per document and discards stale references', async () => {
@@ -134,4 +135,18 @@ it('binds playback and model lifetime to the correct scene objects', async () =>
   expect(call).toHaveBeenLastCalledWith('set', {
     name: 'vision', target: { scene: 2, camera: 3 }, value: { denoise: false },
   })
+})
+
+it('binds an independent host with its own tuple layout and no editor globals', async () => {
+  const schema = {
+    enums: {}, types: {}, structures: { Pair: { flag: 'bool', n: 'int32' } },
+    tuples: { Pair: ['bool', 'int32'] },
+    functions: { accept: { parameters: [{ name: 'pair', type: 'Pair', required: true }], returnType: 'void' } },
+  }
+  const send = vi.fn().mockResolvedValueOnce(schema).mockResolvedValue(null)
+  const api = await new BindingClient(Bindings, send).bind()
+  await api.functions.accept({ args: [[true, 2]] })
+  await expect(api.functions.accept({ args: [[2, true]] })).rejects.toThrow('expects bool')
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(api).not.toHaveProperty('scene')
 })

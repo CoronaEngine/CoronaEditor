@@ -322,6 +322,10 @@
       "render_mode": "string"
     }
   },
+  "tuples": {
+    "Color": ["double", "double", "double", "double"],
+    "Vec3": ["double", "double", "double"]
+  },
   "types": {
     "Actor": {
       "methods": {
