@@ -35,7 +35,7 @@ function objectDeps(read) {
     actor: { transform: { position: {}, rotation: {}, scale: {} }, mechanics: {}, cameraLock: { position: {} } },
     aliasDraft: { value: '' }, aliasError: { value: '' }, axes: ['x', 'y', 'z'],
     assignVector: (target, values, fallback) => Object.assign(target, values || fallback),
-    readFollowCamera: data => data.follow_camera, normalizeBodyType: value => value || 'dynamic',
+    normalizeBodyType: value => value || 'dynamic',
     syncViewportTransformBaseline() {}, logError() {}, unwrap: value => value,
     editorApi: { scene: { readActorProperties: read } },
   };
@@ -47,7 +47,7 @@ test('Object loads a scoped property projection and preserves opaque native iden
     return { archive_session: 'archive', scene: 'scene.ini', name: 'Probe', actor_guid: 'guid',
       handle: '18446744073709551615', actor_type: 'audio', load_status: 'error',
       load_error: { code: 'MISSING', message: 'missing resource' }, model: 'probe.wav',
-      body_type: 'static', follow_camera: true, geometry: { position: [1, 2, 3] },
+      body_type: 'static', geometry: { position: [1, 2, 3] },
       camera_lock: { enabled: true, position_offset: [0, 0, 2] } };
   });
   await handler('views/sidebar/Object', 'loadActor', deps)('scene.ini', 'Probe', 'archive', 'guid');

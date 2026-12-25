@@ -92,7 +92,7 @@ test('Actor properties merge state, physics and camera lock into one raw V8 patc
   const stringify = JSON.stringify, parse = JSON.parse;
   t.after(() => { JSON.stringify = stringify; JSON.parse = parse; });
   JSON.stringify = JSON.parse = () => { throw new Error('JSON properties are forbidden'); };
-  const patch = { archive_session: 'archive', visible: false, follow_camera: true,
+  const patch = { archive_session: 'archive', visible: false,
     mechanics: { mass: 4, body_type: 'kinematic', linear_lock: [true, false, false] },
     camera_lock: { enabled: true, position_offset: [1, 2, 3] }, animation_sources: [] };
   assert.equal(await editorApi.scene.setActorProperties('scene.ini', 'actor-id', patch), result);
