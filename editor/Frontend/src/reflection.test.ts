@@ -73,8 +73,8 @@ it('preserves 64-bit integers without rounding', async () => {
   const large = 9223372036854775807n
   const call = vi.fn().mockResolvedValueOnce(fixture).mockResolvedValue({ $int: '18446744073709551615' })
   const api = await new ReflectionClient(call).bind()
-  expect(await api.functions['scene.stop_sound']({ args: [1, large] })).toBe(18446744073709551615n)
-  expect(call.mock.calls[1][1].args[1]).toEqual({ $int: String(large) })
+  expect(await api.scene(1).methods.stop_sound({ args: [large] })).toBe(18446744073709551615n)
+  expect(call.mock.calls[1][1].args[0]).toEqual({ $int: String(large) })
 })
 
 it('does not fall back to business RPC when native reflection is absent', async () => {

@@ -27,61 +27,6 @@
     ]
   },
   "functions": {
-    "actor.clear_foot_plant": {
-      "parameters": [
-        {
-          "name": "scene",
-          "required": true,
-          "type": "int64"
-        },
-        {
-          "name": "actor",
-          "required": true,
-          "type": "int64"
-        },
-        {
-          "name": "bone",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "returnType": "void"
-    },
-    "actor.set_foot_plant": {
-      "parameters": [
-        {
-          "name": "scene",
-          "required": true,
-          "type": "int64"
-        },
-        {
-          "name": "actor",
-          "required": true,
-          "type": "int64"
-        },
-        {
-          "name": "bone",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "name": "chain_length",
-          "required": false,
-          "type": "int64"
-        },
-        {
-          "name": "damping",
-          "required": false,
-          "type": "double"
-        },
-        {
-          "name": "weight_decay",
-          "required": false,
-          "type": "double"
-        }
-      ],
-      "returnType": "void"
-    },
     "engine.create_scene": {
       "parameters": [
         {
@@ -109,31 +54,6 @@
     "scene.revision": {
       "parameters": [],
       "returnType": "uint64"
-    },
-    "scene.sound_count": {
-      "parameters": [
-        {
-          "name": "scene",
-          "required": true,
-          "type": "int64"
-        }
-      ],
-      "returnType": "int64"
-    },
-    "scene.stop_sound": {
-      "parameters": [
-        {
-          "name": "scene",
-          "required": true,
-          "type": "int64"
-        },
-        {
-          "name": "sound",
-          "required": true,
-          "type": "int64"
-        }
-      ],
-      "returnType": "void"
     }
   },
   "structures": {
@@ -323,12 +243,31 @@
     }
   },
   "tuples": {
-    "Color": ["double", "double", "double", "double"],
-    "Vec3": ["double", "double", "double"]
+    "Color": [
+      "double",
+      "double",
+      "double",
+      "double"
+    ],
+    "Vec3": [
+      "double",
+      "double",
+      "double"
+    ]
   },
   "types": {
     "Actor": {
       "methods": {
+        "clear_foot_plant": {
+          "parameters": [
+            {
+              "name": "bone",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "returnType": "void"
+        },
         "destroy": {
           "parameters": [],
           "returnType": "void"
@@ -383,6 +322,31 @@
             {
               "name": "speed",
               "required": true,
+              "type": "double"
+            }
+          ],
+          "returnType": "void"
+        },
+        "set_foot_plant": {
+          "parameters": [
+            {
+              "name": "bone",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "name": "chain_length",
+              "required": false,
+              "type": "int32"
+            },
+            {
+              "name": "damping",
+              "required": false,
+              "type": "double"
+            },
+            {
+              "name": "weight_decay",
+              "required": false,
               "type": "double"
             }
           ],
@@ -658,6 +622,16 @@
             }
           ],
           "returnType": "ScreenshotState"
+        },
+        "stop_sound": {
+          "parameters": [
+            {
+              "name": "sound",
+              "required": true,
+              "type": "uint64"
+            }
+          ],
+          "returnType": "void"
         }
       },
       "properties": {
@@ -708,6 +682,10 @@
         "simulation_enabled": {
           "type": "bool",
           "writable": true
+        },
+        "sound_count": {
+          "type": "uint64",
+          "writable": false
         }
       }
     }

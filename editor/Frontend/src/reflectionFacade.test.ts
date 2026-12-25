@@ -37,13 +37,13 @@ it('keeps concurrent picker replies with the originating request', async () => {
   }
 })
 
-it('preserves all 64 sound handle bits when the stop parameter is signed', async () => {
+it('preserves all 64 sound handle bits when stopping a sound', async () => {
   const host = (window as unknown as { coronaNative: Record<string, (...args: unknown[]) => unknown> }).coronaNative
   const transport = vi.spyOn(host, '__reflection')
   try {
     await corona.stopSound(1, 0xffffffffffffffffn)
     expect(transport).toHaveBeenCalledWith('invoke', expect.objectContaining({
-      name: 'scene.stop_sound', args: [1, { $int: '-1' }],
+      target: { scene: 1 }, name: 'stop_sound', args: [{ $int: '18446744073709551615' }],
     }))
     await expect(corona.stopSound(1, 1n << 64n)).rejects.toThrow()
   } finally {

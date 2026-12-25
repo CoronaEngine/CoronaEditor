@@ -71,7 +71,7 @@ async function load() {
     groups.value = ['transform', 'mechanics', ...grouped.filter(name => !(name in groupLabels))]
       .filter(name => grouped.includes(name))
     selected.value = object
-    footTools.value = !!(api.functions['actor.set_foot_plant'] && api.functions['actor.clear_foot_plant'])
+    footTools.value = !!(object.methods.set_foot_plant && object.methods.clear_foot_plant)
     info.value = actor
   } catch (e) {
     if (current !== revision) return
@@ -107,9 +107,7 @@ async function applyFootPlant() {
   }
   try {
     error.value = null
-    const args = [props.scene, props.actor, footBone.value, foot.chain, foot.damping, foot.decay]
-    const api = await reflection.bind()
-    await api.functions['actor.set_foot_plant']({ args })
+    await selected.value?.methods.set_foot_plant({ args: [footBone.value, foot.chain, foot.damping, foot.decay] })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -118,9 +116,7 @@ async function applyFootPlant() {
 async function clearFootPlant() {
   try {
     error.value = null
-    const args = [props.scene, props.actor, footBone.value]
-    const api = await reflection.bind()
-    await api.functions['actor.clear_foot_plant']({ args })
+    await selected.value?.methods.clear_foot_plant({ args: [footBone.value] })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }

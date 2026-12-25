@@ -280,16 +280,11 @@ export const corona = {
   },
   async stopSound(scene: number, sound: number | bigint) {
     const api = await reflection.bind()
-    // SoundId is unsigned, but the legacy stop function takes the same bits as int64.
-    const parameter = api.schema.functions['scene.stop_sound'].parameters[1]
-    if (parameter.type === 'int64' && typeof sound === 'bigint' && BigInt.asUintN(64, sound) === sound) {
-      sound = BigInt.asIntN(64, sound)
-    }
-    return api.functions['scene.stop_sound']({ args: [scene, sound] })
+    return api.scene(scene).methods.stop_sound({ args: [sound] })
   },
   async soundCount(scene: number) {
     const api = await reflection.bind()
-    return api.functions['scene.sound_count']<number>({ args: [scene] })
+    return api.scene(scene).properties.sound_count.get<number>()
   },
 
   async requestScreenshot(scene: number, desc: ScreenshotDesc) {
