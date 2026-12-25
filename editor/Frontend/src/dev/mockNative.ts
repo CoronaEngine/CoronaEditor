@@ -12,6 +12,7 @@
  */
 import type { BlueprintGraph } from '../blueprint/types'
 import { createNode } from '../blueprint/nodes/graph'
+import type { SceneEnvironment } from '../corona'
 
 type Vec3 = [number, number, number]
 
@@ -106,6 +107,7 @@ function actor(
 }
 
 const scenes = [{ id: 1, name: 'main', enabled: true, simulation: false }]
+const environments = new Map<number, SceneEnvironment>()
 const actorMap = new Map<number, MockActor>()
 actorMap.set(1, actor(1, 'Wolf', 'ready', [0.6, 0, -0.4], [
   { name: 'body', base_color: [0.72, 0.68, 0.62, 1], metallic: 0, roughness: 0.65 },
@@ -342,6 +344,7 @@ function mockReflection(call: PreviewCall): unknown {
       case 'enabled': scene.enabled = Boolean(value); return
       case 'destroy':
         actors.forEach(a => actorMap.delete(a.id))
+        environments.delete(scene.id)
         scenes.splice(scenes.indexOf(scene), 1)
         return
       case 'create_actor': {
@@ -370,8 +373,26 @@ function mockRequest(name: string, raw: unknown) {
   if (name.startsWith('reflection.')) return mockReflection({ ...payload, op: name.slice(11) } as PreviewCall)
   let data: unknown = {}
   switch (name) {
+    case 'editor.environment.get':
+    case 'editor.environment.set': {
+      const scene = Number(payload.scene)
+      if (!scenes.some(s => s.id === scene)) throw new Error('Unknown scene')
+      const state: SceneEnvironment = environments.get(scene) ?? {
+        sun_direction: [1, 1, 1], sun_intensity: 200, sky_intensity: 300, authored_lighting: false,
+      }
+      if (name === 'editor.environment.set') {
+        Object.assign(state, payload.patch)
+        environments.set(scene, state)
+      }
+      return { ...state }
+    }
+    case 'editor.play_state':
+      return { active: false, state: 'idle' }
+    case 'ui.load':
+      return { document: null, project_url: '', unmanaged: false, page_stale: false }
     case 'project.create':
     case 'project.open':
+      if (name === 'project.create') environments.delete(1)
       projectName = String(payload.dir_stem ?? payload.path ?? 'MyProject')
       data = { scene: 1, name: projectName, project_path: `CoronaProjects/${projectName}` }
       break
@@ -379,7 +400,8 @@ function mockRequest(name: string, raw: unknown) {
       data = { name: projectName }
       break
     case 'project.import':
-      data = { scene: 1, name: 'Imported', diagnostics: [] }
+      environments.set(1, { sun_direction: [0, 1, 0], sun_intensity: 0, sky_intensity: 0, authored_lighting: false })
+      data = { scene: 1, name: 'Imported', archive_type: 'mitsuba3', diagnostics: [] }
       break
     case 'project.current':
       data = projectName ? { name: projectName, scene: 1 } : null

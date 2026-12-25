@@ -15,6 +15,13 @@ export interface SceneInfo {
 
 export type Vec3Json = [number, number, number]
 
+export interface SceneEnvironment {
+  sun_direction: Vec3Json
+  sun_intensity: number
+  sky_intensity: number
+  authored_lighting: boolean
+}
+
 export interface EulerRadians {
   pitch?: number
   yaw?: number
@@ -202,6 +209,10 @@ export const corona = {
   },
   destroyScene: (scene: number) => reflection.scene(scene).invoke<void>('destroy'),
   setSceneEnabled: (scene: number, enabled: boolean) => reflection.scene(scene).set('enabled', enabled),
+  sceneEnvironment: (scene: number) =>
+    request<SceneEnvironment>('editor.environment.get', { scene }),
+  setSceneEnvironment: (scene: number, patch: Partial<Omit<SceneEnvironment, 'authored_lighting'>>) =>
+    request<SceneEnvironment>('editor.environment.set', { scene, patch }),
 
   // Lists use field projections so repeated refreshes never allocate remote handles.
   async listActors(scene: number): Promise<ActorSummary[]> {

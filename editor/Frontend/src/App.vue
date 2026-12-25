@@ -4,6 +4,7 @@ import AssetPanel from './components/AssetPanel.vue'
 import AnimationPanel from './components/AnimationPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
 import CameraPanel from './components/CameraPanel.vue'
+import EnvironmentPanel from './components/EnvironmentPanel.vue'
 import MaterialPanel from './components/MaterialPanel.vue'
 import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
@@ -38,7 +39,7 @@ const mode = ref<ViewMode>(
   storedMode() ?? (window.location.hash.replace('#', '') === 'blueprint' ? 'blueprint' : 'scene'),
 )
 
-type PropertyTab = 'camera' | 'audio' | 'assets' | 'actor' | 'animation'
+type PropertyTab = 'camera' | 'environment' | 'audio' | 'assets' | 'actor' | 'animation'
 const propertyTab = ref<PropertyTab>('camera')
 
 function setMode(next: ViewMode) {
@@ -68,6 +69,7 @@ const uiDirty = ref(false)
 const projectEpoch = ref(0)
 const pendingCameraEdits = ref(0)
 const cameraPanel = ref<{ refresh: () => void } | null>(null)
+const environmentPanel = ref<InstanceType<typeof EnvironmentPanel> | null>(null)
 const projectOpen = ref(false)
 const playing = ref(false)
 const playBusy = ref(false)
@@ -81,7 +83,8 @@ let propertyTabBeforePlay: PropertyTab = 'camera'
 const sceneDirty = ref(false)
 const sceneEditRevision = ref(0)
 const blueprintDirty = ref(false)
-const editingDirty = computed(() => pendingCameraEdits.value > 0 || sceneDirty.value || blueprintDirty.value || uiDirty.value)
+const editingDirty = computed(() => pendingCameraEdits.value > 0 || environmentPanel.value?.pending ||
+  sceneDirty.value || blueprintDirty.value || uiDirty.value)
 let lastSceneEdit = 0
 let autoSaveBusy = false
 const AUTOSAVE_IDLE_MS = 4000
@@ -94,6 +97,7 @@ const PANEL_ITEMS = [
   { kind: 'outliner', label: '场景树' },
   { kind: 'actor', label: 'Actor' },
   { kind: 'camera', label: '相机' },
+  { kind: 'environment', label: '环境' },
   { kind: 'audio', label: '音频' },
   { kind: 'assets', label: '资产' },
   { kind: 'animation', label: '动画' },
@@ -466,6 +470,10 @@ function onProjectSaved(): void {
   lastSceneEdit = 0
 }
 
+async function flushEnvironment(): Promise<boolean> {
+  return environmentPanel.value?.flush() ?? true
+}
+
 function onProjectClosed(): void {
   resetCameraRequests()
   selectedScene.value = null
@@ -689,6 +697,7 @@ async function restorePlaySelection() {
   }
   if (selectedScene.value === null) return
   await refreshActors()
+  if (propertyTabBeforePlay === 'environment') propertyTab.value = 'environment'
   if (!actorGuidBeforePlay) return
   const actor = actors.value.find((item) => item.guid === actorGuidBeforePlay)
   if (actor) {
@@ -846,6 +855,7 @@ onBeforeUnmount(() => {
         ref="projectBar"
         :dirty="editingDirty"
         :pending-edits="pendingCameraEdits > 0"
+        :before-save="flushEnvironment"
         :edit-revision="sceneEditRevision"
         :disabled="playing"
         @opened="onProjectOpened"
@@ -1002,6 +1012,12 @@ onBeforeUnmount(() => {
             >相机</button>
             <button
               class="tabs__item"
+              :class="{ 'is-active': propertyTab === 'environment' }"
+              data-action="tab-environment"
+              @click="propertyTab = 'environment'"
+            >环境</button>
+            <button
+              class="tabs__item"
               :class="{ 'is-active': propertyTab === 'audio' }"
               data-action="tab-audio"
               @click="propertyTab = 'audio'"
@@ -1026,6 +1042,15 @@ onBeforeUnmount(() => {
             >动画</button>
           </nav>
           <div class="inspector__body">
+            <EnvironmentPanel
+              v-if="selectedScene !== null"
+              v-show="propertyTab === 'environment'"
+              ref="environmentPanel"
+              :key="`environment-${projectEpoch}-${selectedScene}`"
+              :scene="selectedScene"
+              :active="propertyTab === 'environment'"
+              @changed="markSceneDirty"
+            />
             <CameraPanel
               v-if="propertyTab === 'camera' && selectedScene !== null"
               ref="cameraPanel"

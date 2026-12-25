@@ -6,10 +6,16 @@ import { errorText } from '../ui/errors'
 // The page never touches the filesystem: it posts a signal, `embedded_python` parses or writes
 // the archive and the engine builds the scene. These buttons only forward the outcome to the
 // status bar through the `status` event — the editor shell owns where it is displayed.
-const props = defineProps<{ dirty?: boolean; disabled?: boolean; pendingEdits?: boolean; editRevision?: number }>()
+const props = defineProps<{
+  dirty?: boolean
+  disabled?: boolean
+  pendingEdits?: boolean
+  editRevision?: number
+  beforeSave?: () => Promise<boolean>
+}>()
 
 const emit = defineEmits<{
-  (event: 'opened', scene: number): void
+  (event: 'opened', scene: number, isProject: boolean): void
   (event: 'closed'): void
   (event: 'saved'): void
   (event: 'status', payload: { tone: 'info' | 'success' | 'error'; text: string }): void
@@ -47,7 +53,7 @@ async function run(label: string, action: () => Promise<unknown>, quiet = false)
     diagnostics.value = result.diagnostics ?? []
     openedName.value = result.name ?? result.archive_type ?? openedName.value
     if (!quiet) emit('status', { tone: 'success', text: `${label}完成` })
-    if (typeof result.scene === 'number') emit('opened', result.scene)
+    if (typeof result.scene === 'number') emit('opened', result.scene, !result.archive_type)
     return true
   } catch (reason) {
     emit('status', { tone: 'error', text: errorText(reason) })
@@ -73,6 +79,10 @@ const importScene = async (): Promise<void> => {
 const saveProject = async (quiet = false): Promise<boolean> => {
   if (props.pendingEdits) {
     if (!quiet) emit('status', { tone: 'info', text: '正在创建相机，请稍后保存' })
+    return false
+  }
+  if (await props.beforeSave?.() === false) {
+    if (!quiet) emit('status', { tone: 'error', text: '环境设置未能应用，已取消保存' })
     return false
   }
   const revision = props.editRevision
