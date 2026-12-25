@@ -17,23 +17,31 @@ const error = ref<string | null>(null)
 let timer = 0
 let loadToken = 0
 
-function guard(action: () => void) {
+async function guard(action: (scene: number, actor: number) => Promise<void>) {
+  if (props.actor === null) return
+  const token = loadToken
   try {
     error.value = null
-    action()
+    await action(props.scene, props.actor)
   } catch (reason) {
+    if (token !== loadToken) return
     error.value = reason instanceof Error ? reason.message : String(reason)
   }
 }
 
-function refreshState() {
+let refreshing = false
+async function refreshState() {
+  const token = loadToken
+  if (refreshing) return
   if (props.actor === null) {
     state.value = null
     clips.value = []
     return
   }
   try {
-    const next = corona.animationState(props.scene, props.actor)
+    refreshing = true
+    const next = await corona.animationState(props.scene, props.actor)
+    if (token !== loadToken) return
     state.value = next
     clips.value = next.clips ?? []
     if (!selectedClip.value && clips.value.length) {
@@ -43,9 +51,12 @@ function refreshState() {
         : clips.value[0].id
     }
   } catch (reason) {
+    if (token !== loadToken) return
     state.value = null
     clips.value = []
     error.value = reason instanceof Error ? reason.message : String(reason)
+  } finally {
+    refreshing = false
   }
 }
 
@@ -58,7 +69,8 @@ async function load() {
   status.value = ''
   if (props.actor === null) return
   try {
-    const info = corona.actorInfo(props.scene, props.actor)
+    const info = await corona.actorInfo(props.scene, props.actor)
+    if (token !== loadToken) return
     const config = await project.actorAnimationGet(props.scene, info.guid)
     if (token !== loadToken) return
     defaultConfig.value = config
@@ -75,52 +87,56 @@ async function load() {
 function applyLiveSettings() {
   if (props.actor === null) return
   if (state.value?.load_status !== 'ready') return
-  guard(() => {
-    corona.setAnimationLoop(props.scene, props.actor as number, loop.value)
-    corona.setAnimationSpeed(props.scene, props.actor as number, Number(speed.value))
+  guard(async (scene, actor) => {
+    await corona.setAnimationLoop(scene, actor, loop.value)
+    await corona.setAnimationSpeed(scene, actor, Number(speed.value))
   })
 }
 
 function play() {
   if (props.actor === null || !selectedClip.value) return
-  guard(() => {
-    corona.setAnimationLoop(props.scene, props.actor as number, loop.value)
-    corona.setAnimationSpeed(props.scene, props.actor as number, Number(speed.value))
-    corona.playAnimation(props.scene, props.actor as number, selectedClip.value, 0.2)
+  guard(async (scene, actor) => {
+    await corona.setAnimationLoop(scene, actor, loop.value)
+    await corona.setAnimationSpeed(scene, actor, Number(speed.value))
+    await corona.playAnimation(scene, actor, selectedClip.value, 0.2)
     refreshState()
   })
 }
 
 function togglePause() {
   if (props.actor === null || !state.value) return
-  guard(() => {
-    corona.pauseAnimation(props.scene, props.actor as number, !state.value?.paused)
+  guard(async (scene, actor) => {
+    await corona.pauseAnimation(scene, actor, !state.value?.paused)
     refreshState()
   })
 }
 
 function stop() {
   if (props.actor === null) return
-  guard(() => {
-    corona.stopAnimation(props.scene, props.actor as number)
+  guard(async (scene, actor) => {
+    await corona.stopAnimation(scene, actor)
     refreshState()
   })
 }
 
 async function saveDefault() {
+  const token = loadToken
   if (props.actor === null) return
   try {
     error.value = null
-    const info = corona.actorInfo(props.scene, props.actor)
+    const info = await corona.actorInfo(props.scene, props.actor)
+    if (token !== loadToken) return
     const saved = await project.actorAnimationSet(props.scene, info.guid, {
       clip: selectedClip.value,
       loop: loop.value,
       speed: Number(speed.value),
     })
+    if (token !== loadToken) return
     defaultConfig.value = saved
     status.value = saved.clip ? '默认动画已保存' : '已清除默认动画'
     emit('changed')
   } catch (reason) {
+    if (token !== loadToken) return
     error.value = reason instanceof Error ? reason.message : String(reason)
   }
 }
@@ -133,6 +149,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  loadToken++
   window.clearInterval(timer)
 })
 </script>

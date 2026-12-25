@@ -50,7 +50,7 @@ async function load() {
     const propsByName = object.properties
     // Position and rotation are aliases of transform. Avoid reading object references as values.
     const editable = Object.entries(propsByName).filter(([name, property]) => {
-      if (['position', 'rotation', 'has_body'].includes(name)) return false
+      if (['position', 'rotation', 'has_body', 'materials'].includes(name)) return false
       const leaf = property.type.replace(/(?:optional|list)</g, '').replace(/>/g, '')
       if (Object.hasOwn(api.schema.types, leaf)) return false
       return property.writable || ['name', 'transform', 'mechanics', 'visible'].includes(name)

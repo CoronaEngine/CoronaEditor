@@ -7,7 +7,7 @@ const initialPose: CameraInfo['pose'] = {
 /** Only automatic viewport cameras are coalesced. Panel clicks are separate edits. */
 export function createViewportCamera(handlers: {
   read: (pose: CameraInfo['pose']) => void
-  write: (scene: number, camera: number) => void
+  write: (scene: number, camera: number) => void | Promise<void>
   created: () => void
   failed: (reason: unknown) => void
 }) {
@@ -24,39 +24,41 @@ export function createViewportCamera(handlers: {
       return
     }
 
+    const request = { applyView }
+    pending.set(scene, request)
+    const current = () => selected === scene && pending.get(scene) === request
+    const write = async (id: number) => {
+      // Collapse input during a native write to the latest pose.
+      while (current() && request.applyView) {
+        request.applyView = false
+        await handlers.write(scene, id)
+      }
+    }
     try {
-      const cameras = corona.listCameras(scene)
+      const cameras = await corona.listCameras(scene)
+      if (!current()) return
       const active = cameras.find(camera => camera.active) ?? cameras[0]
       if (active) {
-        if (applyView) handlers.write(scene, active.id)
+        if (request.applyView) await write(active.id)
         else handlers.read(active.pose)
         return
       }
-    } catch (reason) {
-      // An existing camera can disappear during interactive movement.
-      if (!applyView) handlers.failed(reason)
-      return
-    }
-
-    const request = { applyView }
-    pending.set(scene, request)
-    try {
-      if (!applyView) handlers.read(initialPose)
+      if (!request.applyView) handlers.read(initialPose)
       const id = await corona.createCamera(scene, {
         pose: initialPose,
         view: { open: true, width: 1280, height: 720 },
       })
-      if (selected !== scene || pending.get(scene) !== request) return
-      const current = corona.listCameras(scene)
-      const other = current.find(camera => camera.active && camera.id !== id)
+      if (!current()) return
+      const views = await corona.listCameras(scene)
+      if (!current()) return
+      const other = views.find(camera => camera.active && camera.id !== id)
       if (other) {
-        // A user may have activated another camera while the default was pending.
         handlers.read(other.pose)
       } else {
-        corona.setActiveCamera(scene, id)
-        if (request.applyView) handlers.write(scene, id)
+        await corona.setActiveCamera(scene, id)
+        await write(id)
       }
-      handlers.created()
+      if (current()) handlers.created()
     } catch (reason) {
       if (selected === scene && pending.get(scene) === request) handlers.failed(reason)
     } finally {

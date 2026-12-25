@@ -19,21 +19,23 @@ const camera = (id: number, active = false): CameraInfo => ({
 
 function viewport() {
   const create = vi.spyOn(corona, 'createCamera')
-  const list = vi.spyOn(corona, 'listCameras').mockReturnValue([])
-  const activate = vi.spyOn(corona, 'setActiveCamera').mockImplementation(() => {})
+  const list = vi.spyOn(corona, 'listCameras').mockResolvedValue([])
+  const activate = vi.spyOn(corona, 'setActiveCamera').mockResolvedValue(undefined)
   const hooks = { read: vi.fn(), write: vi.fn(), created: vi.fn(), failed: vi.fn() }
   return { ...hooks, create, list, activate, view: createViewportCamera(hooks) }
 }
 
 afterEach(() => vi.restoreAllMocks())
 
-it('accepts native Promises, synchronous IDs and thrown errors through one async facade', async () => {
-  const native = (window as unknown as { coronaNative: Record<string, () => unknown> }).coronaNative
-  const create = vi.spyOn(native, 'camera.create')
-  create.mockResolvedValueOnce(7).mockReturnValueOnce(8).mockImplementationOnce(() => { throw Error('closed') })
-  await expect(corona.createCamera(1, {})).resolves.toBe(7)
-  await expect(corona.createCamera(1, {})).resolves.toBe(8)
-  await expect(corona.createCamera(1, {})).rejects.toThrow('closed')
+it('uses reflected camera objects without a legacy native function', async () => {
+  const native = (window as unknown as { coronaNative: Record<string, unknown> }).coronaNative
+  expect(native['camera.create']).toBeUndefined()
+  const id = await corona.createCamera(1, {})
+  await corona.setActiveCamera(1, id)
+  await corona.setCameraPose(1, id, { fov: 77 })
+  expect((await corona.listCameras(1)).find(c => c.id === id)).toMatchObject({ active: true, pose: { fov: 77 } })
+  await corona.destroyCamera(1, id)
+  await expect(corona.setActiveCamera(1, id)).rejects.toThrow('Unknown camera')
 })
 
 it('coalesces default creation and movement until it can activate then write the latest pose', async () => {
@@ -46,6 +48,7 @@ it('coalesces default creation and movement until it can activate then write the
   const selecting = view.select(1)
   void view.select(1)
   for (x = 1; x <= 30; ++x) void view.apply()
+  await Promise.resolve()
   expect(create).toHaveBeenCalledTimes(1)
   expect(list).toHaveBeenCalledTimes(1)
   expect(activate).not.toHaveBeenCalled()
@@ -64,7 +67,9 @@ it('shares an outstanding request when reselecting a scene and drops inactive sc
   create.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   const a = view.select(1)
   void view.apply()
+  await Promise.resolve()
   const b = view.select(2)
+  await Promise.resolve()
   void view.select(1)
   second.resolve(20)
   first.resolve(10)
@@ -79,8 +84,10 @@ it('ignores a retired project even with a reused scene ID, and can retry a curre
   const old = deferred<number>(), current = deferred<number>()
   create.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise).mockResolvedValueOnce(13)
   const a = view.select(1)
+  await Promise.resolve()
   view.reset()
   const b = view.select(1)
+  await Promise.resolve()
   old.reject(Error('retired'))
   await a
   void view.apply()
@@ -98,7 +105,7 @@ it('does not replace a camera that was manually activated during automatic creat
   create.mockResolvedValueOnce(10)
   const work = view.select(1)
   void view.apply()
-  list.mockReturnValue([camera(10), camera(11, true)])
+  list.mockResolvedValue([camera(10), camera(11, true)])
   await work
   expect(activate).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
@@ -119,23 +126,23 @@ it('submits every manual click, keeps the latest selection and ignores retired p
     button.click()
     button.click()
     expect(onCreating.mock.calls).toEqual([[first.promise], [second.promise]])
-    list.mockReturnValue([camera(12)])
+    list.mockResolvedValue([camera(12)])
     second.resolve(12)
     await second.promise
-    list.mockReturnValue([camera(11), camera(12)])
+    list.mockResolvedValue([camera(11), camera(12)])
     first.resolve(11)
     await first.promise
     await nextTick()
-    expect(host.querySelectorAll('.row')).toHaveLength(2)
+    await vi.waitFor(() => expect(host.querySelectorAll('.row')).toHaveLength(2))
     expect(host.querySelector('.row--selected')?.textContent).toContain('#12')
     button.click()
-    list.mockReturnValue([camera(21)])
+    list.mockResolvedValue([camera(21)])
     scene.value = 2
     await nextTick()
     stale.reject(Error('old scene'))
     await nextTick()
     expect(host.querySelector('.banner')).toBeNull()
-    expect(host.querySelector('.row--selected')?.textContent).toContain('#21')
+    await vi.waitFor(() => expect(host.querySelector('.row--selected')?.textContent).toContain('#21'))
   } finally {
     app.unmount()
   }
@@ -165,4 +172,28 @@ it('does not clear unsaved edits if a camera is pending or completed during a sa
   } finally {
     app.unmount()
   }
+})
+
+it('coalesces movement during an outstanding native write and drops the tail after reset', async () => {
+  const { view, list, write } = viewport()
+  list.mockResolvedValue([camera(1, true)])
+  await view.select(1)
+  const first = deferred<void>()
+  write.mockReturnValueOnce(first.promise)
+  const applying = view.apply()
+  await Promise.resolve()
+  expect(write).toHaveBeenCalledOnce()
+  for (let i = 0; i < 10; ++i) void view.apply()
+  first.resolve()
+  await applying
+  expect(write).toHaveBeenCalledTimes(2)
+  const retired = deferred<void>()
+  write.mockReturnValueOnce(retired.promise)
+  const last = view.apply()
+  await Promise.resolve()
+  void view.apply()
+  view.reset()
+  retired.resolve()
+  await last
+  expect(write).toHaveBeenCalledTimes(3)
 })

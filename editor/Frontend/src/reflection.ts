@@ -9,7 +9,7 @@ async function dispatch(op: string, params: Params) {
 }
 
 type Ref = { $ref: string; $type: string }
-type Target = Ref | { scene: number; actor?: number }
+type Target = Ref | { scene: number; actor?: number; camera?: number; model?: number }
 type Params = Record<string, unknown>
 type Call = (name: string, params: Params) => Promise<unknown>
 type Signature = { parameters: { name: string; type: string; required: boolean }[]; returnType: string }
@@ -162,6 +162,8 @@ class Bindings {
   }
 
   scene(scene: number) { return this.object('Scene', { scene }) }
+  camera(scene: number, camera: number) { return this.object('Camera', { scene, camera }) }
+  model(scene: number, model: number) { return this.object('Model', { scene, model }) }
   actor(scene: number, actor: number) { return this.object('Actor', { scene, actor }) }
 }
 

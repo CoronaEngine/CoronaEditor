@@ -41,6 +41,7 @@ it('routes the panel menu to the current document and focuses the selected secti
     }
     const field = (label: string) => host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
     const toggle = '启用太阳与天空大气'
+    await vi.advanceTimersByTimeAsync(0)
     expect(field(toggle).checked).toBe(true)
     field(toggle).click()
     await choose('相机')
@@ -49,6 +50,7 @@ it('routes the panel menu to the current document and focuses the selected secti
     expect(field('太阳强度').valueAsNumber).toBe(0)
     expect(field('天空强度').valueAsNumber).toBe(0)
     field(toggle).click()
+    await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(0)
     expect(field(toggle).checked).toBe(true)
     expect(field('太阳强度').valueAsNumber).toBe(200)

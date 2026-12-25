@@ -50,3 +50,26 @@ it('preserves all 64 sound handle bits when the stop parameter is signed', async
     transport.mockRestore()
   }
 })
+
+it('uses the reflected scene for lighting, materials, models and capture without business RPC', async () => {
+  const host = globalThis as unknown as { __mockEditorRequest: (op: string, params: unknown) => unknown }
+  const rpc = vi.spyOn(host, '__mockEditorRequest')
+  const scene = await corona.createScene('Reflection')
+  try {
+    const lighting = await corona.setSceneEnvironment(scene, { sun_intensity: 0 })
+    expect(lighting).toMatchObject({ sun_intensity: 0, sky_intensity: 300, authored_lighting: false })
+    const model = await corona.importModel(scene, 'preview.gltf')
+    expect(await corona.modelState(scene, model)).toBe('ready')
+    const actor = await corona.createActor(scene, { geometry: { model_id: model } })
+    await corona.releaseModel(scene, model)
+    await corona.setMaterials(scene, actor, [{ name: '*', metallic: 0 }])
+    expect((await corona.actorInfo(scene, actor)).materials).toEqual([{ name: '*', metallic: 0 }])
+    expect((await corona.animationState(scene, actor)).clips).toEqual([])
+    const shot = await corona.requestScreenshot(scene, { path: 'test.png' })
+    expect((await corona.screenshotState(scene, shot)).path).toBe('test.png')
+    expect(rpc).not.toHaveBeenCalled()
+  } finally {
+    await corona.destroyScene(scene)
+    rpc.mockRestore()
+  }
+})

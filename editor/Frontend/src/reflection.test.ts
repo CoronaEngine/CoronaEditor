@@ -117,3 +117,21 @@ it('shares one native revision watch and stops after the last unsubscribe', asyn
     vi.useRealTimers()
   }
 })
+
+it('binds playback and model lifetime to the correct scene objects', async () => {
+  const call = vi.fn().mockResolvedValueOnce(fixture).mockResolvedValue(null)
+  const api = await new ReflectionClient(call).bind()
+  const actor = api.actor(2, 3)
+  await actor.methods.play_animation({ args: ['walk', 0.2] })
+  expect(call).toHaveBeenLastCalledWith('invoke', expect.objectContaining({
+    name: 'play_animation', target: { scene: 2, actor: 3 }, args: ['walk', 0.2],
+  }))
+  await api.model(2, 3).methods.release()
+  expect(call).toHaveBeenLastCalledWith('invoke', expect.objectContaining({
+    name: 'release', target: { scene: 2, model: 3 },
+  }))
+  await api.camera(2, 3).properties.vision.set({ denoise: false })
+  expect(call).toHaveBeenLastCalledWith('set', {
+    name: 'vision', target: { scene: 2, camera: 3 }, value: { denoise: false },
+  })
+})

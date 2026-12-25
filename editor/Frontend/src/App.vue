@@ -164,7 +164,7 @@ const viewportCamera = createViewportCamera({
     if (typeof fov === 'number') view.fov = fov
   },
   write(scene, camera) {
-    corona.setCameraPose(scene, camera, {
+    return corona.setCameraPose(scene, camera, {
       position: [...view.position],
       forward: viewDirection(),
       world_up: [0, 1, 0],
@@ -217,15 +217,17 @@ function rotateVec(value: Vec3, rotation: { pitch?: number; yaw?: number; roll?:
   return [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2]
 }
 
-function focusSelection() {
+async function focusSelection() {
   if (selectedScene.value === null) return
   // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
-  void viewportCamera.select(selectedScene.value)
+  const scene = selectedScene.value, actor = selectedActor.value
+  await viewportCamera.select(scene)
+  if (scene !== selectedScene.value || actor !== selectedActor.value) return
   let center: Vec3 = [0, 0, 0]
   let radius = 2
   try {
     if (selectedActor.value !== null) {
-      const info = corona.actorInfo(selectedScene.value, selectedActor.value)
+      const info = await corona.actorInfo(scene, selectedActor.value)
       const position = (info.transform.position ?? [0, 0, 0]) as Vec3
       const scale = (info.transform.scale ?? [1, 1, 1]) as Vec3
       const rotation = info.transform.rotation ?? {}
@@ -257,6 +259,7 @@ function focusSelection() {
   } catch {
     // 对象刚被删除时退回原点。
   }
+  if (scene !== selectedScene.value || actor !== selectedActor.value) return
   const direction = viewDirection()
   const distance = Math.max(1, radius * 3)
   // 相机放在 actor 的"来向"一侧并沿用当前视线方向，actor 才会正对镜头。
