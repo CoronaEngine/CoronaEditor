@@ -155,7 +155,7 @@ it('does not clear unsaved edits if a camera is pending or completed during a sa
   const onSaved = vi.fn()
   const bar = ref<{ save: () => Promise<boolean> }>()
   const app = createApp(() => h(ProjectBar, {
-    ref: bar, pendingEdits: pending.value, editRevision: revision.value, onSaved,
+    ref: bar, isProject: true, scene: 1, pendingEdits: pending.value, editRevision: revision.value, onSaved,
   }))
   app.mount(document.createElement('div'))
   try {

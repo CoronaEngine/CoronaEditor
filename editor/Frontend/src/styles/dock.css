@@ -1,15 +1,10 @@
 /*
- * 左侧层级栏：分组（场景 / Actor）+ 行列表。
+ * 左侧层级栏：Actor 列表。
  * 行高 22px，选中用主色块 + 左侧 2px 主色条，和 Unity 的 Hierarchy 一致。
  */
 
 .dock__group {
   padding: 4px 0 6px;
-  border-bottom: 1px solid var(--c-line);
-}
-
-.dock__group:last-child {
-  border-bottom: 0;
 }
 
 .dock__group-head {

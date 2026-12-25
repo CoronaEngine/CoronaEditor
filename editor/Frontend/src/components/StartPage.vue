@@ -12,7 +12,7 @@ const RECENT_KEY = 'corona.recentProjects'
 const baseDir = ref('CoronaProjects')
 const projectName = ref('MyProject')
 const recent = ref<RecentProject[]>([])
-const busy = ref(false)
+const busy = ref(true)
 /** Which action is in flight; only that button shows its own progress label. */
 const pending = ref<'create' | 'open' | 'import' | null>(null)
 const error = ref<string | null>(null)
@@ -76,6 +76,8 @@ async function detectOpenProject(): Promise<void> {
     resume.value = resumeTarget(await project.current())
   } catch {
     // 没有打开的项目，或旧运行时没有 project.current。
+  } finally {
+    busy.value = false
   }
 }
 
@@ -88,7 +90,7 @@ async function run(
   action: () => Promise<unknown>,
   kind: 'create' | 'open' | 'import',
 ): Promise<void> {
-  if (busy.value) return
+  if (busy.value || resume.value) return
   busy.value = true
   pending.value = kind
   error.value = null
@@ -202,7 +204,7 @@ function openRecent(entry: RecentProject): void {
             <button
               class="btn btn--primary start__submit"
               data-action="start-create"
-              :disabled="busy || !bridgeAvailable"
+              :disabled="busy || !!resume || !bridgeAvailable"
               @click="createAndEnter"
             >
               {{ pending === 'create' ? '创建中…' : '创建并进入' }}
@@ -215,7 +217,7 @@ function openRecent(entry: RecentProject): void {
             <button
               class="btn start__submit"
               data-action="start-open"
-              :disabled="busy || !bridgeAvailable"
+              :disabled="busy || !!resume || !bridgeAvailable"
               @click="browseAndOpen"
             >
               {{ pending === 'open' ? '打开中…' : '浏览项目文件夹…' }}
@@ -228,7 +230,7 @@ function openRecent(entry: RecentProject): void {
             <button
               class="btn start__submit"
               data-action="start-import"
-              :disabled="busy || !bridgeAvailable"
+              :disabled="busy || !!resume || !bridgeAvailable"
               @click="browseAndImport"
             >
               {{ pending === 'import' ? '导入中…' : '选择场景文件…' }}
@@ -246,7 +248,7 @@ function openRecent(entry: RecentProject): void {
               v-for="entry in recent"
               :key="entry.path"
               class="start__recent-row"
-              :disabled="busy"
+              :disabled="busy || !!resume"
               @click="openRecent(entry)"
             >
               <span class="start__recent-name">{{ entry.name }}</span>

@@ -350,6 +350,9 @@ function mockReflection(call: PreviewCall): unknown {
       case 'enabled': scene.enabled = Boolean(value); return
       case 'destroy':
         actors.forEach(a => actorMap.delete(a.id))
+        for (const [id, camera] of cameraMap) {
+          if ((camera.scene ?? 1) === scene.id) cameraMap.delete(id)
+        }
         environments.delete(scene.id)
         scenes.splice(scenes.indexOf(scene), 1)
         return
@@ -379,6 +382,10 @@ function mockReflection(call: PreviewCall): unknown {
 function mockRequest(name: string, raw: unknown) {
   const payload = (raw ?? {}) as Record<string, unknown>
   let data: unknown = {}
+  // The preview uses handle 1 for the start page, including after an import is closed.
+  if (['project.create', 'project.open', 'project.import'].includes(name) && !scenes.some(s => s.id === 1)) {
+    scenes.push({ id: 1, name: 'main', enabled: true, simulation: false })
+  }
   switch (name) {
     case 'editor.play_state':
       return { active: false, state: 'idle' }

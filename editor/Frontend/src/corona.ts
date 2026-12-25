@@ -5,13 +5,6 @@ export { request }
 
 import { actorDescWithBody } from './sceneDesc'
 
-export interface SceneInfo {
-  id: number
-  name: string
-  enabled: boolean
-  simulation: boolean
-}
-
 export type Vec3Json = [number, number, number]
 
 export interface SceneEnvironment {
@@ -180,17 +173,6 @@ function call<T>(method: string, ...args: unknown[]): T {
 
 export const corona = {
   // scenes
-  async listScenes(): Promise<SceneInfo[]> {
-    const api = await reflection.bind()
-    const items = await api.functions['engine.scenes']<Array<Omit<SceneInfo, 'simulation'> & { simulation_enabled: boolean }>>({
-      fields: ['id', 'name', 'enabled', 'simulation_enabled'],
-    })
-    return items.map(({ simulation_enabled, ...scene }) => ({ ...scene, simulation: simulation_enabled }))
-  },
-  async createScene(name: string) {
-    const api = await reflection.bind()
-    return (await api.functions['engine.create_scene']<{ id: number }>({ args: [name], fields: ['id'] })).id
-  },
   async destroyScene(scene: number) {
     await (await reflection.bind()).scene(scene).methods.destroy()
   },

@@ -4,11 +4,16 @@ import './dev/mockNative'
 import { reflection } from './reflection'
 import { corona, pickPath } from './corona'
 
+async function createTestScene(name: string) {
+  const api = await reflection.bind()
+  return (await api.functions['engine.create_scene']<{ id: number }>({ args: [name], fields: ['id'] })).id
+}
+
 it('uses reflection for scene, actor and sound operations in preview', async () => {
-  const scene = await corona.createScene('Test')
+  const scene = await createTestScene('Test')
   const api = await reflection.bind()
   await api.scene(scene).properties.enabled.set(false)
-  expect(await corona.listScenes()).toContainEqual({ id: scene, enabled: false, simulation: false, name: 'Test' })
+  expect(await api.functions['engine.scenes']({ fields: ['id', 'name', 'enabled', 'simulation_enabled'] })).toContainEqual({ id: scene, enabled: false, simulation_enabled: false, name: 'Test' })
   const id = await corona.createActor(scene, { name: 'Test' })
   const actor = api.actor(scene, id)
   await actor.properties.name.set('Player')
@@ -54,7 +59,7 @@ it('preserves all 64 sound handle bits when stopping a sound', async () => {
 it('uses the reflected scene for lighting, materials, models and capture without business RPC', async () => {
   const host = globalThis as unknown as { __mockEditorRequest: (op: string, params: unknown) => unknown }
   const rpc = vi.spyOn(host, '__mockEditorRequest')
-  const scene = await corona.createScene('Reflection')
+  const scene = await createTestScene('Reflection')
   try {
     const lighting = await corona.setSceneEnvironment(scene, { sun_intensity: 0 })
     expect(lighting).toMatchObject({ sun_intensity: 0, sky_intensity: 300, authored_lighting: false })
