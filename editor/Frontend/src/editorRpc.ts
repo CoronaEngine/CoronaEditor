@@ -10,6 +10,34 @@ export class RpcClient {
   private connecting = false
   private nextId = 1
   private pending = new Map<number, Pending>()
+  private listeners = new Set<() => void>()
+  private reconnect?: ReturnType<typeof setTimeout>
+  private connectedBefore = false
+  private generation = 0
+
+  get version() { return this.generation }
+
+  on(_event: 'scene.changed', listener: () => void) {
+    this.listeners.add(listener)
+    this.ensureConnected()
+    return () => {
+      this.listeners.delete(listener)
+      if (!this.listeners.size) clearTimeout(this.reconnect)
+    }
+  }
+
+  private ensureConnected() {
+    if (this.socket || this.connecting) return
+    clearTimeout(this.reconnect)
+    this.connecting = true
+    this.connect(Date.now() + 15_000)
+  }
+
+  private invalidate() {
+    for (const listener of this.listeners) {
+      try { listener() } catch (error) { console.error(error) }
+    }
+  }
 
   constructor(
     private endpoint: () => string,
@@ -27,14 +55,12 @@ export class RpcClient {
       this.pending.set(id, { message, resolve, reject, timer })
       if (this.socket?.readyState === 1) {
         this.socket.send(message)
-      } else if (!this.socket && !this.connecting) {
-        this.connecting = true
-        this.connect(Date.now() + 15_000)
-      }
+      } else this.ensureConnected()
     })
   }
 
   private fail(message: string) {
+    this.generation++
     const socket = this.socket
     this.socket = undefined
     this.connecting = false
@@ -44,6 +70,9 @@ export class RpcClient {
     }
     this.pending.clear()
     socket?.close()
+    if (this.listeners.size) {
+      this.reconnect = setTimeout(() => this.ensureConnected(), 1000)
+    }
   }
 
   private connect(deadline: number) {
@@ -66,6 +95,8 @@ export class RpcClient {
         this.connecting = false
         ws.send(token)
         for (const entry of this.pending.values()) ws.send(entry.message)
+        if (this.connectedBefore) this.invalidate()
+        this.connectedBefore = true
       }
       ws.onclose = ws.onerror = () => {
         clearTimeout(timeout)
@@ -75,6 +106,10 @@ export class RpcClient {
         if (this.socket !== ws) return
         try {
           const response = JSON.parse(event.data)
+          if (response.jsonrpc === '2.0' && response.id === undefined && response.method === 'scene.changed') {
+            this.invalidate()
+            return
+          }
           const entry = this.pending.get(response.id)
           if (!entry) return
           this.pending.delete(response.id)
@@ -102,6 +137,13 @@ type Host = {
 
 const host = globalThis as Host
 const client = new RpcClient(() => host.coronaNative?.__rpcEndpoint?.() ?? '')
+
+export function connectionVersion() { return client.version }
+
+export function on(event: 'scene.changed', listener: () => void): () => void {
+  if (!host.coronaNative?.__rpcEndpoint || host.__mockEditorRequest) return () => {}
+  return client.on(event, listener)
+}
 
 export function hasEditorRpc() {
   return typeof host.coronaNative?.__rpcEndpoint === 'function' || !!host.__mockEditorRequest

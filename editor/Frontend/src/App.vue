@@ -801,14 +801,15 @@ const debouncedSceneChanged = createDebouncedRefresh(() => {
   })
 })
 
+let stopSceneEvents: (() => void) | undefined
 onMounted(() => {
   if (!bridgeAvailable) return
   withErrors(refreshScenes)
   subscribeSelection(applyRemoteSelection)
   void refreshPlayState()
   window.setInterval(refreshPlayState, 500)
-  // 引擎推送的场景变更事件：批量 actor.create 会连续触发多条；这里合并成一次列表刷新。
-  on('scene.changed', () => debouncedSceneChanged.schedule())
+  // 连续多帧的场景变更只刷新一次列表。
+  stopSceneEvents = on('scene.changed', () => debouncedSceneChanged.schedule())
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
   window.addEventListener('keydown', onShortcutKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
@@ -833,6 +834,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopSceneEvents?.()
   resetCameraRequests()
   cancelAnimationFrame(moveFrame)
   debouncedSceneChanged.cancel()

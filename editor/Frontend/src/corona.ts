@@ -136,25 +136,6 @@ export interface VisionSettings {
   denoise: boolean
 }
 
-export interface MoveInput {
-  velocity: Vec3Json
-  dt?: number
-  jump?: boolean
-  turn?: boolean
-  facing?: number
-}
-
-export interface MoveState {
-  valid: boolean
-  status: string
-  grounded: boolean
-  ceiling: boolean
-  collided: boolean
-  position: Vec3Json
-  normal: Vec3Json
-  rotation: Vec3Json
-}
-
 export interface ScreenshotDesc {
   path: string
   camera?: number
@@ -200,61 +181,41 @@ function call<T>(method: string, ...args: unknown[]): T {
 export const corona = {
   // scenes
   async listScenes(): Promise<SceneInfo[]> {
-    const items = await reflection.invoke<Array<Omit<SceneInfo, 'simulation'> & { simulation_enabled: boolean }>>(
-      'engine.scenes', [], ['id', 'name', 'enabled', 'simulation_enabled'])
+    const api = await reflection.bind()
+    const items = await api.functions['engine.scenes']<Array<Omit<SceneInfo, 'simulation'> & { simulation_enabled: boolean }>>({
+      fields: ['id', 'name', 'enabled', 'simulation_enabled'],
+    })
     return items.map(({ simulation_enabled, ...scene }) => ({ ...scene, simulation: simulation_enabled }))
   },
   async createScene(name: string) {
-    return (await reflection.invoke<{ id: number }>('engine.create_scene', [name], ['id'])).id
+    const api = await reflection.bind()
+    return (await api.functions['engine.create_scene']<{ id: number }>({ args: [name], fields: ['id'] })).id
   },
-  destroyScene: (scene: number) => reflection.scene(scene).invoke<void>('destroy'),
-  setSceneEnabled: (scene: number, enabled: boolean) => reflection.scene(scene).set('enabled', enabled),
+  async destroyScene(scene: number) {
+    await (await reflection.bind()).scene(scene).methods.destroy()
+  },
   sceneEnvironment: (scene: number) =>
     request<SceneEnvironment>('editor.environment.get', { scene }),
   setSceneEnvironment: (scene: number, patch: Partial<Omit<SceneEnvironment, 'authored_lighting'>>) =>
     request<SceneEnvironment>('editor.environment.set', { scene, patch }),
 
-  // Lists use field projections so repeated refreshes never allocate remote handles.
+  // Project only displayed fields to avoid retaining handles on repeated refreshes.
   async listActors(scene: number): Promise<ActorSummary[]> {
-    const items = await reflection.scene(scene).get<Array<Omit<ActorSummary, 'asset'> & { asset_state: AssetState }>>(
-      'actors', ['id', 'guid', 'name', 'visible', 'asset_state', 'transform', 'has_body'])
+    const api = await reflection.bind()
+    const items = await api.scene(scene).properties.actors.get<Array<Omit<ActorSummary, 'asset'> & { asset_state: AssetState }>>(
+      ['id', 'guid', 'name', 'visible', 'asset_state', 'transform', 'has_body'])
     return items.map(({ asset_state, ...actor }) => ({ ...actor, asset: asset_state }))
   },
   async createActor(scene: number, desc: ActorDesc) {
-    return (await reflection.scene(scene).invoke<{ id: number }>('create_actor', [], ['id'], { desc })).id
+    const api = await reflection.bind()
+    return (await api.scene(scene).methods.create_actor<{ id: number }>({ kwargs: { desc }, fields: ['id'] })).id
   },
-  destroyActor: (scene: number, actor: number) => reflection.actor(scene, actor).invoke<void>('destroy'),
-  actorProperties: (scene: number, actor: number) =>
-    reflection.actor(scene, actor).read<Pick<ActorInfo, 'name' | 'has_body' | 'transform'>>(
-      ['name', 'has_body', 'transform']),
+  async destroyActor(scene: number, actor: number) {
+    await (await reflection.bind()).actor(scene, actor).methods.destroy()
+  },
   actorInfo: (scene: number, actor: number) => call<ActorInfo>('actor.info', scene, actor),
-  setTransform: (scene: number, actor: number, transform: Transform) =>
-    reflection.actor(scene, actor).set('transform', transform),
-  setVisible: (scene: number, actor: number, visible: boolean) =>
-    reflection.actor(scene, actor).set('visible', visible),
-  setActorName: (scene: number, actor: number, name: string) =>
-    reflection.actor(scene, actor).set('name', name),
   setMaterials: (scene: number, actor: number, materials: MaterialState[]) =>
     call<void>('actor.set_materials', scene, actor, materials),
-  actorMechanics: (scene: number, actor: number) =>
-    reflection.actor(scene, actor).get<MechanicsState>('mechanics'),
-  setActorMechanics: (scene: number, actor: number, state: MechanicsState) =>
-    reflection.actor(scene, actor).set('mechanics', state),
-  moveActor: (scene: number, actor: number, input: MoveInput) =>
-    reflection.actor(scene, actor).invoke<void>('move', [input]),
-  actorMoveState: (scene: number, actor: number) =>
-    reflection.actor(scene, actor).get<MoveState>('move_state'),
-  setFootPlant: (
-    scene: number,
-    actor: number,
-    bone: string,
-    chainLength = 3,
-    damping = 0.88,
-    weightDecay = 0.8,
-  ) =>
-    reflection.invoke<void>('actor.set_foot_plant', [scene, actor, bone, chainLength, damping, weightDecay]),
-  clearFootPlant: (scene: number, actor: number, bone: string) =>
-    reflection.invoke<void>('actor.clear_foot_plant', [scene, actor, bone]),
   animationState: (scene: number, actor: number) =>
     call<AnimationState>('actor.animation_state', scene, actor),
   playAnimation: (scene: number, actor: number, clip: string, blendSeconds = 0.2) =>
@@ -287,11 +248,23 @@ export const corona = {
     call<void>('camera.set_vision', scene, camera, settings),
 
   // audio
-  playSound: (scene: number, { source, ...desc }: SoundDesc) =>
-    reflection.scene(scene).invoke<number | bigint>('play_sound', [desc, source ?? 0]),
-  stopSound: (scene: number, sound: number | bigint) =>
-    reflection.invoke<void>('scene.stop_sound', [scene, sound]),
-  soundCount: (scene: number) => reflection.invoke<number>('scene.sound_count', [scene]),
+  async playSound(scene: number, { source, ...desc }: SoundDesc) {
+    const api = await reflection.bind()
+    return api.scene(scene).methods.play_sound<number | bigint>({ args: [desc, source ?? 0] })
+  },
+  async stopSound(scene: number, sound: number | bigint) {
+    const api = await reflection.bind()
+    // SoundId is unsigned, but the legacy stop function takes the same bits as int64.
+    const parameter = api.schema.functions['scene.stop_sound'].parameters[1]
+    if (parameter.type === 'int64' && typeof sound === 'bigint' && BigInt.asUintN(64, sound) === sound) {
+      sound = BigInt.asIntN(64, sound)
+    }
+    return api.functions['scene.stop_sound']({ args: [scene, sound] })
+  },
+  async soundCount(scene: number) {
+    const api = await reflection.bind()
+    return api.functions['scene.sound_count']<number>({ args: [scene] })
+  },
 
   // screenshots
   requestScreenshot: (scene: number, desc: ScreenshotDesc) =>
@@ -337,37 +310,7 @@ export async function importModelAndCreateActor(
   return actor
 }
 
-// ---------------------------------------------------------------------------
-// Events: the engine pushes `scene.changed` / `model.state` through
-// window.__coronaEmit (see Corona::Systems::UI::publish_dynamic_event).
-// ---------------------------------------------------------------------------
-
-type EventHandler = (payload: unknown) => void
-const listeners = new Map<string, Set<EventHandler>>()
-
-;(window as unknown as { __coronaEmit?: (name: string, payload: unknown) => void }).__coronaEmit = (
-  name,
-  payload,
-) => {
-  listeners.get(name)?.forEach((handler) => handler(payload))
-}
-
-export function on(event: string, handler: EventHandler): () => void {
-  let set = listeners.get(event)
-  if (!set) {
-    set = new Set()
-    listeners.set(event, set)
-  }
-  set.add(handler)
-  return () => {
-    set?.delete(handler)
-  }
-}
-
-export const editor = {
-  /** Settle pending scene writes so a save sees what the user just did. */
-  flush: () => call<void>('engine.flush'),
-}
+export { on } from './editorRpc'
 
 export const project = {
   create: (payload: { base_dir: string; dir_stem: string }) =>
@@ -410,17 +353,7 @@ export const play = {
 }
 
 /** Native file dialog; resolves with an absolute path, or null when the host has none. */
-export function pickPath(title = '打开', filters = '', folder = false): Promise<string | null> {
-  const native = (window as unknown as { coronaNative?: Record<string, unknown> }).coronaNative
-  if (!native || typeof native['editor.pick_path'] !== 'function') {
-    return Promise.resolve(null)
-  }
-  return new Promise((resolve) => {
-    const off = on('editor.path', (payload) => {
-      off()
-      const chosen = (payload as { path?: string | null } | null)?.path
-      resolve(chosen ?? null)
-    })
-    call<void>('editor.pick_path', title, filters, folder)
-  })
+export async function pickPath(title = '打开', filters = '', folder = false): Promise<string | null> {
+  if (typeof raw?.['editor.pick_path'] !== 'function') return null
+  return call<Promise<string | null>>('editor.pick_path', title, filters, folder)
 }

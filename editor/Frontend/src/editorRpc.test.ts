@@ -46,3 +46,46 @@ it('waits for runtime startup and never replays a write on reconnect', async () 
     vi.useRealTimers()
   }
 })
+
+it('routes notifications independently of responses and removes listeners', async () => {
+  const ws = { send: vi.fn(), close: vi.fn() } as unknown as WebSocket
+  const client = new RpcClient(() => '12345:secret', () => ws)
+  const listener = vi.fn()
+  const off = client.on('scene.changed', listener)
+  const result = client.call('project.current', {})
+  ws.onopen!({} as Event)
+  const notify = () => ws.onmessage!({data:'{"jsonrpc":"2.0","method":"scene.changed","params":{}}'} as MessageEvent)
+  notify()
+  off()
+  notify()
+  expect(listener).toHaveBeenCalledTimes(1)
+  ws.onmessage!({data:'{"jsonrpc":"2.0","id":1,"result":7}'} as MessageEvent)
+  await expect(result).resolves.toBe(7)
+})
+
+it('reconnects an idle scene subscriber and refreshes changes missed during disconnect', () => {
+  vi.useFakeTimers()
+  try {
+    const sockets: WebSocket[] = []
+    const client = new RpcClient(() => '12345:secret', () => {
+      const ws = { send: vi.fn(), close: vi.fn() } as unknown as WebSocket
+      sockets.push(ws)
+      return ws
+    })
+    const listener = vi.fn()
+    const stop = client.on('scene.changed', listener)
+    sockets[0].onopen!({} as Event)
+    sockets[0].onclose!({} as CloseEvent)
+    vi.advanceTimersByTime(1000)
+    sockets[1].onopen!({} as Event)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(sockets[1].send).toHaveBeenCalledTimes(1)
+    expect(sockets[1].send).toHaveBeenCalledWith('secret')
+    stop()
+    sockets[1].onclose!({} as CloseEvent)
+    vi.advanceTimersByTime(2000)
+    expect(sockets).toHaveLength(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
