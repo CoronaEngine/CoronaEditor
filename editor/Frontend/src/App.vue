@@ -58,6 +58,9 @@ const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
 const selectedScene = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
+const confirmActorDelete = ref(false)
+const deletingActor = ref(false)
+const deleteTarget = computed(() => actors.value.find(item => item.id === selectedActor.value))
 const error = ref<string | null>(null)
 const started = ref(false)
 const statusText = ref('')
@@ -646,6 +649,31 @@ function createActor() {
   })
 }
 
+watch([projectEpoch, selectedScene, selectedActor, playing, playBusy], () => {
+  confirmActorDelete.value = false
+})
+
+async function deleteActor() {
+  const scene = selectedScene.value
+  const actor = deleteTarget.value
+  const epoch = projectEpoch.value
+  if (!confirmActorDelete.value || scene === null || !actor || deletingActor.value || playing.value || playBusy.value) return
+  confirmActorDelete.value = false
+  deletingActor.value = true
+  try {
+    await withErrors(async () => {
+      await corona.destroyActor(scene, actor.id)
+      if (projectEpoch.value !== epoch || selectedScene.value === null || playing.value) return
+      markSceneDirty()
+      if (selectedScene.value !== scene) return
+      if (selectedActor.value === actor.id) selectedActor.value = null
+      await refreshActors()
+    })
+  } finally {
+    deletingActor.value = false
+  }
+}
+
 function selectActor(id: number) {
   selectedActor.value = id
   propertyTab.value = 'actor'
@@ -877,7 +905,7 @@ onBeforeUnmount(() => {
       <button
         class="topbar__play"
         data-action="play-start"
-        :disabled="!projectOpen || playing || playBusy || pendingCameraEdits > 0"
+        :disabled="!projectOpen || playing || playBusy || deletingActor || pendingCameraEdits > 0"
         title="运行（F5）"
         @click="startPlay"
       >▶ Play</button>
@@ -967,12 +995,23 @@ onBeforeUnmount(() => {
                   @click="importActorFile"
                 >导入</button>
                 <button
+                  class="icon-btn icon-btn--text"
+                  title="删除选中的 Actor"
+                  :disabled="!deleteTarget || playing || playBusy || deletingActor || confirmActorDelete"
+                  @click="confirmActorDelete = true"
+                >删除</button>
+                <button
                   class="icon-btn"
                   title="刷新 Actor 列表"
                   :disabled="selectedScene === null"
                   @click="refreshActors"
                 >↻</button>
               </span>
+            </div>
+            <div v-if="confirmActorDelete && deleteTarget" class="dock__delete" @keydown.esc="confirmActorDelete = false">
+              <p>删除「{{ deleteTarget.name }}」(#{{ deleteTarget.id }})？</p>
+              <button class="btn" @click="confirmActorDelete = false">取消</button>
+              <button class="btn" @click="deleteActor">确认删除</button>
             </div>
             <p v-if="importingActor" class="hint dock__hint">导入中…</p>
             <div class="dock__list">

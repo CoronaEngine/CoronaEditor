@@ -53,6 +53,20 @@
   padding: 0 8px 2px;
 }
 
+.dock__delete {
+  padding: 6px 8px;
+  background: var(--c-hover);
+  overflow-wrap: anywhere;
+}
+
+.dock__delete p {
+  margin: 0 0 6px;
+}
+
+.dock__delete button + button {
+  margin-left: 6px;
+}
+
 /* ---- 行 ---- */
 .row {
   display: flex;
