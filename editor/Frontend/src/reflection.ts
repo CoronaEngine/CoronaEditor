@@ -1,4 +1,12 @@
-import { connectionVersion, request } from './editorRpc'
+function native() {
+  return (globalThis as { coronaNative?: { __reflection?: Call } }).coronaNative?.__reflection
+}
+
+async function dispatch(op: string, params: Params) {
+  const call = native()
+  if (!call) throw Error('Native reflection unavailable')
+  return call(op, params)
+}
 
 type Ref = { $ref: string; $type: string }
 type Target = Ref | { scene: number; actor?: number }
@@ -72,21 +80,21 @@ function projection(schema: ReflectionSchema, type: string, fields?: string[]) {
 }
 
 export class ReflectionClient {
-  private cached?: { version: number; binding: Promise<Bindings> }
+  private cached?: { version: unknown; binding: Promise<Bindings> }
 
-  constructor(private readonly send: Call = request, private readonly version = connectionVersion) {}
+  constructor(private readonly send: Call = dispatch, private readonly version: () => unknown = native) {}
 
   bind(): Promise<Bindings> {
     const version = this.version()
-    if (this.cached?.version === version) return this.cached.binding
+    if (this.cached && this.cached.version === version) return this.cached.binding
     const current = () => {
       if (version !== this.version()) throw Error('Reflection session changed')
     }
-    const binding = this.send('reflection.describe', {}).then(schema => {
+    const binding = this.send('describe', {}).then(schema => {
       current()
       return new Bindings(schema as ReflectionSchema, async (method, params) => {
         current()
-        const result = await this.send('reflection.' + method, encode(params) as Params)
+        const result = await this.send(method, encode(params) as Params)
         current()
         return result
       })
@@ -217,3 +225,39 @@ export class RemoteObject {
 }
 
 export const reflection = new ReflectionClient()
+
+// Share one revision read across panels. Schedule after completion so a stalled
+// scene cannot fill the native queue or deliver stale events after unsubscribe.
+const listeners = new Set<() => void>()
+let timer: ReturnType<typeof setTimeout> | undefined
+let generation = 0
+
+async function watchScene(token: number, last?: number | bigint) {
+  try {
+    const api = await reflection.bind()
+    if (token !== generation) return
+    const revision = await api.functions['scene.revision']<number | bigint>()
+    if (token !== generation) return
+    if (last !== undefined && revision !== last) {
+      for (const notify of listeners) {
+        try { notify() } catch (error) { console.error(error) }
+      }
+    }
+    last = revision
+  } catch (error) {
+    if (token === generation) console.error(error)
+  }
+  if (token === generation) timer = setTimeout(() => watchScene(token, last), 100)
+}
+
+export function on(_event: 'scene.changed', listener: () => void) {
+  if (!native()) return () => {}
+  listeners.add(listener)
+  if (listeners.size === 1) void watchScene(++generation)
+  return () => {
+    if (listeners.delete(listener) && !listeners.size) {
+      generation++
+      clearTimeout(timer)
+    }
+  }
+}

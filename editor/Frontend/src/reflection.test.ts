@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest'
-import { ReflectionClient, type RemoteObject } from './reflection'
+import { on, ReflectionClient, type RemoteObject } from './reflection'
 import fixture from './dev/reflection.fixture.json'
 
-it('binds new names from metadata once per connection and discards stale references', async () => {
+it('binds new names from metadata once per document and discards stale references', async () => {
   const schema = structuredClone(fixture)
   Object.assign(schema.types.Actor.methods, { rename: {
     parameters: [{ name: 'label', type: 'string', required: true }], returnType: 'void',
@@ -17,7 +17,7 @@ it('binds new names from metadata once per connection and discards stale referen
   expect(Object.keys(actor.properties)).toEqual(Object.keys(schema.types.Actor.properties))
   expect(actor.properties.id.writable).toBe(false)
   await actor.methods.rename({ args: ['after'] })
-  expect(call).toHaveBeenLastCalledWith('reflection.invoke', expect.objectContaining({
+  expect(call).toHaveBeenLastCalledWith('invoke', expect.objectContaining({
     target: { scene: 1, actor: 2 }, name: 'rename', args: ['after'],
   }))
   version++
@@ -56,11 +56,11 @@ it('maps nested references and batches property reads and writes', async () => {
   const api = await new ReflectionClient(call).bind()
   const [actor] = await api.scene(1).properties.actors.get<RemoteObject[]>()
   expect(await actor.read(['name', 'visible'])).toEqual({ name: 'Player', visible: true })
-  expect(call).toHaveBeenNthCalledWith(3, 'reflection.batch', { calls: [
+  expect(call).toHaveBeenNthCalledWith(3, 'batch', { calls: [
     { op: 'get', name: 'name', target: ref }, { op: 'get', name: 'visible', target: ref },
   ] })
   await actor.update({ name: 'new' })
-  expect(call).toHaveBeenNthCalledWith(4, 'reflection.batch', {
+  expect(call).toHaveBeenNthCalledWith(4, 'batch', {
     calls: [{ op: 'set', target: ref, name: 'name', value: 'new' }],
   })
   await actor.release()
@@ -74,4 +74,46 @@ it('preserves 64-bit integers without rounding', async () => {
   const api = await new ReflectionClient(call).bind()
   expect(await api.functions['scene.stop_sound']({ args: [1, large] })).toBe(18446744073709551615n)
   expect(call.mock.calls[1][1].args[1]).toEqual({ $int: String(large) })
+})
+
+it('does not fall back to business RPC when native reflection is absent', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('__mockEditorRequest', request)
+  try {
+    await expect(new ReflectionClient().bind()).rejects.toThrow('Native reflection unavailable')
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shares one native revision watch and stops after the last unsubscribe', async () => {
+  vi.useFakeTimers()
+  let finish!: (revision: number) => void
+  const stalled = new Promise<number>(resolve => { finish = resolve })
+  const call = vi.fn().mockResolvedValueOnce(fixture).mockResolvedValueOnce(1)
+    .mockReturnValueOnce(stalled).mockResolvedValue(3)
+  vi.stubGlobal('coronaNative', { __reflection: call })
+  const a = vi.fn()
+  const b = vi.fn()
+  const offA = on('scene.changed', a)
+  const offB = on('scene.changed', b)
+  try {
+    await vi.advanceTimersByTimeAsync(500)
+    expect(call).toHaveBeenCalledTimes(3)
+    expect(call).toHaveBeenLastCalledWith('invoke', expect.objectContaining({ name: 'scene.revision' }))
+    offA()
+    finish(2)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(a).not.toHaveBeenCalled()
+    expect(b).toHaveBeenCalledTimes(1)
+    offB()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(call).toHaveBeenCalledTimes(3)
+  } finally {
+    offA()
+    offB()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })

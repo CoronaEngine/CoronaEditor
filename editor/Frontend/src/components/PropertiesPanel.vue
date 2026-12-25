@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
-import { connectionVersion, on } from '../editorRpc'
 import { reflection, type ReflectionSchema, type RemoteObject } from '../reflection'
 import InspectorField from './InspectorField.vue'
 
@@ -36,21 +35,14 @@ function replaceAt(source: unknown, path: (string | number)[], value: unknown): 
 }
 
 let revision = 0
-let version = connectionVersion()
-const unsubscribe = on('scene.changed', () => {
-  // Rebind the selected object after a reconnect without resetting drafts on ordinary changes.
-  if (version !== connectionVersion()) resetSelection()
-})
 onBeforeUnmount(() => {
   revision++
   selected.value = undefined
-  unsubscribe()
 })
 async function load() {
   const current = ++revision
   try {
     error.value = null
-    version = connectionVersion()
     const { scene, actor: id } = props
     const api = await reflection.bind()
     if (current !== revision) return

@@ -1,5 +1,5 @@
-// Editor services and object operations use Python RPC. The native bridge
-// returns a Promise for camera creation and immediate values for snapshots.
+// Engine objects use native reflection. Python RPC handles editor services.
+// Camera creation is asynchronous, while camera snapshots are immediate.
 import { reflection } from './reflection'
 import { request } from './editorRpc'
 export { request }
@@ -310,7 +310,7 @@ export async function importModelAndCreateActor(
   return actor
 }
 
-export { on } from './editorRpc'
+export { on } from './reflection'
 
 export const project = {
   create: (payload: { base_dir: string; dir_stem: string }) =>

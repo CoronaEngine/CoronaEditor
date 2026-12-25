@@ -79,6 +79,7 @@
       ],
       "returnType": "Scene"
     },
+    "scene.revision": { "parameters": [], "returnType": "uint64" },
     "scene.sound_count": {
       "parameters": [
         {

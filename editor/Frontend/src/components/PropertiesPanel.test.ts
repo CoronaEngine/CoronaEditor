@@ -13,13 +13,13 @@ it('uses reflected enum choices and write permissions and drops a stale selectio
   const slow = new Promise(resolve => { first = resolve })
   const transform = { position: [1, 2, 3], rotation: {}, scale: [1, 1, 1] }
   const request = vi.fn((method: string, params: { calls: { target: { actor: number } }[] }) => {
-    if (method === 'reflection.describe') return snapshot
-    if (method === 'reflection.batch') return params.calls[0].target.actor === 1 ? slow : ['Player', true, transform]
-    if (method === 'reflection.get') return { body: 'static' }
-    if (method === 'reflection.set') return null
+    if (method === 'describe') return snapshot
+    if (method === 'batch') return params.calls[0].target.actor === 1 ? slow : ['Player', true, transform]
+    if (method === 'get') return { body: 'static' }
+    if (method === 'set') return null
     throw Error(method)
   })
-  vi.stubGlobal('__mockEditorRequest', request)
+  vi.stubGlobal('coronaNative', { __reflection: request })
   const actor = ref(1)
   const root = document.createElement('div')
   const app = createApp(() => h(PropertiesPanel, { scene: 2, actor: actor.value }))
@@ -36,11 +36,11 @@ it('uses reflected enum choices and write permissions and drops a stale selectio
     expect(Array.from(select.options, option => option.value)).toEqual(['static', 'custom'])
     select.value = 'custom'
     select.dispatchEvent(new Event('change'))
-    await vi.waitFor(() => expect(request).toHaveBeenCalledWith('reflection.set', expect.objectContaining({
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith('set', expect.objectContaining({
       name: 'mechanics', target: { scene: 2, actor: 3 }, value: expect.objectContaining({ body: 'custom' }),
     })))
     expect(root.textContent).toContain('Player')
-    expect(request.mock.calls.filter(([op]) => op === 'reflection.describe')).toHaveLength(1)
+    expect(request.mock.calls.filter(([op]) => op === 'describe')).toHaveLength(1)
   } finally {
     app.unmount()
     vi.unstubAllGlobals()
@@ -63,10 +63,10 @@ function inspector(hasBody = true) {
       spring: { stiffness: 4, enabled: true }, tags: ['a', 'b'], limit: 1 },
   }
   const send = vi.fn(async (op: string, params: Record<string, unknown>) => {
-    if (op === 'reflection.describe') return snapshot
-    if (op === 'reflection.batch') return (params.calls as { name: string }[]).map(({ name }) => state[name])
-    if (op === 'reflection.get') return state[String(params.name)]
-    if (op === 'reflection.set') { state[String(params.name)] = params.value; return null }
+    if (op === 'describe') return snapshot
+    if (op === 'batch') return (params.calls as { name: string }[]).map(({ name }) => state[name])
+    if (op === 'get') return state[String(params.name)]
+    if (op === 'set') { state[String(params.name)] = params.value; return null }
     throw Error(op)
   })
   const client = new ReflectionClient(send)
@@ -118,7 +118,7 @@ it('skips unavailable physics and rejects empty names and empty numbers', async 
     view.change('name', '   ')
     view.change('transform.position.0', '')
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(view.send.mock.calls.map(([op]) => op)).toEqual(['reflection.describe', 'reflection.batch'])
+    expect(view.send.mock.calls.map(([op]) => op)).toEqual(['describe', 'batch'])
     expect(view.input('name').value).toBe('Box')
     expect(view.input('transform.position.0').value).toBe('1')
   } finally { view.close() }

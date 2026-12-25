@@ -322,6 +322,7 @@ interface PreviewCall {
 function mockReflection(call: PreviewCall): unknown {
   const { op, name, target, value, args = [] } = call
   if (op === 'describe') return reflectionSchema
+  if (name === 'scene.revision') return 0
   if (op === 'batch') return call.calls?.map(mockReflection)
   if (name === 'engine.scenes') return scenes.map(({ simulation, ...s }) => ({ ...s, simulation_enabled: simulation }))
   if (name === 'engine.create_scene') {
@@ -365,7 +366,6 @@ function mockReflection(call: PreviewCall): unknown {
 
 function mockRequest(name: string, raw: unknown) {
   const payload = (raw ?? {}) as Record<string, unknown>
-  if (name.startsWith('reflection.')) return mockReflection({ ...payload, op: name.slice(11) } as PreviewCall)
   let data: unknown = {}
   switch (name) {
     case 'editor.environment.get':
@@ -467,6 +467,7 @@ function clickWhenReady(
 }
 
 function install(): void {
+  bridge.__reflection = async (op, params) => mockReflection({ ...(params as PreviewCall), op: String(op) })
   Object.assign(window, { __mockEditorRequest: mockRequest })
   ;(window as unknown as { coronaNative?: Record<string, Handler> }).coronaNative = bridge
   if (params.get('mock') !== null) seedBlueprints()
