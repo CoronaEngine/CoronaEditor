@@ -122,7 +122,7 @@ const view = {
 }
 type DragMode = 'look' | null
 let dragMode: DragMode = null
-let lookSign = 1
+let horizontalSign = 1
 let lastX = 0
 let lastY = 0
 let applyFrame = 0
@@ -156,6 +156,8 @@ function viewBasis(): { forward: Vec3; right: Vec3; up: Vec3 } {
 
 const viewportCamera = createViewportCamera({
   read({ position, forward, fov }) {
+    // 鼠标位姿将在下一帧写回，不能被同时按下的移动键读回的旧值覆盖。
+    if (applyFrame) return
     if (position) view.position = [...position]
     if (forward) {
       const length = Math.hypot(...forward) || 1
@@ -273,7 +275,7 @@ function onPointerDown(event: PointerEvent) {
   if (playing.value || event.button !== 2) return
   // 右键默认会触发菜单，必须拦掉。
   event.preventDefault()
-  lookSign = viewportCamera.beginLook()
+  horizontalSign = viewportCamera.beginNavigation()
   dragMode = 'look'
   lastX = event.clientX
   lastY = event.clientY
@@ -287,7 +289,7 @@ function onPointerMove(event: PointerEvent) {
   lastX = event.clientX
   lastY = event.clientY
   // 镜像投影只翻转屏幕水平方向，俯仰和灵敏度不变。
-  view.yaw += lookSign * dx * 0.01
+  view.yaw += horizontalSign * dx * 0.01
   view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
   scheduleApply()
 }
@@ -321,6 +323,9 @@ function onKeyDown(event: KeyboardEvent) {
   if (key.length !== 1 || !'wasdqe'.includes(key)) return
   // WASD/QE 默认可能触发页面滚动，拦掉。
   event.preventDefault()
+  if ((key === 'a' || key === 'd') && !pressed.has(key) && dragMode === null) {
+    horizontalSign = viewportCamera.beginNavigation()
+  }
   pressed.add(key)
 }
 
@@ -361,9 +366,9 @@ function tickMovement(now: number) {
     let lift = 0
     if (pressed.has('w')) ahead += 1
     if (pressed.has('s')) ahead -= 1
-    // 屏幕方向与引擎 right/world-up 的符号相反：D 向右、A 向左，E 向上、Q 向下。
-    if (pressed.has('d')) aside -= 1
-    if (pressed.has('a')) aside += 1
+    // forward × worldUp 指向负 yaw，左右平移和鼠标转向共用投影方向。
+    if (pressed.has('d')) aside -= horizontalSign
+    if (pressed.has('a')) aside += horizontalSign
     if (pressed.has('e')) lift -= 1
     if (pressed.has('q')) lift += 1
     if (ahead !== 0 || aside !== 0 || lift !== 0) {

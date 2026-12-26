@@ -78,9 +78,9 @@ export function createViewportCamera(handlers: {
       selected = scene
       return update(false)
     },
-    // Read the active projection once per gesture, including camera switches
-    // within the same scene. A drag must not create a missing camera here.
-    beginLook() {
+    // Mouse look and strafing share the active camera's horizontal projection.
+    // Refresh on each gesture so switching cameras in the same scene works.
+    beginNavigation() {
       if (selected === null) return 1
       try {
         const camera = activeCamera(selected)

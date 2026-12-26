@@ -3,6 +3,10 @@ import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { corona, project, type CameraInfo } from '../corona'
 import { describeError } from '../ui/errors'
 
+const [LocalPanel] = Object.values(import.meta.glob<import('vue').Component>('./RenderDebug.local.vue', {
+  eager: true, import: 'default',
+}))
+
 const props = defineProps<{ scene: number }>()
 const emit = defineEmits<{
   (e: 'changed'): void
@@ -282,6 +286,9 @@ onMounted(load)
         <button class="btn" @click="applyVision">应用</button>
       </div>
     </section>
+
+    <component v-if="LocalPanel && selected !== null" :is="LocalPanel"
+      :key="selected" :scene="scene" :camera="selected" :vision="vision" />
 
     <section class="section">
       <div class="section__title">截图</div>
