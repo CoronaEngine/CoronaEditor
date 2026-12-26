@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
-import { connectionVersion, on } from '../editorRpc'
 import { reflection, type ReflectionSchema, type RemoteObject } from '../reflection'
 import InspectorField from './InspectorField.vue'
 
@@ -36,21 +35,14 @@ function replaceAt(source: unknown, path: (string | number)[], value: unknown): 
 }
 
 let revision = 0
-let version = connectionVersion()
-const unsubscribe = on('scene.changed', () => {
-  // Rebind the selected object after a reconnect without resetting drafts on ordinary changes.
-  if (version !== connectionVersion()) resetSelection()
-})
 onBeforeUnmount(() => {
   revision++
   selected.value = undefined
-  unsubscribe()
 })
 async function load() {
   const current = ++revision
   try {
     error.value = null
-    version = connectionVersion()
     const { scene, actor: id } = props
     const api = await reflection.bind()
     if (current !== revision) return
@@ -58,7 +50,7 @@ async function load() {
     const propsByName = object.properties
     // Position and rotation are aliases of transform. Avoid reading object references as values.
     const editable = Object.entries(propsByName).filter(([name, property]) => {
-      if (['position', 'rotation', 'has_body'].includes(name)) return false
+      if (['position', 'rotation', 'has_body', 'materials'].includes(name)) return false
       const leaf = property.type.replace(/(?:optional|list)</g, '').replace(/>/g, '')
       if (Object.hasOwn(api.schema.types, leaf)) return false
       return property.writable || ['name', 'transform', 'mechanics', 'visible'].includes(name)
@@ -79,7 +71,7 @@ async function load() {
     groups.value = ['transform', 'mechanics', ...grouped.filter(name => !(name in groupLabels))]
       .filter(name => grouped.includes(name))
     selected.value = object
-    footTools.value = !!(api.functions['actor.set_foot_plant'] && api.functions['actor.clear_foot_plant'])
+    footTools.value = !!(object.methods.set_foot_plant && object.methods.clear_foot_plant)
     info.value = actor
   } catch (e) {
     if (current !== revision) return
@@ -115,9 +107,7 @@ async function applyFootPlant() {
   }
   try {
     error.value = null
-    const args = [props.scene, props.actor, footBone.value, foot.chain, foot.damping, foot.decay]
-    const api = await reflection.bind()
-    await api.functions['actor.set_foot_plant']({ args })
+    await selected.value?.methods.set_foot_plant({ args: [footBone.value, foot.chain, foot.damping, foot.decay] })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -126,9 +116,7 @@ async function applyFootPlant() {
 async function clearFootPlant() {
   try {
     error.value = null
-    const args = [props.scene, props.actor, footBone.value]
-    const api = await reflection.bind()
-    await api.functions['actor.clear_foot_plant']({ args })
+    await selected.value?.methods.clear_foot_plant({ args: [footBone.value] })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }

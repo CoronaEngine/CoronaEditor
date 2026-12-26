@@ -63,6 +63,17 @@ afterEach(() => {
 })
 
 describe('StartPage', () => {
+  it('only resumes the active project until it has been closed', async () => {
+    mocks.current.mockResolvedValue({ scene: 27, name: 'Existing' })
+    const opened = vi.fn()
+    const host = mount({ onOpened: opened })
+    await flush()
+    expect(action(host, 'start-open').disabled).toBe(true)
+    expect(action(host, 'start-import').disabled).toBe(true)
+    action(host, 'start-resume').click()
+    expect(opened).toHaveBeenCalledWith(27)
+  })
+
   it('opens a Corona project folder through the folder picker', async () => {
     mocks.pickPath.mockResolvedValue('D:\\projects\\MyProject_1')
     mocks.open.mockResolvedValue({ scene: 4, name: 'MyProject_1', project_path: 'D:\\projects\\MyProject_1' })

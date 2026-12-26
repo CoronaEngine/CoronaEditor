@@ -24,12 +24,13 @@ let revision = 0
 // A late result must not discard a newer selection or an edited form.
 watch([pose, view, vision], () => { revision++ }, { flush: 'sync' })
 
-function guard(action: () => void) {
+async function guard(action: () => Promise<void>) {
+  const owner = generation
   try {
     error.value = null
-    action()
+    await action()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (generation === owner) error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -42,11 +43,7 @@ function syncFromCamera() {
   pose.fov = camera.pose.fov ?? 60
   view.width = camera.view.width ?? 1280
   view.height = camera.view.height ?? 720
-  try {
-    Object.assign(vision, corona.cameraVision(props.scene, camera.id))
-  } catch {
-    // Older bridge builds may not expose camera.vision; keep the local defaults.
-  }
+  if (camera.vision) Object.assign(vision, camera.vision)
 }
 
 function pick(id: number) {
@@ -55,17 +52,27 @@ function pick(id: number) {
   syncFromCamera()
 }
 
+let latestList = 0
+async function readList() {
+  const owner = generation, ticket = ++latestList
+  const rows = await corona.listCameras(props.scene)
+  if (generation !== owner || ticket !== latestList) return false
+  cameras.value = rows
+  return true
+}
+
 function load() {
-  guard(() => {
-    cameras.value = corona.listCameras(props.scene)
+  const intent = revision
+  return guard(async () => {
+    if (!await readList() || intent !== revision) return
     if (selected.value === null && cameras.value.length) selected.value = cameras.value[0].id
     syncFromCamera()
   })
 }
 
 function refresh() {
-  guard(() => {
-    cameras.value = corona.listCameras(props.scene)
+  return guard(async () => {
+    if (!await readList()) return
     if (selected.value === null && !revision && cameras.value.length) pick(cameras.value[0].id)
   })
 }
@@ -86,63 +93,73 @@ async function createCamera() {
     emit('creating', request)
     const id = await request
     if (generation !== owner) return
-    cameras.value = corona.listCameras(scene)
-    if (revision === intent) pick(id)
+    if (revision === intent) selected.value = id
+    if (await readList() && revision === intent) syncFromCamera()
   } catch (reason) {
     if (generation === owner) error.value = describeError(reason)
   }
 }
 
 function activate(id: number) {
-  guard(() => {
-    corona.setActiveCamera(props.scene, id)
-    load()
+  const owner = generation
+  guard(async () => {
+    await corona.setActiveCamera(props.scene, id)
+    if (owner !== generation) return
+    await load()
+    if (owner !== generation) return
     emit('changed')
   })
 }
 
 function removeCamera(id: number) {
   if (!window.confirm(`删除 camera #${id}？`)) return
-  guard(() => {
-    corona.destroyCamera(props.scene, id)
+  const owner = generation
+  guard(async () => {
+    await corona.destroyCamera(props.scene, id)
+    if (owner !== generation) return
     if (selected.value === id) selected.value = null
-    load()
+    await load()
+    if (owner !== generation) return
     emit('changed')
   })
 }
 
 function applyPose() {
   if (selected.value === null) return
-  guard(() => {
-    corona.setCameraPose(props.scene, selected.value as number, {
+  const owner = generation
+  guard(async () => {
+    const scene = props.scene, camera = selected.value as number
+    const size = { open: true, width: view.width, height: view.height }
+    await corona.setCameraPose(scene, camera, {
       position: [pose.x, pose.y, pose.z],
       forward: [0, 0, 1],
       fov: pose.fov,
     })
-    corona.setCameraView(props.scene, selected.value as number, {
-      open: true,
-      width: view.width,
-      height: view.height,
-    })
-    load()
+    if (owner !== generation) return
+    await corona.setCameraView(scene, camera, size)
+    if (owner !== generation) return
+    await load()
+    if (owner !== generation) return
     emit('changed')
   })
 }
 
 function applyVision() {
   if (selected.value === null) return
-  guard(() => {
-    corona.setCameraVision(props.scene, selected.value as number, {
+  const owner = generation
+  guard(async () => {
+    await corona.setCameraVision(props.scene, selected.value as number, {
       render_mode: vision.render_mode,
       denoiser: vision.denoiser,
       denoise: vision.denoise,
     })
-    load()
+    if (owner === generation) await load()
   })
 }
 
 async function captureScreenshot() {
   if (selected.value === null || capturing.value) return
+  const owner = generation, scene = props.scene, camera = selected.value
   capturing.value = true
   screenshotStatus.value = '捕获中…'
   try {
@@ -158,13 +175,15 @@ async function captureScreenshot() {
     }
     if (!/\.[A-Za-z0-9]+$/.test(path)) path += '.png'
     screenshotPath.value = path
-    const id = corona.requestScreenshot(props.scene, {
+    if (owner !== generation) return
+    const id = await corona.requestScreenshot(scene, {
       path,
-      camera: selected.value,
+      camera,
     })
     const deadline = Date.now() + 15_000
-    for (;;) {
-      const state = corona.screenshotState(props.scene, id)
+    while (owner === generation) {
+      const state = await corona.screenshotState(scene, id)
+      if (owner !== generation) return
       if (state.done) {
         screenshotStatus.value = state.ok ? `已保存：${state.path}` : `失败：${state.status}`
         break
@@ -176,16 +195,19 @@ async function captureScreenshot() {
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
   } catch (e) {
+    if (owner !== generation) return
     screenshotStatus.value = null
-    error.value = e instanceof Error ? e.message : String(e)
+    if (generation === owner) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    capturing.value = false
+    if (owner === generation) capturing.value = false
   }
 }
 
 watch(() => props.scene, () => {
   generation++
   revision = 0
+  capturing.value = false
+  screenshotStatus.value = null
   selected.value = null
   load()
 }, { flush: 'sync' })

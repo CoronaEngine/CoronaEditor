@@ -10,8 +10,8 @@ import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
 import UiEditorPanel from './components/UiEditorPanel.vue'
-import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, play, type ActorSummary, type PlayState, type SceneInfo } from './corona'
-import { publishSelection, subscribeSelection, type Selection } from './selection'
+import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, play, type ActorSummary, type PlayState, project } from './corona'
+import { resumeTarget } from './ui/resume'
 import { describeError } from './ui/errors'
 import { createDebouncedRefresh } from './ui/invalidation'
 import { useActorStatusPolling } from './ui/useActorStatusPolling'
@@ -54,10 +54,12 @@ function setMode(next: ViewMode) {
   }
 }
 
-const scenes = ref<SceneInfo[]>([])
 const actors = ref<ActorSummary[]>([])
-const selectedScene = ref<number | null>(null)
+const sceneId = ref<number | null>(null)
 const selectedActor = ref<number | null>(null)
+const confirmActorDelete = ref(false)
+const deletingActor = ref(false)
+const deleteTarget = computed(() => actors.value.find(item => item.id === selectedActor.value))
 const error = ref<string | null>(null)
 const started = ref(false)
 const statusText = ref('')
@@ -77,7 +79,6 @@ const playPhase = ref('idle')
 let projectOpenBeforePlay = false
 let playPollBusy = false
 let playEpoch = 0
-let sceneNameBeforePlay: string | null = null
 let actorGuidBeforePlay: string | null = null
 let propertyTabBeforePlay: PropertyTab = 'camera'
 const sceneDirty = ref(false)
@@ -102,13 +103,6 @@ const PANEL_ITEMS = [
   { kind: 'assets', label: '资产' },
   { kind: 'animation', label: '动画' },
 ] as const
-let applyingRemoteSelection = false
-
-const selectedSceneName = computed(() => {
-  const scene = scenes.value.find((item) => item.id === selectedScene.value)
-  return scene ? scene.name : '未选择场景'
-})
-
 // ---- 相机视角 -------------------------------------------------------------
 // 相机自身旋转（原地 360° 看四周），不绕场景原点公转。
 // 右键拖动 = 转头，中键拖动 = 平移相机，滚轮 = 前后推拉，F = 聚焦选中对象。
@@ -164,7 +158,7 @@ const viewportCamera = createViewportCamera({
     if (typeof fov === 'number') view.fov = fov
   },
   write(scene, camera) {
-    corona.setCameraPose(scene, camera, {
+    return corona.setCameraPose(scene, camera, {
       position: [...view.position],
       forward: viewDirection(),
       world_up: [0, 1, 0],
@@ -192,7 +186,7 @@ function cancelScheduledView() {
   applyFrame = 0
 }
 
-watch(selectedScene, scene => {
+watch(sceneId, scene => {
   cancelScheduledView()
   if (scene === null) void viewportCamera.select(null)
 }, { flush: 'sync' })
@@ -217,15 +211,17 @@ function rotateVec(value: Vec3, rotation: { pitch?: number; yaw?: number; roll?:
   return [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2]
 }
 
-function focusSelection() {
-  if (selectedScene.value === null) return
+async function focusSelection() {
+  if (sceneId.value === null) return
   // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
-  void viewportCamera.select(selectedScene.value)
+  const scene = sceneId.value, actor = selectedActor.value
+  await viewportCamera.select(scene)
+  if (scene !== sceneId.value || actor !== selectedActor.value) return
   let center: Vec3 = [0, 0, 0]
   let radius = 2
   try {
     if (selectedActor.value !== null) {
-      const info = corona.actorInfo(selectedScene.value, selectedActor.value)
+      const info = await corona.actorInfo(scene, selectedActor.value)
       const position = (info.transform.position ?? [0, 0, 0]) as Vec3
       const scale = (info.transform.scale ?? [1, 1, 1]) as Vec3
       const rotation = info.transform.rotation ?? {}
@@ -257,6 +253,7 @@ function focusSelection() {
   } catch {
     // 对象刚被删除时退回原点。
   }
+  if (scene !== sceneId.value || actor !== selectedActor.value) return
   const direction = viewDirection()
   const distance = Math.max(1, radius * 3)
   // 相机放在 actor 的"来向"一侧并沿用当前视线方向，actor 才会正对镜头。
@@ -352,7 +349,7 @@ function onShortcutKeyDown(event: KeyboardEvent): void {
 function tickMovement(now: number) {
   const dt = lastMoveTime ? Math.min(0.1, (now - lastMoveTime) / 1000) : 0
   lastMoveTime = now
-  if (mode.value === 'scene' && pressed.size > 0 && selectedScene.value !== null) {
+  if (mode.value === 'scene' && pressed.size > 0 && sceneId.value !== null) {
     const { forward, right } = viewBasis()
     let ahead = 0
     let aside = 0
@@ -385,47 +382,19 @@ async function withErrors(action: () => void | Promise<void>) {
   }
 }
 
-let sceneRevision = 0
 let actorRevision = 0
 
-async function refreshScenes() {
-  if (!started.value) return
-  const revision = ++sceneRevision
-  let rows: SceneInfo[]
-  try {
-    rows = await corona.listScenes()
-  } catch (reason) {
-    if (revision === sceneRevision) error.value = describeError(reason)
-    return
-  }
-  if (revision !== sceneRevision) return
-  scenes.value = rows
-  // A scene created or destroyed outside the UI (for example through MCP) may not be the one the
-  // panel still points at; drop a dead selection instead of keeping stale actor ids.
-  if (selectedScene.value !== null && !scenes.value.some((scene) => scene.id === selectedScene.value)) {
-    selectedScene.value = null
-    selectedActor.value = null
-    actors.value = []
-  }
-  if (selectedScene.value === null && scenes.value.length > 0) {
-    selectScene(scenes.value[0].id)
-  }
-}
-
-// 项目栏通过 embedded_python 建好场景，页面只拿到场景 id：刷新列表再选中它。
-// `isProject` 为 false 表示这是外部场景导入：场景能编辑，但没有项目可写盘，不能开自动保存。
-function onProjectOpened(scene: number, isProject = true) {
+function enterProject(scene: number, isProject = true) {
+  started.value = true
   resetCameraRequests()
   projectOpen.value = isProject
   projectEpoch.value += 1
   sceneDirty.value = false
   lastSceneEdit = 0
-  refreshScenes()
-  selectScene(scene)
-  publishSelection({ scene, actor: null })
+  void bindScene(scene)
 }
 
-/** 顶栏的瞬时状态（打开/导入/保存/关闭）统一落在底栏，内容由 ProjectBar 提供。 */
+/** 顶栏的瞬时状态（保存/关闭）统一落在底栏，内容由 ProjectBar 提供。 */
 function onStatus(payload: { tone: 'info' | 'success' | 'error'; text: string }): void {
   statusTone.value = payload.tone
   statusText.value = payload.text
@@ -476,10 +445,14 @@ async function flushEnvironment(): Promise<boolean> {
 
 function onProjectClosed(): void {
   resetCameraRequests()
-  selectedScene.value = null
+  sceneId.value = null
   selectedActor.value = null
   actors.value = []
-  refreshScenes()
+  started.value = false
+  projectEpoch.value += 1
+  setMode('scene')
+  blueprintDirty.value = false
+  error.value = ''
   projectOpen.value = false
   sceneDirty.value = false
   uiDirty.value = false
@@ -557,53 +530,22 @@ async function choosePanel(kind: (typeof PANEL_ITEMS)[number]['kind']) {
   }
 }
 
-function applyRemoteSelection(selection: Selection): void {
-  if (selection.scene === selectedScene.value && selection.actor === selectedActor.value) return
-  applyingRemoteSelection = true
-  if (selection.scene !== selectedScene.value) {
-    if (selection.scene === null) {
-      selectedScene.value = null
-      selectedActor.value = null
-      actors.value = []
-    } else {
-      selectScene(selection.scene)
-      selectedActor.value = selection.actor
-    }
-  } else {
-    selectedActor.value = selection.actor
-  }
-  applyingRemoteSelection = false
-}
-
-watch([selectedScene, selectedActor], ([scene, actor]) => {
-  if (!applyingRemoteSelection) publishSelection({ scene, actor })
-})
-
-/** 开始页创建/打开项目后进入编辑器；选择场景时异步补齐默认相机。 */
-function enterProject(scene: number, isProject = true) {
-  started.value = true
-  onProjectOpened(scene, isProject)
-}
-
-function selectScene(id: number) {
-  if (playing.value) return
-  withErrors(() => {
-    selectedScene.value = id
-    selectedActor.value = null
-    propertyTab.value = 'camera'
-    actors.value = []
-    void refreshActors()
-    void viewportCamera.select(id)
-  })
+async function bindScene(id: number) {
+  sceneId.value = id
+  selectedActor.value = null
+  propertyTab.value = 'camera'
+  actors.value = []
+  void viewportCamera.select(id)
+  await refreshActors()
 }
 
 async function refreshActors() {
-  const scene = selectedScene.value
+  const scene = sceneId.value
   if (scene === null) return
   const revision = ++actorRevision
   await withErrors(async () => {
     const rows = await corona.listActors(scene)
-    if (revision !== actorRevision || selectedScene.value !== scene) return
+    if (revision !== actorRevision || sceneId.value !== scene) return
     actors.value = rows
     // Actor 可能在引擎侧被删掉：列表里没有的选中项必须作废，否则后面的写入会打到死 id。
     selectedActor.value = pruneSelection(actors.value, selectedActor.value)
@@ -612,20 +554,11 @@ async function refreshActors() {
 
 // scene.changed 的批量失效只覆盖“actor 已创建”，几何资源就绪发生在之后；
 // 列表里还有 queued/loading 时定时重拉，全部进入 ready/failed 后自动停止。
-useActorStatusPolling(selectedScene, actors, refreshActors)
-
-function createScene() {
-  withErrors(async () => {
-    const id = await corona.createScene('scene')
-    refreshScenes()
-    selectScene(id)
-    markSceneDirty()
-  })
-}
+useActorStatusPolling(sceneId, actors, refreshActors)
 
 function createActor() {
-  if (selectedScene.value === null) return
-  const scene = selectedScene.value
+  if (sceneId.value === null) return
+  const scene = sceneId.value
   withErrors(async () => {
     const id = await corona.createActor(
       scene,
@@ -634,13 +567,38 @@ function createActor() {
         transform: { position: [0, 0, 0] },
       }),
     )
-    if (selectedScene.value !== scene) return
+    if (sceneId.value !== scene) return
     await refreshActors()
-    if (selectedScene.value !== scene) return
+    if (sceneId.value !== scene) return
     selectedActor.value = id
     propertyTab.value = 'actor'
     markSceneDirty()
   })
+}
+
+watch([projectEpoch, sceneId, selectedActor, playing, playBusy], () => {
+  confirmActorDelete.value = false
+})
+
+async function deleteActor() {
+  const scene = sceneId.value
+  const actor = deleteTarget.value
+  const epoch = projectEpoch.value
+  if (!confirmActorDelete.value || scene === null || !actor || deletingActor.value || playing.value || playBusy.value) return
+  confirmActorDelete.value = false
+  deletingActor.value = true
+  try {
+    await withErrors(async () => {
+      await corona.destroyActor(scene, actor.id)
+      if (projectEpoch.value !== epoch || sceneId.value === null || playing.value) return
+      markSceneDirty()
+      if (sceneId.value !== scene) return
+      if (selectedActor.value === actor.id) selectedActor.value = null
+      await refreshActors()
+    })
+  } finally {
+    deletingActor.value = false
+  }
 }
 
 function selectActor(id: number) {
@@ -657,18 +615,18 @@ function focusActor(id: number) {
 
 /** 层级栏的导入入口：选一个模型文件，等它就绪后创建 actor 并选中。 */
 async function importActorFile(): Promise<void> {
-  if (selectedScene.value === null || importingActor.value) return
+  if (sceneId.value === null || importingActor.value) return
   const chosen = await pickPath('选择模型并创建 Actor', '*.fbx,*.glb,*.gltf,*.obj', false)
   if (!chosen) return
   importingActor.value = true
   try {
     error.value = null
-    const scene = selectedScene.value
+    const scene = sceneId.value
     if (scene === null) return
     const id = await importModelAndCreateActor(scene, chosen)
-    if (selectedScene.value !== scene) return
+    if (sceneId.value !== scene) return
     await refreshActors()
-    if (selectedScene.value !== scene) return
+    if (sceneId.value !== scene) return
     selectedActor.value = id
     propertyTab.value = 'actor'
     markSceneDirty()
@@ -680,9 +638,6 @@ async function importActorFile(): Promise<void> {
 }
 
 function capturePlaySelection(): void {
-  sceneNameBeforePlay = selectedScene.value === null
-    ? null
-    : scenes.value.find((scene) => scene.id === selectedScene.value)?.name ?? null
   actorGuidBeforePlay = selectedActor.value === null
     ? null
     : actors.value.find((actor) => actor.id === selectedActor.value)?.guid ?? null
@@ -690,13 +645,16 @@ function capturePlaySelection(): void {
 }
 
 async function restorePlaySelection() {
-  await refreshScenes()
-  if (sceneNameBeforePlay) {
-    const scene = scenes.value.find((item) => item.name === sceneNameBeforePlay)
-    if (scene) selectScene(scene.id)
+  if (!started.value || !projectOpen.value) return
+  const epoch = projectEpoch.value
+  const current = resumeTarget(await project.current())
+  if (epoch !== projectEpoch.value || playing.value) return
+  if (!current) {
+    onProjectClosed()
+    return
   }
-  if (selectedScene.value === null) return
-  await refreshActors()
+  await bindScene(current.scene)
+  if (epoch !== projectEpoch.value || playing.value || sceneId.value !== current.scene) return
   if (propertyTabBeforePlay === 'environment') propertyTab.value = 'environment'
   if (!actorGuidBeforePlay) return
   const actor = actors.value.find((item) => item.guid === actorGuidBeforePlay)
@@ -722,9 +680,8 @@ function applyPlayState(state: PlayState): void {
     playPhase.value = state.state ?? 'starting'
     pressed.clear()
     dragMode = null
-    selectedScene.value = null
+    sceneId.value = null
     selectedActor.value = null
-    scenes.value = []
     actors.value = []
     projectOpen.value = false
     sceneDirty.value = false
@@ -737,7 +694,7 @@ function applyPlayState(state: PlayState): void {
     onStatus(state.error
       ? { tone: 'error', text: `Play 失败：${state.error}` }
       : { tone: 'info', text: 'Play 已停止' })
-    restorePlaySelection()
+    void withErrors(restorePlaySelection)
   }
 }
 
@@ -794,18 +751,12 @@ async function refreshPlayState(): Promise<void> {
 }
 
 const debouncedSceneChanged = createDebouncedRefresh(() => {
-  if (playing.value) return
-  withErrors(() => {
-    refreshScenes()
-    refreshActors()
-  })
+  if (!playing.value) void refreshActors()
 })
 
 let stopSceneEvents: (() => void) | undefined
 onMounted(() => {
   if (!bridgeAvailable) return
-  withErrors(refreshScenes)
-  subscribeSelection(applyRemoteSelection)
   void refreshPlayState()
   window.setInterval(refreshPlayState, 500)
   // 连续多帧的场景变更只刷新一次列表。
@@ -859,8 +810,9 @@ onBeforeUnmount(() => {
         :pending-edits="pendingCameraEdits > 0"
         :before-save="flushEnvironment"
         :edit-revision="sceneEditRevision"
-        :disabled="playing"
-        @opened="onProjectOpened"
+        :disabled="playing || playBusy"
+        :scene="sceneId"
+        :is-project="projectOpen"
         @saved="onProjectSaved"
         @closed="onProjectClosed"
         @status="onStatus"
@@ -874,7 +826,7 @@ onBeforeUnmount(() => {
       <button
         class="topbar__play"
         data-action="play-start"
-        :disabled="!projectOpen || playing || playBusy || pendingCameraEdits > 0"
+        :disabled="!projectOpen || playing || playBusy || deletingActor || pendingCameraEdits > 0"
         title="运行（F5）"
         @click="startPlay"
       >▶ Play</button>
@@ -905,7 +857,6 @@ onBeforeUnmount(() => {
           @click="setMode('ui')"
         >界面</button>
       </nav>
-      <span class="topbar__scene">{{ selectedSceneName }}</span>
       <div v-if="!playing" class="topbar__menu-wrap">
         <button class="topbar__menu" title="面板" data-action="panel-menu" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen">☰</button>
         <div v-if="menuOpen" class="topbar__menu-pop" @click.stop>
@@ -926,50 +877,38 @@ onBeforeUnmount(() => {
         <div class="dock__body">
           <section class="dock__group">
             <div class="dock__group-head">
-              <span>场景</span>
-              <span class="dock__actions">
-                <button class="icon-btn" title="新建场景" @click="createScene">＋</button>
-                <button class="icon-btn" title="刷新场景列表" @click="refreshScenes">↻</button>
-              </span>
-            </div>
-            <div class="dock__list">
-              <div
-                v-for="scene in scenes"
-                :key="scene.id"
-                class="row"
-                :class="{ 'row--selected': scene.id === selectedScene }"
-                @click="selectScene(scene.id)"
-              >
-                <span class="row__name">{{ scene.name }}</span>
-                <span class="row__meta">#{{ scene.id }}</span>
-              </div>
-              <p v-if="scenes.length === 0" class="empty">还没有场景</p>
-            </div>
-          </section>
-
-          <section class="dock__group">
-            <div class="dock__group-head">
               <span>Actor</span>
               <span class="dock__actions">
                 <button
                   class="icon-btn"
                   title="新建空 Actor"
-                  :disabled="selectedScene === null"
+                  :disabled="sceneId === null"
                   @click="createActor"
                 >＋</button>
                 <button
                   class="icon-btn icon-btn--text"
                   title="导入模型并创建 Actor"
-                  :disabled="selectedScene === null || importingActor"
+                  :disabled="sceneId === null || importingActor"
                   @click="importActorFile"
                 >导入</button>
                 <button
+                  class="icon-btn icon-btn--text"
+                  title="删除选中的 Actor"
+                  :disabled="!deleteTarget || playing || playBusy || deletingActor || confirmActorDelete"
+                  @click="confirmActorDelete = true"
+                >删除</button>
+                <button
                   class="icon-btn"
                   title="刷新 Actor 列表"
-                  :disabled="selectedScene === null"
+                  :disabled="sceneId === null"
                   @click="refreshActors"
                 >↻</button>
               </span>
+            </div>
+            <div v-if="confirmActorDelete && deleteTarget" class="dock__delete" @keydown.esc="confirmActorDelete = false">
+              <p>删除「{{ deleteTarget.name }}」(#{{ deleteTarget.id }})？</p>
+              <button class="btn" @click="confirmActorDelete = false">取消</button>
+              <button class="btn" @click="deleteActor">确认删除</button>
             </div>
             <p v-if="importingActor" class="hint dock__hint">导入中…</p>
             <div class="dock__list">
@@ -999,8 +938,8 @@ onBeforeUnmount(() => {
         @wheel.prevent="onWheel"
         @contextmenu.prevent
       >
-        <span v-if="selectedScene !== null" class="viewport__chip">场景 · 透视</span>
-        <p v-else class="viewport__hint">新建或选择一个场景</p>
+        <span v-if="sceneId !== null" class="viewport__chip">场景 · 透视</span>
+        <p v-else-if="!playing" class="viewport__hint">正在恢复场景…</p>
       </main>
 
       <aside ref="inspector" class="dock dock--right">
@@ -1045,53 +984,53 @@ onBeforeUnmount(() => {
           </nav>
           <div class="inspector__body">
             <EnvironmentPanel
-              v-if="selectedScene !== null"
+              v-if="sceneId !== null"
               v-show="propertyTab === 'environment'"
               ref="environmentPanel"
-              :key="`environment-${projectEpoch}-${selectedScene}`"
-              :scene="selectedScene"
+              :key="`environment-${projectEpoch}-${sceneId}`"
+              :scene="sceneId"
               :active="propertyTab === 'environment'"
               @changed="markSceneDirty"
             />
             <CameraPanel
-              v-if="propertyTab === 'camera' && selectedScene !== null"
+              v-if="propertyTab === 'camera' && sceneId !== null"
               ref="cameraPanel"
-              :key="`${projectEpoch}-${selectedScene}`"
-              :scene="selectedScene"
+              :key="`${projectEpoch}-${sceneId}`"
+              :scene="sceneId"
               @creating="trackCameraEdit"
               @changed="onSceneEdited"
             />
             <AudioPanel
-              v-else-if="propertyTab === 'audio' && selectedScene !== null"
-              :scene="selectedScene"
+              v-else-if="propertyTab === 'audio' && sceneId !== null"
+              :scene="sceneId"
               :actor="selectedActor"
             />
             <AssetPanel
-              v-else-if="propertyTab === 'assets' && selectedScene !== null"
-              :scene="selectedScene"
+              v-else-if="propertyTab === 'assets' && sceneId !== null"
+              :scene="sceneId"
               @changed="onSceneEdited"
             />
             <template
-              v-else-if="propertyTab === 'actor' && selectedScene !== null && selectedActor !== null"
+              v-else-if="propertyTab === 'actor' && sceneId !== null && selectedActor !== null"
             >
               <PropertiesPanel
-                :scene="selectedScene"
+                :scene="sceneId"
                 :actor="selectedActor"
                 @changed="onSceneEdited"
               />
               <MaterialPanel
-                :scene="selectedScene"
+                :scene="sceneId"
                 :actor="selectedActor"
                 @changed="onSceneEdited"
               />
             </template>
             <AnimationPanel
-              v-else-if="propertyTab === 'animation' && selectedScene !== null"
-              :scene="selectedScene"
+              v-else-if="propertyTab === 'animation' && sceneId !== null"
+              :scene="sceneId"
               :actor="selectedActor"
               @changed="onSceneEdited"
             />
-            <p v-if="selectedScene === null" class="empty">新建或选择一个场景</p>
+            <p v-if="sceneId === null" class="empty">{{ playing ? 'Play 运行中，停止后可编辑' : '正在恢复场景…' }}</p>
             <p
               v-else-if="propertyTab === 'actor' && selectedActor === null"
               class="empty"
@@ -1101,7 +1040,7 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <BlueprintPanel v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="selectedScene" @dirty="blueprintDirty = $event" />
+    <BlueprintPanel v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="sceneId" @dirty="blueprintDirty = $event" />
     <UiEditorPanel
       ref="uiPanel"
       v-show="mode === 'ui'"
@@ -1114,7 +1053,6 @@ onBeforeUnmount(() => {
     </div>
 
     <footer class="statusbar">
-      <span>{{ selectedSceneName }}</span>
       <span>{{ actors.length }} 个 Actor</span>
       <span v-if="selectedActor !== null">Actor #{{ selectedActor }}</span>
       <span

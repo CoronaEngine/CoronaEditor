@@ -56,6 +56,7 @@ interface MockActor {
 }
 
 interface MockCamera {
+  scene?: number
   id: number
   active: boolean
   pose: { position: Vec3; forward: Vec3; world_up: Vec3; fov: number }
@@ -162,6 +163,7 @@ function cameraInfo(item: MockCamera): Record<string, unknown> {
     id: item.id,
     active: item.active,
     pose: item.pose,
+    vision: item.vision,
     view: item.view,
     projection: { near_plane: 0.1, far_plane: 1000, mirrored: false },
   }
@@ -196,19 +198,7 @@ function seedBlueprints(): void {
   }
 }
 
-const bridge: Record<string, Handler> = {
-
-  'actor.info': (_scene, id) => {
-    const item = actorMap.get(Number(id))
-    if (!item) throw new Error(`actor ${String(id)} not found`)
-    return { ...summary(item), bounds: item.bounds, materials: item.materials }
-  },
-  'actor.set_materials': (_scene, id, materials) => {
-    const item = actorMap.get(Number(id))
-    if (item) item.materials = (materials as MockMaterial[]) ?? []
-  },
-}
-
+const bridge: Record<string, Handler> = { 'editor.pick_path': async () => null }
 
 const mockActions: Record<string, Handler> = {
   'actor.set_foot_plant': (_scene, id, bone) => {
@@ -232,16 +222,16 @@ const mockActions: Record<string, Handler> = {
   }),
 
 }
-Object.assign(bridge, {
-  'camera.list': () => [...cameraMap.values()].map(cameraInfo),
-  'camera.create': async (_scene, desc) => {
+Object.assign(mockActions, {
+  'camera.list': scene => [...cameraMap.values()].filter(c => (c.scene ?? 1) === scene).map(cameraInfo),
+  'camera.create': (scene, desc) => {
     const value = (desc ?? {}) as {
       pose?: Partial<MockCamera['pose']>
       view?: Partial<MockCamera['view']>
     }
     const id = nextCameraId++
     cameraMap.set(id, {
-      id,
+      scene: Number(scene), id,
       active: false,
       pose: {
         position: value.pose?.position ?? [2.5, 1.5, -3.5],
@@ -262,8 +252,8 @@ Object.assign(bridge, {
     const item = cameraMap.get(Number(id))
     if (item) item.view = { ...item.view, ...(view as Partial<MockCamera['view']>) }
   },
-  'camera.set_active': (_scene, id) => {
-    for (const item of cameraMap.values()) item.active = item.id === Number(id)
+  'camera.set_active': (scene, id) => {
+    for (const item of cameraMap.values()) if ((item.scene ?? 1) === scene) item.active = item.id === Number(id)
   },
   'camera.vision': (_scene, id) => cameraMap.get(Number(id))?.vision ?? {
     render_mode: 'path_tracing',
@@ -288,7 +278,7 @@ Object.assign(mockActions, {
   'scene.sound_count': () => sounds.size,
 
 } satisfies Record<string, Handler>)
-Object.assign(bridge, {
+Object.assign(mockActions, {
   'scene.request_screenshot': (_scene, desc) => {
     const id = nextShotId++
     const value = (desc ?? {}) as { path?: string }
@@ -305,14 +295,13 @@ Object.assign(bridge, {
   'model.state': () => 'ready',
   'model.release': () => undefined,
 
-  'editor.pick_path': async () => null,
 } satisfies Record<string, Handler>)
 
 let nextSceneId = 2
 interface PreviewCall {
   op: string
   name: string
-  target?: { scene: number; actor?: number }
+  target?: { scene: number; actor?: number; camera?: number; model?: number }
   args?: unknown[]
   kwargs?: { desc?: { name?: string; transform?: Partial<MockTransform> } }
   value?: unknown
@@ -322,6 +311,7 @@ interface PreviewCall {
 function mockReflection(call: PreviewCall): unknown {
   const { op, name, target, value, args = [] } = call
   if (op === 'describe') return reflectionSchema
+  if (name === 'scene.revision') return 0
   if (op === 'batch') return call.calls?.map(mockReflection)
   if (name === 'engine.scenes') return scenes.map(({ simulation, ...s }) => ({ ...s, simulation_enabled: simulation }))
   if (name === 'engine.create_scene') {
@@ -333,12 +323,36 @@ function mockReflection(call: PreviewCall): unknown {
   const scene = scenes.find(s => s.id === target.scene)
   if (!scene) throw new Error('Unknown scene')
   const actors = [...actorMap.values()].filter(a => (a.scene ?? 1) === scene.id)
+  if (target.camera !== undefined) {
+    const camera = cameraMap.get(target.camera)
+    if (!camera || (camera.scene ?? 1) !== scene.id) throw Error('Unknown camera')
+    if (name === 'destroy') return cameraMap.delete(camera.id)
+    if (name === 'activate') return mockActions['camera.set_active'](scene.id, camera.id)
+    if (op === 'set') return mockActions['camera.set_' + name](scene.id, camera.id, value)
+    return cameraInfo(camera)[name]
+  }
+  if (target.model !== undefined) return mockActions['model.' + name](scene.id, target.model)
   if (target.actor === undefined) {
     switch (name) {
+      case 'cameras': return mockActions['camera.list'](scene.id)
+      case 'create_camera': return { id: mockActions['camera.create'](scene.id, args[0]) }
+      case 'import_model': return { id: mockActions['model.import'](scene.id, args[0]) }
+      case 'request_screenshot': return mockActions['scene.request_screenshot'](scene.id, call.kwargs)
+      case 'has_authored_lighting': return environments.get(scene.id)?.authored_lighting ?? false
+      case 'environment': {
+        const state: SceneEnvironment = environments.get(scene.id) ?? {
+          sun_direction: [1, 1, 1], sun_intensity: 200, sky_intensity: 300, authored_lighting: false,
+        }
+        if (op === 'set') environments.set(scene.id, Object.assign(state, value))
+        return { ...state }
+      }
       case 'actors': return actors.map(a => ({ ...summary(a), asset_state: a.asset, has_body: true }))
       case 'enabled': scene.enabled = Boolean(value); return
       case 'destroy':
         actors.forEach(a => actorMap.delete(a.id))
+        for (const [id, camera] of cameraMap) {
+          if ((camera.scene ?? 1) === scene.id) cameraMap.delete(id)
+        }
         environments.delete(scene.id)
         scenes.splice(scenes.indexOf(scene), 1)
         return
@@ -358,6 +372,8 @@ function mockReflection(call: PreviewCall): unknown {
   if (!item) throw new Error('Unknown actor')
   if (name === 'destroy') { actorMap.delete(item.id); return }
   if (name === 'has_body') return true
+  if (name === 'asset_state') return item.asset
+  if (name === 'animation') return { clips: [], load_status: 'none' }
   if (op === 'set') { Object.assign(item, { [name]: value }); return }
   if (name in item) return item[name as keyof MockActor]
   return mockActions['actor.' + name](scene.id, item.id, ...args)
@@ -365,22 +381,12 @@ function mockReflection(call: PreviewCall): unknown {
 
 function mockRequest(name: string, raw: unknown) {
   const payload = (raw ?? {}) as Record<string, unknown>
-  if (name.startsWith('reflection.')) return mockReflection({ ...payload, op: name.slice(11) } as PreviewCall)
   let data: unknown = {}
+  // The preview uses handle 1 for the start page, including after an import is closed.
+  if (['project.create', 'project.open', 'project.import'].includes(name) && !scenes.some(s => s.id === 1)) {
+    scenes.push({ id: 1, name: 'main', enabled: true, simulation: false })
+  }
   switch (name) {
-    case 'editor.environment.get':
-    case 'editor.environment.set': {
-      const scene = Number(payload.scene)
-      if (!scenes.some(s => s.id === scene)) throw new Error('Unknown scene')
-      const state: SceneEnvironment = environments.get(scene) ?? {
-        sun_direction: [1, 1, 1], sun_intensity: 200, sky_intensity: 300, authored_lighting: false,
-      }
-      if (name === 'editor.environment.set') {
-        Object.assign(state, payload.patch)
-        environments.set(scene, state)
-      }
-      return { ...state }
-    }
     case 'editor.play_state':
       return { active: false, state: 'idle' }
     case 'ui.load':
@@ -467,6 +473,7 @@ function clickWhenReady(
 }
 
 function install(): void {
+  bridge.__reflection = async (op, params) => mockReflection({ ...(params as PreviewCall), op: String(op) })
   Object.assign(window, { __mockEditorRequest: mockRequest })
   ;(window as unknown as { coronaNative?: Record<string, Handler> }).coronaNative = bridge
   if (params.get('mock') !== null) seedBlueprints()

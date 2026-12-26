@@ -2,13 +2,16 @@ import { createApp, h, nextTick } from 'vue'
 import { expect, it, vi } from 'vitest'
 import './dev/mockNative'
 import App from './App.vue'
-import { corona, project, type SceneEnvironment } from './corona'
+import { corona, play, project, type SceneEnvironment } from './corona'
 
 vi.mock('./components/StartPage.vue', () => ({
   default: {
     emits: ['opened'],
-    setup(_: unknown, { emit }: { emit: (event: 'opened', scene: number) => void }) {
-      return () => h('button', { onClick: () => emit('opened', 1) }, 'Open')
+    setup(_: unknown, { emit }: { emit: (event: 'opened', scene: number, isProject?: boolean) => void }) {
+      return () => [
+        h('button', { onClick: () => emit('opened', 1) }, 'Open'),
+        h('button', { class: 'import', onClick: () => emit('opened', 1, false) }, 'Import'),
+      ]
     },
   },
 }))
@@ -41,6 +44,7 @@ it('routes the panel menu to the current document and focuses the selected secti
     }
     const field = (label: string) => host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
     const toggle = '启用太阳与天空大气'
+    await vi.advanceTimersByTimeAsync(0)
     expect(field(toggle).checked).toBe(true)
     field(toggle).click()
     await choose('相机')
@@ -49,6 +53,7 @@ it('routes the panel menu to the current document and focuses the selected secti
     expect(field('太阳强度').valueAsNumber).toBe(0)
     expect(field('天空强度').valueAsNumber).toBe(0)
     field(toggle).click()
+    await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(0)
     expect(field(toggle).checked).toBe(true)
     expect(field('太阳强度').valueAsNumber).toBe(200)
@@ -92,6 +97,49 @@ it('flushes the last environment value before saving, even before the next anima
   } finally {
     app.unmount()
     host.remove()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
+})
+
+it('binds only the project scene across Play and returns to the start page on close', async () => {
+  vi.useFakeTimers()
+  const host = document.createElement('div')
+  const app = createApp(App)
+  const list = vi.spyOn(corona, 'listActors').mockResolvedValue([])
+  const current = vi.spyOn(project, 'current').mockResolvedValue({ scene: 1, name: 'Test' })
+  const close = vi.spyOn(project, 'close').mockResolvedValue({})
+  const destroy = vi.spyOn(corona, 'destroyScene').mockResolvedValue(undefined)
+  const state = vi.spyOn(play, 'state').mockResolvedValue({ active: false })
+  const click = async (label: string) => {
+    Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!.click()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  try {
+    app.mount(host)
+    await click('Open')
+    expect(list).toHaveBeenCalledWith(1)
+    expect(host.querySelector('[title="新建场景"]')).toBeNull()
+    expect(host.textContent).not.toContain('导入场景')
+    state.mockResolvedValue({ active: true, state: 'playing', scene: 77 })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(host.querySelector('.viewport__hint')).toBeNull()
+    expect(host.textContent).not.toContain('正在恢复场景')
+    current.mockResolvedValue({ scene: 22, name: 'Test' })
+    state.mockResolvedValue({ active: false })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(list).toHaveBeenLastCalledWith(22)
+    expect(list).not.toHaveBeenCalledWith(77)
+    await click('关闭')
+    expect(close).toHaveBeenCalledOnce()
+    expect(destroy).not.toHaveBeenCalled()
+    await click('Import')
+    await click('关闭')
+    expect(destroy).toHaveBeenCalledWith(1)
+    expect(close).toHaveBeenCalledOnce()
+    expect(host.querySelector('.import')).not.toBeNull()
+  } finally {
+    app.unmount()
     vi.restoreAllMocks()
     vi.useRealTimers()
   }

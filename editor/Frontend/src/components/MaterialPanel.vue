@@ -15,20 +15,26 @@ interface EditableMaterial {
 const materials = ref<EditableMaterial[]>([])
 const error = ref<string | null>(null)
 
-function guard(action: () => void) {
+let generation = 0
+async function guard(action: (owner: number) => Promise<void>) {
+  const owner = generation
   try {
     error.value = null
-    action()
+    await action(owner)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (owner === generation) error.value = e instanceof Error ? e.message : String(e)
   }
 }
 
 function load() {
-  guard(() => {
-    const info = corona.actorInfo(props.scene, props.actor)
+  generation++
+  materials.value = []
+  guard(async owner => {
+    const info = await corona.actorInfo(props.scene, props.actor)
+    if (owner !== generation) return
     const list = (info.materials ?? []) as MaterialState[]
     materials.value = list.map((m) => ({
+      ...m,
       name: (m.name as string) ?? '*',
       base_color: (m.base_color as [number, number, number, number]) ?? [1, 1, 1, 1],
       metallic: (m.metallic as number) ?? 0,
@@ -38,17 +44,19 @@ function load() {
 }
 
 function apply() {
-  guard(() => {
-    corona.setMaterials(
+  guard(async owner => {
+    await corona.setMaterials(
       props.scene,
       props.actor,
       materials.value.map((m) => ({
+        ...m,
         name: m.name,
         base_color: m.base_color,
         metallic: m.metallic,
         roughness: m.roughness,
       })),
     )
+    if (owner !== generation) return
     emit('changed')
     load()
   })

@@ -1,17 +1,9 @@
-// Editor services and object operations use Python RPC. The native bridge
-// returns a Promise for camera creation and immediate values for snapshots.
+// Engine objects use native reflection. Python RPC handles editor services.
 import { reflection } from './reflection'
 import { request } from './editorRpc'
 export { request }
 
 import { actorDescWithBody } from './sceneDesc'
-
-export interface SceneInfo {
-  id: number
-  name: string
-  enabled: boolean
-  simulation: boolean
-}
 
 export type Vec3Json = [number, number, number]
 
@@ -112,6 +104,7 @@ export interface AnimationDefault {
 }
 
 export interface CameraInfo {
+  vision?: VisionSettings
   id: number
   active: boolean
   pose: { position?: Vec3Json; forward?: Vec3Json; world_up?: Vec3Json; fov?: number }
@@ -180,24 +173,21 @@ function call<T>(method: string, ...args: unknown[]): T {
 
 export const corona = {
   // scenes
-  async listScenes(): Promise<SceneInfo[]> {
-    const api = await reflection.bind()
-    const items = await api.functions['engine.scenes']<Array<Omit<SceneInfo, 'simulation'> & { simulation_enabled: boolean }>>({
-      fields: ['id', 'name', 'enabled', 'simulation_enabled'],
-    })
-    return items.map(({ simulation_enabled, ...scene }) => ({ ...scene, simulation: simulation_enabled }))
-  },
-  async createScene(name: string) {
-    const api = await reflection.bind()
-    return (await api.functions['engine.create_scene']<{ id: number }>({ args: [name], fields: ['id'] })).id
-  },
   async destroyScene(scene: number) {
     await (await reflection.bind()).scene(scene).methods.destroy()
   },
-  sceneEnvironment: (scene: number) =>
-    request<SceneEnvironment>('editor.environment.get', { scene }),
-  setSceneEnvironment: (scene: number, patch: Partial<Omit<SceneEnvironment, 'authored_lighting'>>) =>
-    request<SceneEnvironment>('editor.environment.set', { scene, patch }),
+  async sceneEnvironment(scene: number): Promise<SceneEnvironment> {
+    const world = (await reflection.bind()).scene(scene)
+    const { environment, has_authored_lighting } = await world.read<{
+      environment: SceneEnvironment; has_authored_lighting: boolean
+    }>(['environment', 'has_authored_lighting'])
+    const { sun_direction, sun_intensity, sky_intensity } = environment
+    return { sun_direction, sun_intensity, sky_intensity, authored_lighting: has_authored_lighting }
+  },
+  async setSceneEnvironment(scene: number, patch: Partial<Omit<SceneEnvironment, 'authored_lighting'>>) {
+    await (await reflection.bind()).scene(scene).properties.environment.set(patch)
+    return corona.sceneEnvironment(scene)
+  },
 
   // Project only displayed fields to avoid retaining handles on repeated refreshes.
   async listActors(scene: number): Promise<ActorSummary[]> {
@@ -213,39 +203,57 @@ export const corona = {
   async destroyActor(scene: number, actor: number) {
     await (await reflection.bind()).actor(scene, actor).methods.destroy()
   },
-  actorInfo: (scene: number, actor: number) => call<ActorInfo>('actor.info', scene, actor),
-  setMaterials: (scene: number, actor: number, materials: MaterialState[]) =>
-    call<void>('actor.set_materials', scene, actor, materials),
-  animationState: (scene: number, actor: number) =>
-    call<AnimationState>('actor.animation_state', scene, actor),
-  playAnimation: (scene: number, actor: number, clip: string, blendSeconds = 0.2) =>
-    call<void>('actor.play_animation', scene, actor, clip, blendSeconds),
-  pauseAnimation: (scene: number, actor: number, paused: boolean) =>
-    call<void>('actor.pause_animation', scene, actor, paused),
-  stopAnimation: (scene: number, actor: number) =>
-    call<void>('actor.stop_animation', scene, actor),
-  setAnimationSpeed: (scene: number, actor: number, speed: number) =>
-    call<void>('actor.set_animation_speed', scene, actor, speed),
-  setAnimationLoop: (scene: number, actor: number, loop: boolean) =>
-    call<void>('actor.set_animation_loop', scene, actor, loop),
-
-  // cameras
-  listCameras: (scene: number) => call<CameraInfo[]>('camera.list', scene),
-  async createCamera(scene: number, desc: Record<string, unknown>): Promise<number> {
-    // Older native bridges and previews may still return the ID directly.
-    return call<Promise<number> | number>('camera.create', scene, desc)
+  async actorInfo(scene: number, actor: number): Promise<ActorInfo> {
+    const obj = (await reflection.bind()).actor(scene, actor)
+    const { asset_state, ...info } = await obj.read<Omit<ActorInfo, 'asset'> & { asset_state: AssetState }>(
+      ['id', 'guid', 'name', 'visible', 'asset_state', 'transform', 'has_body', 'bounds', 'materials'])
+    return { ...info, asset: asset_state }
   },
-  destroyCamera: (scene: number, camera: number) => call<void>('camera.destroy', scene, camera),
-  setCameraPose: (scene: number, camera: number, pose: Record<string, unknown>) =>
-    call<void>('camera.set_pose', scene, camera, pose),
-  setCameraView: (scene: number, camera: number, view: Record<string, unknown>) =>
-    call<void>('camera.set_view', scene, camera, view),
-  setActiveCamera: (scene: number, camera: number) =>
-    call<void>('camera.set_active', scene, camera),
-  cameraVision: (scene: number, camera: number) =>
-    call<VisionSettings>('camera.vision', scene, camera),
-  setCameraVision: (scene: number, camera: number, settings: Partial<VisionSettings>) =>
-    call<void>('camera.set_vision', scene, camera, settings),
+  async setMaterials(scene: number, actor: number, materials: MaterialState[]) {
+    await (await reflection.bind()).actor(scene, actor).properties.materials.set(materials)
+  },
+  async animationState(scene: number, actor: number) {
+    return (await reflection.bind()).actor(scene, actor).properties.animation.get<AnimationState>()
+  },
+  async playAnimation(scene: number, actor: number, clip: string, blendSeconds = 0.2) {
+    await (await reflection.bind()).actor(scene, actor).methods.play_animation({ args: [clip, blendSeconds] })
+  },
+  async pauseAnimation(scene: number, actor: number, paused: boolean) {
+    await (await reflection.bind()).actor(scene, actor).methods.pause_animation({ args: [paused] })
+  },
+  async stopAnimation(scene: number, actor: number) {
+    await (await reflection.bind()).actor(scene, actor).methods.stop_animation()
+  },
+  async setAnimationSpeed(scene: number, actor: number, speed: number) {
+    await (await reflection.bind()).actor(scene, actor).methods.set_animation_speed({ args: [speed] })
+  },
+  async setAnimationLoop(scene: number, actor: number, loop: boolean) {
+    await (await reflection.bind()).actor(scene, actor).methods.set_animation_loop({ args: [loop] })
+  },
+
+  async listCameras(scene: number) {
+    return (await reflection.bind()).scene(scene).properties.cameras.get<CameraInfo[]>(
+      ['id', 'active', 'pose', 'view', 'projection', 'vision'])
+  },
+  async createCamera(scene: number, desc: Record<string, unknown>) {
+    const world = (await reflection.bind()).scene(scene)
+    return (await world.methods.create_camera<{ id: number }>({ args: [desc], fields: ['id'] })).id
+  },
+  async destroyCamera(scene: number, camera: number) {
+    await (await reflection.bind()).camera(scene, camera).methods.destroy()
+  },
+  async setCameraPose(scene: number, camera: number, pose: CameraInfo['pose']) {
+    await (await reflection.bind()).camera(scene, camera).properties.pose.set(pose)
+  },
+  async setCameraView(scene: number, camera: number, view: CameraInfo['view']) {
+    await (await reflection.bind()).camera(scene, camera).properties.view.set(view)
+  },
+  async setActiveCamera(scene: number, camera: number) {
+    await (await reflection.bind()).camera(scene, camera).methods.activate()
+  },
+  async setCameraVision(scene: number, camera: number, settings: Partial<VisionSettings>) {
+    await (await reflection.bind()).camera(scene, camera).properties.vision.set(settings)
+  },
 
   // audio
   async playSound(scene: number, { source, ...desc }: SoundDesc) {
@@ -254,28 +262,29 @@ export const corona = {
   },
   async stopSound(scene: number, sound: number | bigint) {
     const api = await reflection.bind()
-    // SoundId is unsigned, but the legacy stop function takes the same bits as int64.
-    const parameter = api.schema.functions['scene.stop_sound'].parameters[1]
-    if (parameter.type === 'int64' && typeof sound === 'bigint' && BigInt.asUintN(64, sound) === sound) {
-      sound = BigInt.asIntN(64, sound)
-    }
-    return api.functions['scene.stop_sound']({ args: [scene, sound] })
+    return api.scene(scene).methods.stop_sound({ args: [sound] })
   },
   async soundCount(scene: number) {
     const api = await reflection.bind()
-    return api.functions['scene.sound_count']<number>({ args: [scene] })
+    return api.scene(scene).properties.sound_count.get<number>()
   },
 
-  // screenshots
-  requestScreenshot: (scene: number, desc: ScreenshotDesc) =>
-    call<number>('scene.request_screenshot', scene, desc),
-  screenshotState: (scene: number, screenshot: number) =>
-    call<ScreenshotState>('scene.screenshot_state', scene, screenshot),
-
-  // models
-  importModel: (scene: number, path: string) => call<number>('model.import', scene, path),
-  modelState: (scene: number, model: number) => call<AssetState>('model.state', scene, model),
-  releaseModel: (scene: number, model: number) => call<void>('model.release', scene, model),
+  async requestScreenshot(scene: number, desc: ScreenshotDesc) {
+    return (await reflection.bind()).scene(scene).methods.request_screenshot<number | bigint>({ kwargs: { ...desc } })
+  },
+  async screenshotState(scene: number, screenshot: number | bigint) {
+    return (await reflection.bind()).scene(scene).methods.screenshot_state<ScreenshotState>({ args: [screenshot] })
+  },
+  async importModel(scene: number, path: string) {
+    const world = (await reflection.bind()).scene(scene)
+    return (await world.methods.import_model<{ id: number }>({ args: [path], fields: ['id'] })).id
+  },
+  async modelState(scene: number, model: number) {
+    return (await reflection.bind()).model(scene, model).properties.state.get<AssetState>()
+  },
+  async releaseModel(scene: number, model: number) {
+    await (await reflection.bind()).model(scene, model).methods.release()
+  },
 }
 
 /** Polls until the model leaves queued/loading. The engine ticks in the host loop. */
@@ -286,7 +295,7 @@ export async function waitForModel(
 ): Promise<AssetState> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const state = corona.modelState(scene, model)
+    const state = await corona.modelState(scene, model)
     if (state === 'ready' || state === 'failed') return state
     if (Date.now() > deadline) throw new Error(`model ${model} did not settle in time`)
     await new Promise((resolve) => setTimeout(resolve, 16))
@@ -298,19 +307,18 @@ export async function importModelAndCreateActor(
   scene: number,
   path: string,
 ): Promise<number> {
-  const model = corona.importModel(scene, path)
-  const state = await waitForModel(scene, model)
-  if (state !== 'ready') throw new Error(`模型导入失败：${state}`)
-  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
-  const actor = await corona.createActor(
-    scene,
-    actorDescWithBody({ name, geometry: { model_id: model } }),
-  )
-  corona.releaseModel(scene, model)
-  return actor
+  const model = await corona.importModel(scene, path)
+  try {
+    const state = await waitForModel(scene, model)
+    if (state !== 'ready') throw new Error('模型导入失败：' + state)
+    const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
+    return await corona.createActor(scene, actorDescWithBody({ name, geometry: { model_id: model } }))
+  } finally {
+    await corona.releaseModel(scene, model)
+  }
 }
 
-export { on } from './editorRpc'
+export { on } from './reflection'
 
 export const project = {
   create: (payload: { base_dir: string; dir_stem: string }) =>

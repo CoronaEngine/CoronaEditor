@@ -138,10 +138,10 @@ async function loadActors() {
     return
   }
   try {
-    const rows = await corona.listActors(scene)
+    const [rows, views] = await Promise.all([corona.listActors(scene), corona.listCameras(scene)])
     if (revision !== actorRevision) return
     const actors = rows.map((actor) => ({ guid: actor.guid, name: actor.name }))
-    const cameras = corona.listCameras(scene).map((_camera, index) => ({ index }))
+    const cameras = views.map((_camera, index) => ({ index }))
     setSceneActors(actors)
     setSceneCameras(cameras)
     knownActors.value = new Set(actors.map((actor) => actor.guid))
