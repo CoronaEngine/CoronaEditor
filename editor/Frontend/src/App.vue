@@ -122,6 +122,7 @@ const view = {
 }
 type DragMode = 'look' | null
 let dragMode: DragMode = null
+let lookSign = 1
 let lastX = 0
 let lastY = 0
 let applyFrame = 0
@@ -272,6 +273,7 @@ function onPointerDown(event: PointerEvent) {
   if (playing.value || event.button !== 2) return
   // 右键默认会触发菜单，必须拦掉。
   event.preventDefault()
+  lookSign = viewportCamera.beginLook()
   dragMode = 'look'
   lastX = event.clientX
   lastY = event.clientY
@@ -284,8 +286,8 @@ function onPointerMove(event: PointerEvent) {
   const dy = event.clientY - lastY
   lastX = event.clientX
   lastY = event.clientY
-  // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°，上下方向与上一版相反。
-  view.yaw += dx * 0.01
+  // 镜像投影只翻转屏幕水平方向，俯仰和灵敏度不变。
+  view.yaw += lookSign * dx * 0.01
   view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
   scheduleApply()
 }

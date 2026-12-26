@@ -14,6 +14,11 @@ export function createViewportCamera(handlers: {
   const pending = new Map<number, { applyView: boolean }>()
   let selected: number | null = null
 
+  function activeCamera(scene: number) {
+    const cameras = corona.listCameras(scene)
+    return cameras.find(camera => camera.active) ?? cameras[0]
+  }
+
   async function update(applyView: boolean) {
     const scene = selected
     if (scene === null) return
@@ -25,8 +30,7 @@ export function createViewportCamera(handlers: {
     }
 
     try {
-      const cameras = corona.listCameras(scene)
-      const active = cameras.find(camera => camera.active) ?? cameras[0]
+      const active = activeCamera(scene)
       if (active) {
         if (applyView) handlers.write(scene, active.id)
         else handlers.read(active.pose)
@@ -73,6 +77,19 @@ export function createViewportCamera(handlers: {
       if (scene !== selected && scene !== null && pending.has(scene)) handlers.read(initialPose)
       selected = scene
       return update(false)
+    },
+    // Read the active projection once per gesture, including camera switches
+    // within the same scene. A drag must not create a missing camera here.
+    beginLook() {
+      if (selected === null) return 1
+      try {
+        const camera = activeCamera(selected)
+        if (camera) handlers.read(camera.pose)
+        return camera?.projection?.mirrored ? -1 : 1
+      } catch (reason) {
+        handlers.failed(reason)
+        return 1
+      }
     },
     apply: () => update(true),
     reset() {

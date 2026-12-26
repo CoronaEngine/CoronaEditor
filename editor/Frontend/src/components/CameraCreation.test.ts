@@ -27,6 +27,20 @@ function viewport() {
 
 afterEach(() => vi.restoreAllMocks())
 
+it('uses the current horizontal projection at the start of each look gesture', async () => {
+  const { view, list, create, read } = viewport()
+  const mirrored = { ...camera(11, true), projection: { mirrored: true } }
+  list.mockReturnValue([camera(10), mirrored])
+  await view.select(1)
+  expect(view.beginLook()).toBe(-1)
+  list.mockReturnValue([camera(10, true), { ...mirrored, active: false }])
+  expect(view.beginLook()).toBe(1)
+  expect(read).toHaveBeenLastCalledWith(camera(10).pose)
+  list.mockReturnValue([])
+  expect(view.beginLook()).toBe(1)
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('accepts native Promises, synchronous IDs and thrown errors through one async facade', async () => {
   const native = (window as unknown as { coronaNative: Record<string, () => unknown> }).coronaNative
   const create = vi.spyOn(native, 'camera.create')
