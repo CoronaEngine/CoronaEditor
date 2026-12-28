@@ -9,7 +9,7 @@ import type { Progress } from './progress'
 import { completed, course, lessons, type Lesson } from './lessons'
 
 const props = defineProps<{ progress?: Progress; open: boolean; locate: (lesson: Lesson) => Promise<string> }>()
-const emit = defineEmits<{ close: []; clearTarget: [] }>()
+const emit = defineEmits<{ close: []; ask: []; clearTarget: [] }>()
 const context = useEditorContext()
 const runTask = useAgentTasks()
 const demonstrating = ref(false)
@@ -46,6 +46,7 @@ watch(() => props.progress, progress => {
 }, { immediate: true })
 
 defineExpose({
+  locate,
   snapshot: () => ({
     courseId: course.id, version: course.version, lessonId: lesson.value.id,
     title: lesson.value.title, hint: lesson.value.hint, completed: finishedIds(), total: lessons.length,
@@ -132,6 +133,7 @@ onScopeDispose(onEdit(edit => {
       <p v-if="expanded || idle" class="tip">{{ lesson.detail }}</p>
       <p v-if="feedback" role="status" class="feedback">{{ feedback }}</p>
       <p v-if="done.size === lessons.length" class="complete">全部任务已完成，可从任务记录回顾操作。</p>
+      <button v-if="idle || expanded" class="link" @click="emit('ask')">询问教学助手</button>
       <footer>
         <button class="link" @click="expanded = !(expanded || idle); idle = false">{{ expanded || idle ? '收起提示' : '查看提示' }}</button>
         <button v-if="done.has(step) && done.size < lessons.length" class="btn" @click="select(lessons.findIndex((_, i) => !done.has(i)))">继续学习</button>

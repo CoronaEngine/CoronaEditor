@@ -27,6 +27,10 @@ it('coalesces a shared agent transaction, handles undo, and keeps another user i
   expect(changes[0].label).toContain('helper')
   expect(changes[0].domains).toEqual(new Set(['ui', 'blueprint']))
   expect(changes[0].undoId).toBe('tx')
+  const mixed = collectUpdates([...rows.slice(0, 3), row('field', { ...agent, domain: 'scene',
+    action: 'agent.property', target: { documentId: 1 }, status: 'queued' })], local, 'start', 1)
+  expect(mixed[0].domains).toEqual(new Set(['ui', 'blueprint', 'scene']))
+  expect(mixed[0].undoId).toBe('tx')
   expect(changes[1].domains).toEqual(new Set(['ui']))
   expect(changes[2].domains).toEqual(new Set(['scene']))
   expect(collectUpdates([local, row('x', { ...agent, userId: 'bob' })], local, 'start', 1)[0].undoId).toBeUndefined()

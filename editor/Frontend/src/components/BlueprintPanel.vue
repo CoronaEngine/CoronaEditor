@@ -343,6 +343,7 @@ async function flush(scene: number | null = props.scene): Promise<boolean> {
 
 watch(dirty, (value) => emit('dirty', value), { immediate: true })
 defineExpose({
+  focusNode,
   prepareCommit,
   isDirty: () => dirty.value,
   canRefresh() {

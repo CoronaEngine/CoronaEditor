@@ -41,7 +41,6 @@ export function collectUpdates(rows: RecordedEdit[], local: RecordedEdit, cursor
     for (const domain of domains) update.domains.add(domain)
     if (agent && local.userId && row.userId === local.userId && row.transactionId &&
         (row.domain === 'ui' || row.domain === 'blueprint')) update.undoId = row.transactionId
-    if (update.domains.has('scene')) delete update.undoId
   }
   return [...updates.values()]
 }

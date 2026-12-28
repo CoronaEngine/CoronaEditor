@@ -21,6 +21,7 @@ export interface RecordedEdit extends Omit<Edit, 'target'> {
   status: string
   source: 'user' | 'builtin-ai' | 'external-agent'
   sceneId?: string | null
+  sessionId?: string
   clientId?: string | null
   userId?: string | null
   agentId?: string | null
@@ -35,6 +36,12 @@ type HistoryFilter = Partial<Pick<RecordedEdit,
   'clientId' | 'userId' | 'agentId' | 'taskId' | 'transactionId' | 'domain'>>
 
 const listeners = new Set<(edit: Edit) => void>()
+interface SessionInfo {
+  token: string
+  mcp: boolean
+  mixedCommit?: boolean
+  journal?: { interrupted: { transactionId: string }[]; persistenceError: boolean }
+}
 export function onEdit(listener: (edit: Edit) => void) {
   listeners.add(listener)
   return () => listeners.delete(listener)
@@ -48,11 +55,17 @@ export function openJournal(scene: number | null, archive = true) {
   const coordinated = archive && scene !== null && hasEditorRpc()
   const localBatch = scene === null ? null : nativeBatches(scene)
   let mcp = false
+  let mixedCommit = false
+  let warning = ''
   const session = coordinated
-    ? request<string | null | { token: string; mcp: boolean }>('editor.session', { scene, capabilities: true })
+    ? request<string | null | SessionInfo>('editor.session', { scene, capabilities: true })
       .then(info => {
         // Older services do not advertise capabilities. Keep their lease checks.
         mcp = typeof info === 'string' || !!info?.mcp
+        mixedCommit = typeof info === 'object' && info?.mixedCommit === true
+        const status = typeof info === 'object' ? info?.journal : undefined
+        if (status?.persistenceError) warning = '无法读取操作日志，请核对存档权限。'
+        else if (status?.interrupted.length) warning = '发现 ' + status.interrupted.length + ' 项未确认完成的联合事务，请核对场景和文档后再继续。'
         return typeof info === 'string' ? info : info?.token ?? null
       }).catch(error => {
         unavailable = true
@@ -62,7 +75,7 @@ export function openJournal(scene: number | null, archive = true) {
     : Promise.resolve(null)
   async function reserve(target: Edit['target'], lost?: () => void) {
     const token = await session
-    if (unavailable) throw Error('无法连接编辑协调服务，请重新打开存档')
+    if (unavailable || (coordinated && !token)) throw Error('无法连接编辑协调服务，请重新打开存档')
     if (scene !== null && target.documentId !== scene) throw Error('场景已切换')
     resolved = token
     return reserveActor(mcp ? token : null, target, () => record === recordEdit, lost)
@@ -108,7 +121,7 @@ export function openJournal(scene: number | null, archive = true) {
   async function sceneBatch(input: { commands: ActorCommand[]; taskId: string } |
       { transactionId: string; redo: boolean }, guard: () => void) {
     const token = await session
-    if (unavailable || record !== recordEdit || scene === null || !localBatch) throw Error('场景会话已失效')
+    if (unavailable || (coordinated && !token) || record !== recordEdit || scene === null || !localBatch) throw Error('场景会话已失效')
     if (!mcp) {
       guard()
       const { id, operation, commands } = await localBatch(input, guard)
@@ -180,17 +193,24 @@ export function openJournal(scene: number | null, archive = true) {
   async function history(redo: boolean, transactionId?: string) {
     const token = await session
     if (!token) throw new Error('请先打开存档')
-    return request<{ transactionId: string; files: string[] }>(
+    return request<{ transactionId: string; files: string[]; sceneCount?: number }>(
       redo ? 'editor.redo' : 'editor.undo', { session: token, ...(transactionId ? { transactionId } : {}) })
   }
-  async function commit(edits: DocumentWrite[]) {
+  async function commit(edits: DocumentWrite[], taskId?: string, commands: ActorCommand[] = []) {
     const token = await session
     if (!token || record !== recordEdit) throw Error('存档会话已变化，已停止提交')
-    const response = await request<CommitResult>('editor.commit', { session: token, edits })
+    if (commands.length && !mixedCommit) throw Error('当前存档服务不支持场景与文档联合提交，请升级后重试')
+    const response = await request<CommitResult & { sceneCount?: number }>('editor.commit',
+      { session: token, edits, ...(taskId && { taskId }), ...(commands.length && { scene, commands }) })
     if (record !== recordEdit) throw Error('存档已切换')
+    if (commands.length && response.sceneCount !== commands.length) throw Error('无法确认场景修改，请刷新后核对')
+    if (commands.length) publish(commands.map(cmd => ({ domain: 'scene', action: 'agent.property',
+      target: { documentId: scene!, objectId: cmd.actor, property: cmd.property },
+      before: cmd.expected, after: cmd.value })))
     return response
   }
-  return Object.assign(record, { coordinated, sceneBatch, recent, history, group, attach, commit, reserve, withResource, withActor: withResource })
+  return Object.assign(record, { coordinated, startupWarning: session.then(() => warning),
+    sceneBatch, recent, history, group, attach, commit, reserve, withResource, withActor: withResource })
 }
 
 export let recordEdit = openJournal(null)

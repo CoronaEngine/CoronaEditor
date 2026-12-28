@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import AssistantPanel from './components/AssistantPanel.vue'
+import ExportPanel from './components/ExportPanel.vue'
+import { diagnosticHint } from './core/assistant'
 import TaskPanel from './edu/TaskPanel.vue'
 import { progressFor, type Progress } from './edu/progress'
 import { provideAgentTasks } from './core/agentTasks'
@@ -32,7 +35,7 @@ import { createDebouncedRefresh } from './ui/invalidation'
 import { followScene, isLocalWrite, reflection } from './reflection'
 import { useActorStatusPolling } from './ui/useActorStatusPolling'
 import ViewportGizmo from './components/ViewportGizmo.vue'
-import { rotateVec } from './ui/gizmo'
+import { boundsCenter, worldCenter } from './ui/gizmo'
 import { createViewportCamera } from './ui/viewportCamera'
 import { assetStateLabel, viewModeLabel, type ViewMode } from './ui/labels'
 import { pruneSelection } from './ui/lists'
@@ -93,7 +96,7 @@ const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
 const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
-const blueprintPanel = ref<{ prepareCommit: () => PreparedDocument; canRefresh: () => boolean; isDirty: () => boolean; prepareLeave: () => Promise<boolean>; isSaving: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
+const blueprintPanel = ref<{ focusNode: (id: string) => Promise<void>; prepareCommit: () => PreparedDocument; canRefresh: () => boolean; isDirty: () => boolean; prepareLeave: () => Promise<boolean>; isSaving: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
 const uiPanel = ref<{ prepareCommit: () => PreparedDocument; canRefresh: () => boolean; refresh: () => Promise<void>; isSaving: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
 const uiDirty = ref(false)
 const projectEpoch = ref(0)
@@ -180,6 +183,9 @@ function receiveUpdates(updates: Update[]) {
 watch([projectOpen, sceneId, projectEpoch], ([open, scene], _, cleanup) => {
   if (!open || scene === null) return
   const journal = recordEdit
+  void journal.startupWarning.then(text => {
+    if (text && recordEdit === journal) onStatus({ tone: 'info', text })
+  })
   const stop = watchUpdates(journal, scene, updates => {
     if (recordEdit === journal) receiveUpdates(updates)
   }, (local, rows) => {
@@ -232,17 +238,17 @@ const readAgentContext = provideAgentContext(editorContext,
 const { run: runAgentTask, busy: agentBusy } = provideAgentTasks({
   review, history: sceneHistory,
   ready(task, surfaces) {
-    if (gizmoBusy.value || (!projectOpen.value && !surfaces.has('scene')) || playing.value || playBusy.value || historyBusy.value || savingAll.value ||
+    if (gizmoBusy.value || (!projectOpen.value && (surfaces.size !== 1 || !surfaces.has('scene'))) || playing.value || playBusy.value || historyBusy.value || savingAll.value ||
         task.projectEpoch !== projectEpoch.value || task.sceneId !== sceneId.value || conflict.value ||
         [...surfaces].some(surface => pendingRefresh.has(surface))) return false
-    if (surfaces.has('scene')) return !deletingActor.value && !importingActor.value &&
-      !propertyPanel.value?.isWriting() && !materialPanel.value?.isWriting()
+    if (surfaces.has('scene') && (deletingActor.value || importingActor.value ||
+      propertyPanel.value?.isWriting() || materialPanel.value?.isWriting())) return false
     if (surfaces.has('ui') && !uiPanel.value?.canRefresh()) return false
     return !surfaces.has('blueprint') || mode.value !== 'blueprint' || !!blueprintPanel.value?.canRefresh()
   },
   applied(surfaces, transactionId) {
     if (surfaces.has('scene')) markSceneDirty()
-    if (transactionId && !surfaces.has('scene')) agentUndo.value = { id: transactionId, label: '本次任务' }
+    if (transactionId && (surfaces.has('ui') || surfaces.has('blueprint'))) agentUndo.value = { id: transactionId, label: '本次任务' }
     for (const surface of surfaces) pendingRefresh.add(surface)
     refreshExternal()
     onStatus({ tone: 'success', text: surfaces.has('scene') ? '已应用场景修改' : '已提交文档事务' })
@@ -256,6 +262,33 @@ const AUTOSAVE_TICK_MS = 2000
 const importingActor = ref(false)
 const menuOpen = ref(false)
 const teaching = ref(false)
+const drawer = ref<'chat' | 'package' | null>(null)
+const question = ref('')
+const dismissed = ref('')
+const lastFault = ref('')
+const repetitions = ref(0)
+const blueprintIssue = computed(() => editorContext.value.blueprint?.diagnostics.find(item => item.severity === 'error'))
+const reminder = computed(() => blueprintIssue.value?.message || lastFault.value)
+function openAssistant(text = '') {
+  question.value = text
+  drawer.value = 'chat'
+}
+function showLesson() {
+  drawer.value = null
+  teaching.value = true
+  void taskPanel.value?.locate()
+}
+function reportFault(text: string) {
+  if (!projectOpen.value || !text) return
+  repetitions.value = lastFault.value === text ? repetitions.value + 1 : 1
+  lastFault.value = text
+  recordEdit({ domain: 'project', action: 'editor.error', target: { documentId: sceneId.value ?? 'project' },
+    after: { message: text.slice(0, 800), surface: mode.value } })
+}
+watch(error, value => { if (value) reportFault(value) })
+watch(projectEpoch, () => { drawer.value = null; dismissed.value = ''; lastFault.value = ''; repetitions.value = 0 })
+watch(playing, active => { if (active) drawer.value = null })
+
 const guide = useGuideTarget()
 watch([projectEpoch, playing, teaching, mode], () => guide.clear(), { flush: 'sync' })
 watch(projectEpoch, () => { teaching.value = false })
@@ -435,7 +468,6 @@ async function focusSelection() {
       const info = await corona.actorInfo(scene, selectedActor.value)
       const position = (info.transform.position ?? [0, 0, 0]) as Vec3
       const scale = (info.transform.scale ?? [1, 1, 1]) as Vec3
-      const rotation = info.transform.rotation ?? {}
       const bounds = info.bounds
       // actor.bounds 是模型空间的 AABB，必须叠加 actor 的平移/旋转/缩放，
       // 否则聚焦会跑到原点（模型放在别处时尤其明显）。
@@ -446,13 +478,7 @@ async function focusSelection() {
           ((max[1] - min[1]) * Math.abs(scale[1])) / 2,
           ((max[2] - min[2]) * Math.abs(scale[2])) / 2,
         ]
-        const localCenter: Vec3 = [
-          ((min[0] + max[0]) / 2) * scale[0],
-          ((min[1] + max[1]) / 2) * scale[1],
-          ((min[2] + max[2]) / 2) * scale[2],
-        ]
-        const rotated = rotateVec(localCenter, rotation)
-        center = [position[0] + rotated[0], position[1] + rotated[1], position[2] + rotated[2]]
+        center = worldCenter(info.transform, boundsCenter(bounds))
         const extent = Math.hypot(half[0] * 2, half[1] * 2, half[2] * 2)
         if (extent > 1e-4) radius = Math.max(0.5, extent / 2)
         else radius = 1
@@ -562,6 +588,10 @@ async function applyHistory(domain: 'scene' | 'documents', redo: boolean, transa
       const result = await journal.history(redo, transactionId)
       if (journal !== recordEdit) return
       agentUndo.value = undefined
+      if (result.sceneCount) {
+        markSceneDirty()
+        pendingRefresh.add('scene')
+      }
       if (result.files.some(path => path.startsWith('ui/'))) pendingRefresh.add('ui')
       if (result.files.some(path => path.startsWith('blueprints/'))) pendingRefresh.add('blueprint')
     }
@@ -657,6 +687,7 @@ function enterProject(scene: number, isProject = true) {
 
 /** 顶栏的瞬时状态（保存/关闭）统一落在底栏，内容由 ProjectBar 提供。 */
 function onStatus(payload: { tone: 'info' | 'success' | 'error'; text: string }): void {
+  if (payload.tone === 'error') reportFault(payload.text)
   statusTone.value = payload.tone
   statusText.value = payload.text
 }
@@ -968,6 +999,7 @@ function applyPlayState(state: PlayState): void {
   if (state.active) {
     resetCameraRequests()
     capturePlaySelection()
+    if (projectOpen.value) recordEdit({ domain: 'project', action: 'play.start', target: { documentId: sceneId.value ?? 'project' } })
     projectOpenBeforePlay = projectOpen.value
     playing.value = true
     playPhase.value = state.state ?? 'starting'
@@ -987,7 +1019,13 @@ function applyPlayState(state: PlayState): void {
     onStatus(state.error
       ? { tone: 'error', text: `Play 失败：${state.error}` }
       : { tone: 'info', text: 'Play 已停止' })
-    void withErrors(restorePlaySelection)
+    void withErrors(async () => {
+      await restorePlaySelection()
+      if (projectOpen.value) {
+        recordEdit({ domain: 'project', action: 'play.stop', target: { documentId: sceneId.value ?? 'project' },
+          after: { error: state.error ?? null } })
+      }
+    })
   }
 }
 
@@ -1269,6 +1307,12 @@ onBeforeUnmount(() => {
       </nav>
       <button v-if="projectOpen && !playing" class="btn btn--small" data-action="tutorial"
         :aria-pressed="teaching" @click="teaching = !teaching">教学</button>
+      <template v-if="projectOpen && !playing">
+        <button class="btn btn--small" data-action="assistant" :aria-pressed="drawer === 'chat'"
+          @click="drawer === 'chat' ? drawer = null : openAssistant()">助手{{ reminder ? ' •' : '' }}</button>
+        <button class="btn btn--small" data-action="package" :aria-pressed="drawer === 'package'"
+          @click="drawer = drawer === 'package' ? null : 'package'">打包</button>
+      </template>
       <div v-if="!playing" class="topbar__menu-wrap">
         <button class="topbar__menu" title="面板" data-action="panel-menu" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen">☰</button>
         <div v-if="menuOpen" class="topbar__menu-pop" @click.stop>
@@ -1368,6 +1412,7 @@ onBeforeUnmount(() => {
           :scene="sceneId" :actor="deleteTarget" :camera="gizmoCamera"
           :disabled="!!conflict || playBusy || savingAll || deletingActor || !!propertyPanel?.isWriting() || !!materialPanel?.isWriting()"
           @busy="setGizmoBusy" @refresh="refreshGizmo"
+          @focus="withErrors(() => focusSelection())"
           @accepted="change => { sceneHistory.remember(change); markSceneDirty() }"
           @error="message => onStatus({ tone: 'error', text: message })" />
         <span v-if="sceneId !== null" class="viewport__chip">场景 · 透视</span>
@@ -1492,7 +1537,22 @@ onBeforeUnmount(() => {
     </div>
 
     <TaskPanel ref="taskPanel" :progress="progress" :key="projectEpoch" :open="teaching && projectOpen && !playing"
-      :locate="locateLesson" @clear-target="guide.clear" @close="teaching = false" />
+      :locate="locateLesson" @ask="openAssistant('下一步怎么做？')" @clear-target="guide.clear" @close="teaching = false" />
+    <template v-if="projectOpen && !playing && sceneId !== null">
+      <AssistantPanel v-if="drawer === 'chat'" :key="projectEpoch" :scene="sceneId" :initial="question"
+        :hint="taskPanel?.snapshot().hint ?? '打开教学面板，选择一项入门任务。'" :fault="lastFault"
+        @close="drawer = null" @locate="showLesson" @focus-node="drawer = null; blueprintPanel?.focusNode($event)" />
+      <ExportPanel v-if="drawer === 'package'" :key="projectEpoch" :scene="sceneId" :save="saveAll" @close="drawer = null" />
+      <aside v-if="!drawer && (blueprintIssue || repetitions >= 2 || lastFault.startsWith('Play 失败')) && reminder !== dismissed"
+        class="assistant-hint" role="status">
+        <strong>{{ blueprintIssue ? '蓝图检查' : repetitions >= 2 ? '重复错误' : '运行失败' }}</strong>
+        <p>{{ reminder.slice(0, 140) }}</p>
+        <p v-if="blueprintIssue">{{ diagnosticHint(reminder) }}</p>
+        <button v-if="blueprintIssue?.nodeId" class="btn" @click="blueprintPanel?.focusNode(blueprintIssue.nodeId)">定位节点</button>
+        <button class="btn" @click="openAssistant('诊断错误')">询问助手</button>
+        <button class="btn" @click="dismissed = reminder">忽略</button>
+      </aside>
+    </template>
     <footer class="statusbar">
       <span>{{ actors.length }} 个 Actor</span>
       <span v-if="selectedActor !== null">Actor #{{ selectedActor }}</span>
@@ -1512,3 +1572,10 @@ onBeforeUnmount(() => {
 
 
 
+
+<style scoped>
+.assistant-hint { position:fixed; bottom:34px; right:16px; z-index:12; max-width:310px; padding:12px;
+  border:1px solid var(--c-line-control); border-left:3px solid #dda453; border-radius:6px; background:var(--c-panel);
+  color:var(--c-text); box-shadow:0 6px 20px #0005; overflow-wrap:anywhere; font-size:12px; line-height:1.6 }
+.assistant-hint p { margin:6px 0 }
+</style>

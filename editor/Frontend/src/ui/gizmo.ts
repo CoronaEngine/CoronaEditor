@@ -1,4 +1,4 @@
-import type { Transform, Vec3Json as Vec3 } from '../corona'
+import type { ActorInfo, Transform, Vec3Json as Vec3 } from '../corona'
 
 export type Tool = 'move' | 'rotate' | 'scale'
 export type Point = { x: number; y: number }
@@ -72,9 +72,35 @@ export interface Handle {
 }
 const length = (p: Point) => Math.hypot(p.x, p.y)
 const offset = (p: Point, v: Point, k: number): Point => ({ x: p.x + v.x * k, y: p.y + v.y * k })
-export function handles(frame: Frame, pose: Transform, tool: Tool): Handle[] {
+export function boundsCenter(bounds: ActorInfo['bounds']): Vec3 | undefined {
+  if (!bounds || !bounds.min.every((v, i) => Number.isFinite(v) &&
+    Number.isFinite(bounds.max[i]) && v <= bounds.max[i])) return
+  return bounds.min.map((v, i) => (v + bounds.max[i]) / 2) as Vec3
+}
+
+function centerOffset(pose: Transform, local: Vec3): Vec3 {
+  const scaled = local.map((v, i) => v * (pose.scale?.[i] ?? 1)) as Vec3
+  return rotateVec(scaled, pose.rotation ?? {})
+}
+
+export function worldCenter(pose: Transform, local?: Vec3): Vec3 {
+  const p = pose.position ?? [0, 0, 0]
+  if (!local) return p
+  const offset = centerOffset(pose, local)
+  return [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]]
+}
+
+// Compute from the drag start each time so repeated samples don't accumulate drift.
+export function keepCenter(start: Transform, changed: Transform, local: Vec3): Transform {
+  const before = centerOffset(start, local)
+  const after = centerOffset(changed, local)
+  const position = before.map((v, i) => (start.position?.[i] ?? 0) + (v - after[i])) as Vec3
+  return { ...changed, position }
+}
+
+export function handles(frame: Frame, pose: Transform, tool: Tool, local?: Vec3): Handle[] {
   if (!pose.position) return []
-  const center = frame.project(pose.position)
+  const center = frame.project(worldCenter(pose, local))
   if (!center) return []
   const { rotation = {} } = pose
   // Derivative of the perspective divide, in CSS pixels per world unit.

@@ -3,6 +3,13 @@ import { openJournal } from './operations'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
+it('does not bypass project coordination when the server returns no session', async () => {
+  vi.stubGlobal('__mockEditorRequest', async () => null)
+  const write = vi.fn()
+  await expect(openJournal(1).withActor({ documentId: 1, objectId: 2 }, write)).rejects.toThrow('协调')
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('requests filtered history using the runtime-issued project session', async () => {
   const rpc = vi.fn((method: string, _payload: unknown) =>
     method === 'editor.session' ? 'current-session' : [])

@@ -3,7 +3,7 @@ import { fieldAt, replaceAt, type FieldPath } from '../core/sceneHistory'
 import { sameValue } from '../core/panelHistory'
 
 // The native setter writes the entire TRS. Rebase each sample onto the latest siblings.
-export type DragValue = number | Vec3Json
+export type DragValue = number | Vec3Json | Transform
 export function transformWriter(path: FieldPath, initial: DragValue, guid: string,
   read: () => Promise<{ guid: string; transform: Transform }>,
   set: (value: Transform) => Promise<void>, valid: () => boolean) {
@@ -13,7 +13,9 @@ export function transformWriter(path: FieldPath, initial: DragValue, guid: strin
     async write(next: DragValue, verify = false) {
       const unchanged = sameValue(next, last)
       if (unchanged && !verify) return
-      if ((Array.isArray(next) ? next : [next]).some(v => !Number.isFinite(Math.fround(v)))) {
+      const values = typeof next === 'number' ? [next] : Array.isArray(next) ? next :
+        [...next.position ?? [], ...next.scale ?? [], ...Object.values(next.rotation ?? {})]
+      if (values.some(v => !Number.isFinite(Math.fround(v)))) {
         throw Error('变换数值超出范围')
       }
       const current = await read()

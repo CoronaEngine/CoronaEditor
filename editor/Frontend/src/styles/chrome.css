@@ -289,6 +289,7 @@
 
 /* ---- 视口 ---- */
 .viewport {
+  container-type: inline-size;
   position: relative;
   min-width: 0;
   background: transparent;
@@ -311,6 +312,10 @@
   color: #c9d4e6;
   font-size: 10px;
   pointer-events: none;
+}
+
+@container (max-width: 620px) {
+  .viewport__chip { display: none; }
 }
 
 .viewport__hint {

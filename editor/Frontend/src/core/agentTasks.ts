@@ -147,17 +147,16 @@ export async function executeTask(task: AgentTask, host: Host): Promise<AgentRes
     check(cmd && typeof cmd.kind === 'string')
     surfaces.add(cmd.kind === 'actor.set' ? 'scene' : cmd.kind === 'ui.text' ? 'ui' : 'blueprint')
   }
-  check(!surfaces.has('scene') || surfaces.size === 1, '场景和文档请分成两个事务提交')
   function guard() {
     matches(journal === recordEdit)
     check(host.ready(task, surfaces), '工程或编辑状态已变化，请先保存草稿并等待刷新完成')
   }
   guard()
-  const first = commands[0]
-  const actor = first.kind === 'actor.set' ? first : null
-  const plan = actor ? null : await planDocuments(scene, commands as DocumentCommand[])
+  const actors = commands.filter((cmd): cmd is ActorCommand => cmd.kind === 'actor.set')
+  const documents = commands.filter((cmd): cmd is DocumentCommand => cmd.kind !== 'actor.set')
+  const actor = actors[0]
+  const plan = documents.length ? await planDocuments(scene, documents) : null
   const fields: Difference[] = plan?.fields ?? []
-  const actors = actor ? commands as ActorCommand[] : []
   const seen = new Set<string>()
   for (const command of actors) {
     const key = command.actor + ':' + command.property
@@ -168,13 +167,19 @@ export async function executeTask(task: AgentTask, host: Host): Promise<AgentRes
     fields.push({ path: ['Actor #' + command.actor, actorLabels[command.property]], before, after: command.value })
   }
   guard()
-  const choice = await host.review({ proposal: true, title: actor ? '修改物体属性' : '提交文档修改',
-    subject: actor ? '共 ' + fields.length + ' 项修改，涉及 ' + new Set(actors.map(c => c.actor)).size + ' 个物体。' : '共 ' + fields.length + ' 项修改，涉及 ' + plan!.edits.length + ' 份文档。',
-    fields, allowRemote: false, cancelHint: actor ? '确认后修改当前场景，可撤销。' : '确认后将整组文档写入存档，可按事务撤销。' })
+  const targets = [actors.length && new Set(actors.map(c => c.actor)).size + ' 个物体',
+    plan && plan.edits.length + ' 份文档'].filter(Boolean).join('、')
+  const choice = await host.review({ proposal: true, title: plan && actor ? '联合提交场景与文档' : actor ? '修改物体属性' : '提交文档修改',
+    subject: '共 ' + fields.length + ' 项修改，涉及 ' + targets + '。',
+    fields, allowRemote: false, cancelHint: plan ? '确认后写入存档，可在文档事务中整组撤销。' : '确认后修改当前场景，可撤销。' })
   if (choice !== 'local') return { id, status: 'cancelled', message: '已取消任务' }
   guard()
   let transactionId: string | undefined
-  if (actors.length > 1) {
+  if (plan) {
+    const result = await journal.commit(plan.edits, id, actors)
+    verifyCommit(plan.edits, result)
+    transactionId = result.transactionId
+  } else if (actors.length > 1) {
     transactionId = await journal.sceneBatch({ commands: actors, taskId: id }, guard)
     host.history.rememberBatch(transactionId, actors.map(cmd => cmd.guid), actors.length)
   } else if (actor) {
@@ -190,12 +195,6 @@ export async function executeTask(task: AgentTask, host: Host): Promise<AgentRes
       if (journal === recordEdit) host.history.remember({ scene, actor: actor.actor, guid: actor.guid,
         path: latest.path, before: latest.before, after: actor.value })
     })
-  } else {
-    const result = await journal.commit(plan!.edits)
-    verifyCommit(plan!.edits, result)
-    transactionId = result.transactionId
-    journal({ domain: 'project', action: 'agent.applied', target: { documentId: scene, objectId: id },
-      after: { transactionId, count: fields.length } })
   }
   if (journal === recordEdit) host.applied(surfaces, transactionId)
   return { id, status: 'applied', message: '已应用 ' + fields.length + ' 项修改', transactionId }

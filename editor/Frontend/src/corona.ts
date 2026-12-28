@@ -192,8 +192,8 @@ function call<T>(method: string, ...args: unknown[]): T {
 export const corona = {
   // scenes
   async destroyScene(scene: number, lease?: EditLease) {
-    await write({ documentId: scene, kind: 'scene' }, lease, api =>
-      api.scene(scene).methods.destroy())
+    await write({ documentId: scene, kind: 'scene' }, lease, (api, edit) =>
+      api.scene(scene).methods.destroy({ operationId: edit.operationId }))
   },
   async sceneEnvironment(scene: number): Promise<SceneEnvironment> {
     const world = (await reflection.bind()).scene(scene)
@@ -204,8 +204,8 @@ export const corona = {
     return { sun_direction, sun_intensity, sky_intensity, authored_lighting: has_authored_lighting }
   },
   async setSceneEnvironment(scene: number, patch: Partial<Omit<SceneEnvironment, 'authored_lighting'>>, lease?: EditLease) {
-    await write({ documentId: scene, kind: 'environment' }, lease, api =>
-      api.scene(scene).properties.environment.set(patch))
+    await write({ documentId: scene, kind: 'environment' }, lease, (api, edit) =>
+      api.scene(scene).properties.environment.set(patch, edit.operationId))
     return corona.sceneEnvironment(scene)
   },
 
@@ -299,18 +299,18 @@ export const corona = {
       api.camera(scene, camera).methods.activate({ operationId: edit.operationId }))
   },
   async setCameraVision(scene: number, camera: number, settings: Partial<VisionSettings>, lease?: EditLease) {
-    await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, api =>
-      api.camera(scene, camera).properties.vision.set(settings))
+    await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, (api, edit) =>
+      api.camera(scene, camera).properties.vision.set(settings, edit.operationId))
   },
 
   // audio
   async playSound(scene: number, { source, ...desc }: SoundDesc, lease?: EditLease) {
-    return write({ documentId: scene, kind: 'audio' }, lease, api =>
-      api.scene(scene).methods.play_sound<number | bigint>({ args: [desc, source ?? 0] }))
+    return write({ documentId: scene, kind: 'audio' }, lease, (api, edit) =>
+      api.scene(scene).methods.play_sound<number | bigint>({ operationId: edit.operationId, args: [desc, source ?? 0] }))
   },
   async stopSound(scene: number, sound: number | bigint, lease?: EditLease) {
-    return write({ documentId: scene, kind: 'audio' }, lease, api =>
-      api.scene(scene).methods.stop_sound({ args: [sound] }))
+    return write({ documentId: scene, kind: 'audio' }, lease, (api, edit) =>
+      api.scene(scene).methods.stop_sound({ operationId: edit.operationId, args: [sound] }))
   },
   async soundCount(scene: number) {
     const api = await reflection.bind()
@@ -327,7 +327,7 @@ export const corona = {
     const record = recordEdit
     const scope = { documentId: scene, kind: 'assets' } as const
     return write(scope, held, async (api, lease) => {
-      const id = (await api.scene(scene).methods.import_model<{ id: number }>({ args: [path], fields: ['id'] })).id
+      const id = (await api.scene(scene).methods.import_model<{ id: number }>({ operationId: lease.operationId, args: [path], fields: ['id'] })).id
       record({ domain: 'asset', action: 'model.import', target: { ...scope, objectId: id },
         after: path.split(/[\\/]/).pop() }, lease)
       return id
@@ -337,8 +337,12 @@ export const corona = {
     return (await reflection.bind()).model(scene, model).properties.state.get<AssetState>()
   },
   async releaseModel(scene: number, model: number, lease?: EditLease) {
-    await write({ documentId: scene, kind: 'assets' }, lease, api =>
-      api.model(scene, model).methods.release())
+    const record = recordEdit
+    const scope = { documentId: scene, kind: 'assets' } as const
+    await write(scope, lease, async (api, edit) => {
+      await api.model(scene, model).methods.release({ operationId: edit.operationId })
+      record({ domain: 'asset', action: 'model.release', target: { ...scope, objectId: model } }, edit)
+    })
   },
 }
 

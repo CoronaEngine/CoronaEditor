@@ -100,7 +100,10 @@ it('reviews every actor field, submits once, and keeps group undo retryable on c
   const bind = vi.spyOn(reflection, 'bind').mockImplementation(() => client.bind())
   let blocked = true
   const rpc = vi.fn((method: string) => {
-    if (method === 'editor.session') return 'active'
+    if (method === 'editor.session') return { token: 'active', mcp: true, mixedCommit: true }
+    if (method === 'blueprint.get') return { id: 'bp', revision: 'b1', name: 'Start', variables: [], graph: { nodes: [], edges: [] } }
+    if (method === 'editor.commit') return { transactionId: 'mixed', sceneCount: 1,
+      results: [{ revision: 'b2', id: 'bp', updated_at: 12 }] }
     if (method === 'editor.scene_history' && blocked) throw Object.assign(Error('occupied'), { code: 'CONFLICT' })
     return { transactionId: 'group', queued: true, count: 3 }
   })
@@ -117,10 +120,16 @@ it('reviews every actor field, submits once, and keeps group undo retryable on c
     ] } satisfies import('./agentTasks').AgentTask
     const [first] = task.commands
     await expect(executeTask({ ...task, commands: [first, first] }, host)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    expect(host.review).not.toHaveBeenCalled()
     await expect(executeTask({ ...task, commands: [first,
       { kind: 'blueprint.rename', id: 'bp', expected: 'Start', value: 'Next' }] }, host))
-      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
-    expect(host.review).not.toHaveBeenCalled()
+      .resolves.toMatchObject({ status: 'applied', transactionId: 'mixed' })
+    expect(host.review).toHaveBeenCalledTimes(1)
+    expect(rpc).toHaveBeenCalledWith('editor.commit', expect.objectContaining({
+      session: 'active', scene: 1, taskId: 'multi', commands: [first],
+      edits: [expect.objectContaining({ method: 'blueprint.save', revision: 'b1' })],
+    }))
+    expect(history.undoLabel).toBeUndefined()
     expect((await executeTask(task, host)).transactionId).toBe('group')
     expect(host.review).toHaveBeenCalledWith(expect.objectContaining({ fields: expect.arrayContaining([
       expect.objectContaining({ path: ['Actor #2', '可见性'] }),

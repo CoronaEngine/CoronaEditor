@@ -393,7 +393,11 @@ function mockRequest(name: string, raw: unknown) {
   }
   switch (name) {
     case 'editor.session':
-      return null
+      return payload.capabilities ? { token: 'preview-session', mcp: false } : 'preview-session'
+    case 'editor.recent':
+      return []
+    case 'editor.record':
+      return true
     case 'editor.play_state':
       return { active: false, state: 'idle' }
     case 'ui.load':

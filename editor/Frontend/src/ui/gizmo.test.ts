@@ -1,10 +1,27 @@
 import { expect, it } from 'vitest'
-import { frameFor, handles, dragValue, uniformScale, type FrameInput } from './gizmo'
+import { boundsCenter, frameFor, handles, dragValue, keepCenter, uniformScale, worldCenter, type FrameInput } from './gizmo'
 import { transformWriter } from './transformWriter'
 import type { Transform } from '../corona'
 
 const view: FrameInput = { position: [0, 0, -5], forward: [0, 0, 1], up: [0, 1, 0], fov: 90 }
 const transform: Transform = { position: [0, 0, 0], rotation: { yaw: 0, pitch: 0, roll: 0 }, scale: [1, 1, 1] }
+
+it('keeps an offset mesh fixed at its center while rotating and scaling, including undo', async () => {
+  const local = boundsCenter({ min: [1, -1, -1], max: [3, 1, 1] })!
+  const next = keepCenter(transform, { rotation: { roll: Math.PI / 2 }, scale: [-2, 1, 1] }, local)
+  expect(next.position![1]).toBeCloseTo(4)
+  expect(worldCenter(next, local)[0]).toBeCloseTo(2)
+  expect(worldCenter(next, local)[1]).toBeCloseTo(0)
+  let current = transform
+  const writer = transformWriter([], transform, 'mesh', async () => ({ guid: 'mesh', transform: current }),
+    async value => { current = value }, () => true)
+  await writer.write(next)
+  expect(current).toEqual(next)
+  await writer.write(transform)
+  expect(current).toEqual(transform)
+  current = { ...next, position: [42, 0, 0] }
+  await expect(writer.write(next)).rejects.toThrow('修改')
+})
 
 it('projects against the full window and clips points outside the depth range', () => {
   const frame = frameFor(view, 1000, 600)!
