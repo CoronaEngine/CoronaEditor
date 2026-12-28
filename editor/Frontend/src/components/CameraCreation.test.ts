@@ -21,7 +21,7 @@ function viewport() {
   const create = vi.spyOn(corona, 'createCamera')
   const list = vi.spyOn(corona, 'listCameras').mockResolvedValue([])
   const activate = vi.spyOn(corona, 'setActiveCamera').mockResolvedValue(undefined)
-  const hooks = { read: vi.fn(), write: vi.fn(), created: vi.fn(), failed: vi.fn() }
+  const hooks = { projection: vi.fn(), read: vi.fn(), write: vi.fn(), created: vi.fn(), failed: vi.fn() }
   return { ...hooks, create, list, activate, view: createViewportCamera(hooks) }
 }
 
@@ -36,6 +36,22 @@ it('uses reflected camera objects without a legacy native function', async () =>
   expect((await corona.listCameras(1)).find(c => c.id === id)).toMatchObject({ active: true, pose: { fov: 77 } })
   await corona.destroyCamera(1, id)
   await expect(corona.setActiveCamera(1, id)).rejects.toThrow('Unknown camera')
+})
+
+it('uses the current horizontal projection at the start of each navigation gesture', async () => {
+  const { view, list, create, read, projection } = viewport()
+  const mirrored = { ...camera(11, true), projection: { mirrored: true } }
+  list.mockResolvedValue([camera(10), mirrored])
+  await view.select(1)
+  await view.beginNavigation()
+  expect(projection).toHaveBeenLastCalledWith({ mirrored: true })
+  list.mockResolvedValue([camera(10, true), { ...mirrored, active: false }])
+  await view.beginNavigation()
+  expect(projection).toHaveBeenLastCalledWith(undefined)
+  expect(read).toHaveBeenLastCalledWith(camera(10).pose)
+  list.mockResolvedValue([])
+  await view.beginNavigation()
+  expect(create).not.toHaveBeenCalled()
 })
 
 it('coalesces default creation and movement until it can activate then write the latest pose', async () => {

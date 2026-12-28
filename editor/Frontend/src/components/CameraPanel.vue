@@ -6,7 +6,21 @@ import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { corona, project, type CameraInfo } from '../corona'
 import { describeError } from '../ui/errors'
 
+const [LocalPanel] = Object.values(import.meta.glob<import('vue').Component>('./RenderDebug.local.vue', {
+  eager: true, import: 'default',
+}))
+
 const props = defineProps<{ scene: number }>()
+const moveSpeed = defineModel<number>('moveSpeed')
+
+function changeMoveSpeed(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (Number.isFinite(input.valueAsNumber) && input.valueAsNumber >= Number(input.min)) {
+    moveSpeed.value = input.valueAsNumber
+  } else {
+    input.value = String(moveSpeed.value)
+  }
+}
 const emit = defineEmits<{
   (e: 'changed'): void
   (e: 'accepted', edits: Edit[]): void
@@ -336,6 +350,12 @@ onMounted(load)
           <input v-model.number="view.height" type="number" step="16" />
         </label>
       </div>
+      <label class="field field--wide" title="调整 WASD、Q/E 和滚轮推拉速度">
+        <span class="field__label">移动速度</span>
+        <input class="input" name="move-speed" type="number" step="0.01" min="0.01"
+          :value="moveSpeed" @change="changeMoveSpeed" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" />
+        <span class="hint">单位/秒</span>
+      </label>
     </section>
 
     <section class="section">
@@ -362,6 +382,9 @@ onMounted(load)
         <button class="btn" @click="applyVision">应用</button>
       </div>
     </section>
+
+    <component v-if="LocalPanel && selected !== null" :is="LocalPanel"
+      :key="selected" :scene="scene" :camera="selected" :vision="vision" />
 
     <section class="section">
       <div class="section__title">截图</div>

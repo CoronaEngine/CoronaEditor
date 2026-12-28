@@ -15,7 +15,7 @@ export function createViewportCamera(handlers: {
   const pending = new Map<number, { applyView: boolean }>()
   let selected: number | null = null
 
-  async function update(applyView: boolean) {
+  async function update(applyView: boolean, navigation = false) {
     const scene = selected
     if (scene === null) return
     const existing = pending.get(scene)
@@ -50,6 +50,7 @@ export function createViewportCamera(handlers: {
         } else handlers.read(active.pose)
         return
       }
+      if (navigation && !request.applyView) return
       handlers.projection?.(undefined)
       if (!request.applyView) handlers.read(initialPose)
       const id = await corona.createCamera(scene, {
@@ -85,6 +86,9 @@ export function createViewportCamera(handlers: {
       selected = scene
       return update(false)
     },
+    // Mouse look and strafing share the active camera's horizontal projection.
+    // Refresh on each gesture so switching cameras in the same scene works.
+    beginNavigation: () => update(false, true),
     apply: () => update(true),
     reset() {
       selected = null

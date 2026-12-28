@@ -339,13 +339,16 @@ const gizmoCamera = computed(() => ({ position: view.position, forward: viewDire
   fov: view.fov, mirrored: view.mirrored, near: view.near, far: view.far }))
 type DragMode = 'look' | null
 let dragMode: DragMode = null
+const horizontalSign = computed(() => view.mirrored ? -1 : 1)
 let lastX = 0
 let lastY = 0
 let applyFrame = 0
+let pendingZoom = false
 
 // WASD 前后左右、QE 上下（按键状态由 rAF 循环消费）。
 const pressed = new Set<string>()
-const MOVE_SPEED = 3.5 // 单位/秒
+const defaultMoveSpeed = 3.5 // 单位/秒
+const moveSpeed = ref(defaultMoveSpeed)
 let moveFrame = 0
 let lastMoveTime = 0
 
@@ -378,8 +381,11 @@ const viewportCamera = createViewportCamera({
     view.far = projection?.far_plane ?? Infinity
   },
   read({ position, forward, world_up, fov }) {
+    // A gesture can start before the reflected pose arrives. Keep pending look
+    // angles, but take the current position unless the wheel already moved it.
+    if (position && !pendingZoom) view.position = [...position]
+    if (applyFrame) return
     view.up = world_up ?? [0, 1, 0]
-    if (position) view.position = [...position]
     if (forward) {
       const length = Math.hypot(...forward) || 1
       view.yaw = Math.atan2(forward[0] / length, forward[2] / length)
@@ -440,6 +446,7 @@ function scheduleApply() {
   if (applyFrame) return
   applyFrame = requestAnimationFrame(() => {
     applyFrame = 0
+    pendingZoom = false
     applyView()
   })
 }
@@ -447,6 +454,7 @@ function scheduleApply() {
 function cancelScheduledView() {
   if (applyFrame) cancelAnimationFrame(applyFrame)
   applyFrame = 0
+  pendingZoom = false
 }
 
 watch(sceneId, scene => {
@@ -506,6 +514,7 @@ function onPointerDown(event: PointerEvent) {
   if (conflict.value || gizmoBusy.value || playing.value || event.button !== 2) return
   // 右键默认会触发菜单，必须拦掉。
   event.preventDefault()
+  void viewportCamera.beginNavigation()
   dragMode = 'look'
   lastX = event.clientX
   lastY = event.clientY
@@ -518,8 +527,8 @@ function onPointerMove(event: PointerEvent) {
   const dy = event.clientY - lastY
   lastX = event.clientX
   lastY = event.clientY
-  // 原地转头：yaw 不限制（可 360°），pitch 限制在接近 ±90°，上下方向与上一版相反。
-  view.yaw += dx * 0.01
+  // 镜像投影只翻转屏幕水平方向，俯仰和灵敏度不变。
+  view.yaw += horizontalSign.value * dx * 0.01
   view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - dy * 0.01))
   scheduleApply()
 }
@@ -531,7 +540,8 @@ function onPointerUp() {
 function onWheel(event: WheelEvent) {
   if (conflict.value || gizmoBusy.value || playing.value) return
   const { forward } = viewBasis()
-  const step = event.deltaY > 0 ? -0.5 : 0.5
+  const step = (event.deltaY > 0 ? -0.5 : 0.5) * (moveSpeed.value / defaultMoveSpeed)
+  pendingZoom = true
   view.position[0] += forward[0] * step
   view.position[1] += forward[1] * step
   view.position[2] += forward[2] * step
@@ -553,6 +563,9 @@ function onKeyDown(event: KeyboardEvent) {
   if (key.length !== 1 || !'wasdqe'.includes(key)) return
   // WASD/QE 默认可能触发页面滚动，拦掉。
   event.preventDefault()
+  if ((key === 'a' || key === 'd') && !pressed.has(key) && dragMode === null) {
+    void viewportCamera.beginNavigation()
+  }
   pressed.add(key)
 }
 
@@ -647,13 +660,13 @@ function tickMovement(now: number) {
     let lift = 0
     if (pressed.has('w')) ahead += 1
     if (pressed.has('s')) ahead -= 1
-    // 屏幕方向与引擎 right/world-up 的符号相反：D 向右、A 向左，E 向上、Q 向下。
-    if (pressed.has('d')) aside -= 1
-    if (pressed.has('a')) aside += 1
+    // forward × worldUp 指向负 yaw，左右平移和鼠标转向共用投影方向。
+    if (pressed.has('d')) aside -= horizontalSign.value
+    if (pressed.has('a')) aside += horizontalSign.value
     if (pressed.has('e')) lift -= 1
     if (pressed.has('q')) lift += 1
     if (ahead !== 0 || aside !== 0 || lift !== 0) {
-      const distance = MOVE_SPEED * dt
+      const distance = moveSpeed.value * dt
       view.position[0] += (forward[0] * ahead + right[0] * aside) * distance
       view.position[1] += (forward[1] * ahead + right[1] * aside + lift) * distance
       view.position[2] += (forward[2] * ahead + right[2] * aside) * distance
@@ -1476,6 +1489,7 @@ onBeforeUnmount(() => {
               :key="`${projectEpoch}-${sceneId}`"
               :scene="sceneId"
               @accepted="sceneHistory.rememberPanel"
+              v-model:move-speed="moveSpeed"
               @creating="trackCameraEdit"
               @changed="cameraEdited"
             />
