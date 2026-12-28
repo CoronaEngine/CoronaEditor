@@ -37,7 +37,7 @@ export const reflection = new ReflectionClient()
 
 type Change = { kind: string; guid: string; property: string; operation_id: string }
 type Delta = { sequence: number | bigint; reset_required: boolean; events: Change[] }
-type SceneUpdate = { scene: number; reset: boolean; closed?: boolean; fields: [string, string, string][] }
+type SceneUpdate = { scene: number; reset: boolean; closed?: boolean; camera?: boolean; fields: [string, string, string][] }
 type Listener = (change?: SceneUpdate) => void
 const listeners = new Set<Listener>()
 let streaming = false
@@ -66,10 +66,13 @@ export function followScene(scene: number, mode: (enabled: boolean) => void) {
       ['ActorCreated', 'ActorDestroyed'].includes(event.kind))
     if (reset || delta.events.length) {
       const fields = new Map<string, [string, string, string]>()
+      const camera = delta.reset_required || delta.events.some(event =>
+        event.kind === 'CameraChanged' && !isLocalWrite(event.operation_id))
       if (!reset) for (const event of delta.events) {
+        if (event.kind === 'CameraChanged') continue
         fields.set(JSON.stringify([event.guid, event.property]), [event.guid, event.property, event.operation_id])
       }
-      broadcast({ scene, reset, fields: [...fields.values()] })
+      if (reset || camera || fields.size) broadcast({ scene, reset, ...(camera && { camera }), fields: [...fields.values()] })
     }
     cursor = delta.sequence
     initial = false

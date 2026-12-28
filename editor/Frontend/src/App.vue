@@ -1107,12 +1107,37 @@ const debouncedSceneChanged = createDebouncedRefresh(() => void applyChanges(), 
 watch([sceneId, projectEpoch, playing], ([scene, , active], _, cleanup) => {
   if (!bridgeAvailable || scene === null || active) return
   const stop = followScene(scene, enabled => { streaming.value = enabled })
+  // Coalesce camera bursts independently of actor edits. Keep the last update
+  // queued while a local gesture owns the view or a previous read is in flight.
+  let cameraTimer = 0
+  let cameraReading = false
+  function queueCamera(delay = 16) {
+    if (cameraTimer) return
+    cameraTimer = window.setTimeout(async () => {
+      cameraTimer = 0
+      if (cameraReading || dragMode || applyFrame || pendingCameraEdits.value || gizmoBusy.value) {
+        queueCamera(100)
+        return
+      }
+      cameraReading = true
+      try {
+        cameraPanel.value?.refresh()
+        await viewportCamera.select(scene)
+      } finally {
+        cameraReading = false
+      }
+    }, delay)
+  }
   const stopSceneEvents = on('scene.changed', change => {
     if (playing.value || sceneId.value === null || change && change.scene !== sceneId.value) return
     if (change?.closed) {
       onProjectClosed()
       onStatus({ tone: 'info', text: '当前场景已在引擎端关闭' })
       return
+    }
+    if (change?.camera) {
+      queueCamera()
+      if (!change.reset && !change.fields.length) return
     }
     if (!change || change.reset) reloadList = true
     if (change?.reset && selectedActor.value !== null) refreshInspector = true
@@ -1123,6 +1148,7 @@ watch([sceneId, projectEpoch, playing], ([scene, , active], _, cleanup) => {
     debouncedSceneChanged.schedule()
   })
   cleanup(() => {
+    window.clearTimeout(cameraTimer)
     stopSceneEvents()
     stop()
     actorRevision++

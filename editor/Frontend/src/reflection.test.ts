@@ -266,3 +266,26 @@ it('tags only the requested edit, including when calls overlap', async () => {
   ])
   expect(call.mock.calls.slice(1).map(([, p]) => p.operationId)).toEqual(['edit-a', undefined, 'edit-b'])
 })
+
+it('routes native camera events independently of actor fields and list resets', async () => {
+  const subscribe = vi.fn().mockReturnValue(12)
+  vi.stubGlobal('coronaNative', { __reflection: vi.fn(), __subscribeScene: subscribe, __unsubscribeScene: vi.fn() })
+  const receive = vi.fn()
+  const stop = followScene(9, vi.fn())
+  const off = on('scene.changed', receive)
+  try {
+    await Promise.resolve()
+    const notify = subscribe.mock.calls[0][1]
+    const camera = { kind: 'CameraChanged', guid: '', property: 'pose', operation_id: 'external' }
+    notify({ sequence: 1, events: [camera] })
+    expect(receive).toHaveBeenLastCalledWith({ scene: 9, reset: false, camera: true, fields: [] })
+    notify({ sequence: 3, events: [camera, { kind: 'ActorCreated', guid: 'box' }] })
+    expect(receive).toHaveBeenLastCalledWith({ scene: 9, reset: true, camera: true, fields: [] })
+    notify({ sequence: 12, reset_required: true, events: [] })
+    expect(receive).toHaveBeenLastCalledWith({ scene: 9, reset: true, camera: true, fields: [] })
+  } finally {
+    stop()
+    off()
+    vi.unstubAllGlobals()
+  }
+})

@@ -277,26 +277,26 @@ export const corona = {
     const record = recordEdit
     const scope = { documentId: scene, kind: 'camera' } as const
     return write(scope, undefined, async (api, lease) => {
-      const id = (await api.scene(scene).methods.create_camera<{ id: number }>({ args: [desc], fields: ['id'] })).id
+      const id = (await api.scene(scene).methods.create_camera<{ id: number }>({ operationId: lease.operationId, args: [desc], fields: ['id'] })).id
       record({ domain: 'scene', action: 'camera.create', target: { ...scope, objectId: id }, after: desc }, lease)
       return id
     })
   },
   async destroyCamera(scene: number, camera: number, lease?: EditLease) {
-    await write({ documentId: scene, kind: 'camera' }, lease, api =>
-      api.camera(scene, camera).methods.destroy())
+    await write({ documentId: scene, kind: 'camera' }, lease, (api, edit) =>
+      api.camera(scene, camera).methods.destroy({ operationId: edit.operationId }))
   },
   async setCameraPose(scene: number, camera: number, pose: CameraInfo['pose'], lease?: EditLease) {
-    await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, api =>
-      api.camera(scene, camera).properties.pose.set(pose))
+    await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, (api, edit) =>
+      api.camera(scene, camera).properties.pose.set(pose, edit.operationId))
   },
   async setCameraView(scene: number, camera: number, view: CameraInfo['view'], lease?: EditLease) {
-    await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, api =>
-      api.camera(scene, camera).properties.view.set(view))
+    await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, (api, edit) =>
+      api.camera(scene, camera).properties.view.set(view, edit.operationId))
   },
   async setActiveCamera(scene: number, camera: number, lease?: EditLease) {
-    await write({ documentId: scene, kind: 'camera' }, lease, api =>
-      api.camera(scene, camera).methods.activate())
+    await write({ documentId: scene, kind: 'camera' }, lease, (api, edit) =>
+      api.camera(scene, camera).methods.activate({ operationId: edit.operationId }))
   },
   async setCameraVision(scene: number, camera: number, settings: Partial<VisionSettings>, lease?: EditLease) {
     await write({ documentId: scene, kind: 'camera', objectId: camera }, lease, api =>
