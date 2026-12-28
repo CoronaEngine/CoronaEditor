@@ -9,6 +9,8 @@ export class RpcClient {
   private socket?: WebSocket
   private connecting = false
   private nextId = 1
+  private connection = 0
+  get generation() { return this.connection }
   private pending = new Map<number, Pending>()
 
   private ensureConnected() {
@@ -67,6 +69,7 @@ export class RpcClient {
         clearTimeout(timeout)
         if (this.socket !== ws) return
         this.connecting = false
+        this.connection++
         ws.send(token)
         for (const entry of this.pending.values()) ws.send(entry.message)
       }
@@ -106,11 +109,32 @@ type Host = {
 const host = globalThis as Host
 const client = new RpcClient(() => host.coronaNative?.__rpcEndpoint?.() ?? '')
 
+export function rpcReady() {
+  return !!host.__mockEditorRequest || !!host.coronaNative?.__rpcEndpoint?.()
+}
+
+export function editorConnection() {
+  return client.generation
+}
+
 export function hasEditorRpc() {
   return typeof host.coronaNative?.__rpcEndpoint === 'function' || !!host.__mockEditorRequest
 }
 
+const blocked = new Set<(message: string) => void>()
+export function onEditBlocked(listener: (message: string) => void) {
+  blocked.add(listener)
+  return () => blocked.delete(listener)
+}
+
 export async function request<T = unknown>(name: string, payload: unknown = {}): Promise<T> {
-  if (host.__mockEditorRequest) return host.__mockEditorRequest(name, payload) as T
-  return client.call(name, payload) as Promise<T>
+  try {
+    return await (host.__mockEditorRequest ? host.__mockEditorRequest(name, payload) : client.call(name, payload)) as T
+  } catch (error) {
+    const refusal = error as { code?: string; details?: { blockedBy?: string } }
+    if (refusal?.code === 'CONFLICT' && refusal.details?.blockedBy) {
+      for (const notify of blocked) notify(error instanceof Error ? error.message : String(error))
+    }
+    throw error
+  }
 }

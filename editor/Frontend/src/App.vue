@@ -1,5 +1,20 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import TaskPanel from './edu/TaskPanel.vue'
+import { progressFor, type Progress } from './edu/progress'
+import { provideAgentTasks } from './core/agentTasks'
+import { provideAgentContext } from './core/agentContext'
+import type { Lesson } from './edu/lessons'
+import { useGuideTarget } from './edu/guideTarget'
+import ConflictDialog from './components/ConflictDialog.vue'
+import { onEditBlocked, rpcReady } from './editorRpc'
+import { provideConflicts } from './core/conflicts'
+import { provideEditorContext } from './core/context'
+import { continuousEdit } from './core/continuousEdit'
+import { bindJournal, recordEdit } from './core/operations'
+import { watchUpdates, type Surface, type Update } from './core/collaboration'
+import { commitDocuments, type PreparedDocument } from './core/documentCommit'
+import { createSceneHistory } from './core/sceneHistory'
 import AssetPanel from './components/AssetPanel.vue'
 import AnimationPanel from './components/AnimationPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -14,7 +29,10 @@ import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, play,
 import { resumeTarget } from './ui/resume'
 import { describeError } from './ui/errors'
 import { createDebouncedRefresh } from './ui/invalidation'
+import { followScene, isLocalWrite, reflection } from './reflection'
 import { useActorStatusPolling } from './ui/useActorStatusPolling'
+import ViewportGizmo from './components/ViewportGizmo.vue'
+import { rotateVec } from './ui/gizmo'
 import { createViewportCamera } from './ui/viewportCamera'
 import { assetStateLabel, viewModeLabel, type ViewMode } from './ui/labels'
 import { pruneSelection } from './ui/lists'
@@ -42,8 +60,18 @@ const mode = ref<ViewMode>(
 type PropertyTab = 'camera' | 'environment' | 'audio' | 'assets' | 'actor' | 'animation'
 const propertyTab = ref<PropertyTab>('camera')
 
+async function switchMode(next: ViewMode) {
+  if (mode.value === 'blueprint' && next !== 'blueprint' && blueprintPanel.value) {
+    const panel = blueprintPanel.value
+    if (!await panel.prepareLeave() || panel !== blueprintPanel.value) return false
+  }
+  setMode(next)
+  return true
+}
+
 function setMode(next: ViewMode) {
   if (mode.value === next) return
+  if (next !== 'blueprint') preferredBlueprint.value = undefined
   mode.value = next
   pressed.clear()
   dragMode = null
@@ -65,14 +93,117 @@ const started = ref(false)
 const statusText = ref('')
 const statusTone = ref<'info' | 'success' | 'error'>('info')
 const projectBar = ref<{ save: (quiet?: boolean) => Promise<boolean> } | null>(null)
-const blueprintPanel = ref<{ isDirty: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
-const uiPanel = ref<{ saveNow: () => Promise<boolean> } | null>(null)
+const blueprintPanel = ref<{ prepareCommit: () => PreparedDocument; canRefresh: () => boolean; isDirty: () => boolean; prepareLeave: () => Promise<boolean>; isSaving: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
+const uiPanel = ref<{ prepareCommit: () => PreparedDocument; canRefresh: () => boolean; refresh: () => Promise<void>; isSaving: () => boolean; saveNow: () => Promise<boolean> } | null>(null)
 const uiDirty = ref(false)
 const projectEpoch = ref(0)
 const pendingCameraEdits = ref(0)
-const cameraPanel = ref<{ refresh: () => void } | null>(null)
+const cameraPanel = ref<{ refresh: () => void; reload: () => Promise<void> } | null>(null)
 const environmentPanel = ref<InstanceType<typeof EnvironmentPanel> | null>(null)
 const projectOpen = ref(false)
+const { active: conflict, choose: chooseConflict, cancelAll: cancelConflicts, review } = provideConflicts()
+const stopBlocked = onEditBlocked(message => {
+  if (conflict.value?.blocked || !projectOpen.value) return
+  void review({ blocked: true, title: '编辑目标已被占用', subject: message, fields: [],
+    allowRemote: false, cancelHint: '本次写入已停止。对方结束编辑后，请核对最新值再重试。' })
+})
+onBeforeUnmount(stopBlocked)
+watch(conflict, value => {
+  if (value) pressed.clear()
+})
+const sceneHistory = createSceneHistory()
+function markFootChanged(id: number) {
+  const actor = actors.value.find(item => item.id === id)
+  if (actor) sceneHistory.disableRestore(actor.guid)
+  markSceneDirty()
+}
+const historyBusy = ref(false)
+const gizmoBusy = ref(false)
+const propertyEpoch = ref(0)
+const blueprintEpoch = ref(0)
+const preferredBlueprint = ref<string>()
+const propertyPanel = ref<InstanceType<typeof PropertiesPanel> | null>(null)
+const materialPanel = ref<InstanceType<typeof MaterialPanel> | null>(null)
+const agentUndo = ref<{ id: string; label: string }>()
+const pendingRefresh = new Set<Surface>()
+const progress = ref<Progress>()
+const taskPanel = ref<InstanceType<typeof TaskPanel> | null>(null)
+watch(projectEpoch, () => { progress.value = undefined }, { flush: 'sync' })
+let refreshTimer = 0
+
+function refreshExternal() {
+  window.clearTimeout(refreshTimer)
+  if (!pendingRefresh.size) return
+  const focused = document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
+  if (!focused && !gizmoBusy.value && !historyBusy.value && !conflict.value && !playing.value && !playBusy.value) {
+    if (pendingRefresh.has('ui') && !uiDirty.value && uiPanel.value?.canRefresh()) {
+      pendingRefresh.delete('ui')
+      void uiPanel.value.refresh()
+    }
+    if (pendingRefresh.has('blueprint') && !blueprintDirty.value &&
+        (mode.value !== 'blueprint' || blueprintPanel.value?.canRefresh())) {
+      pendingRefresh.delete('blueprint')
+      if (mode.value === 'blueprint') {
+        preferredBlueprint.value = editorContext.value.blueprint?.documentId
+        blueprintEpoch.value++
+      }
+    }
+    if (pendingRefresh.has('scene') && !pendingCameraEdits.value && !environmentPanel.value?.pending &&
+        !propertyPanel.value?.isWriting() && !materialPanel.value?.isWriting()) {
+      pendingRefresh.delete('scene')
+      void refreshActors()
+      propertyEpoch.value++
+      cameraPanel.value?.refresh()
+      syncView()
+      void environmentPanel.value?.reload()
+    }
+  }
+  if (pendingRefresh.size) refreshTimer = window.setTimeout(refreshExternal, 800)
+}
+
+function receiveUpdates(updates: Update[]) {
+  for (const update of updates) {
+    for (const domain of update.domains) pendingRefresh.add(domain)
+    if (update.domains.has('blueprint') || update.domains.has('ui')) {
+      agentUndo.value = update.undoId ? { id: update.undoId, label: update.label } : undefined
+    }
+  }
+  const names = [...new Set(updates.map(item => item.label))]
+  const remoteLabel = names.slice(0, 2).join('、') + (names.length > 2 ? ' 等' : '')
+  const labels = { ui: '界面', blueprint: '蓝图', scene: '场景' }
+  const surfaces = [...pendingRefresh].map(domain => labels[domain]).join('、')
+  refreshExternal()
+  onStatus({ tone: 'info', text: remoteLabel + ' 更新了' + surfaces +
+    (pendingRefresh.size ? '，保留当前编辑，结束编辑后刷新' : '') })
+}
+
+watch([projectOpen, sceneId, projectEpoch], ([open, scene], _, cleanup) => {
+  if (!open || scene === null) return
+  const journal = recordEdit
+  const stop = watchUpdates(journal, scene, updates => {
+    if (recordEdit === journal) receiveUpdates(updates)
+  }, (local, rows) => {
+    void project.current().then(value => {
+      const current = value as { project_path?: string; scene?: number } | null
+      if (recordEdit !== journal || current?.scene !== scene || !current.project_path) return
+      progress.value = progressFor(current.project_path, local, rows, journal)
+    }).catch(reason => console.warn('Cannot restore tutorial progress', reason))
+  })
+  cleanup(() => {
+    stop()
+    progress.value = undefined
+    window.clearTimeout(refreshTimer)
+    pendingRefresh.clear()
+    preferredBlueprint.value = undefined
+    agentUndo.value = undefined
+  })
+}, { flush: 'post' })
+
+watch([projectOpen, sceneId, projectEpoch], ([open, scene]) => {
+  cancelConflicts()
+  sceneHistory.clear()
+  bindJournal(scene, open)
+}, { flush: 'sync' })
 const playing = ref(false)
 const playBusy = ref(false)
 const playPhase = ref('idle')
@@ -86,12 +217,68 @@ const sceneEditRevision = ref(0)
 const blueprintDirty = ref(false)
 const editingDirty = computed(() => pendingCameraEdits.value > 0 || environmentPanel.value?.pending ||
   sceneDirty.value || blueprintDirty.value || uiDirty.value)
+const editorContext = provideEditorContext(() => {
+  const actor = actors.value.find(item => item.id === selectedActor.value)
+  return {
+    sceneId: sceneId.value, projectEpoch: projectEpoch.value, projectOpen: projectOpen.value,
+    mode: mode.value, playing: playing.value, dirty: !!editingDirty.value,
+    panel: mode.value === 'scene' ? propertyTab.value : mode.value,
+    actor: actor ? { id: actor.id, guid: actor.guid, name: actor.name, visible: actor.visible, position: actor.transform?.position } : null,
+    error: error.value,
+  }
+})
+const readAgentContext = provideAgentContext(editorContext,
+  () => teaching.value ? taskPanel.value?.snapshot() ?? null : null, () => [...pendingRefresh])
+const { run: runAgentTask, busy: agentBusy } = provideAgentTasks({
+  review, history: sceneHistory,
+  ready(task, surfaces) {
+    if (gizmoBusy.value || (!projectOpen.value && !surfaces.has('scene')) || playing.value || playBusy.value || historyBusy.value || savingAll.value ||
+        task.projectEpoch !== projectEpoch.value || task.sceneId !== sceneId.value || conflict.value ||
+        [...surfaces].some(surface => pendingRefresh.has(surface))) return false
+    if (surfaces.has('scene')) return !deletingActor.value && !importingActor.value &&
+      !propertyPanel.value?.isWriting() && !materialPanel.value?.isWriting()
+    if (surfaces.has('ui') && !uiPanel.value?.canRefresh()) return false
+    return !surfaces.has('blueprint') || mode.value !== 'blueprint' || !!blueprintPanel.value?.canRefresh()
+  },
+  applied(surfaces, transactionId) {
+    if (surfaces.has('scene')) markSceneDirty()
+    if (transactionId && !surfaces.has('scene')) agentUndo.value = { id: transactionId, label: '本次任务' }
+    for (const surface of surfaces) pendingRefresh.add(surface)
+    refreshExternal()
+    onStatus({ tone: 'success', text: surfaces.has('scene') ? '已应用场景修改' : '已提交文档事务' })
+  },
+})
+defineExpose({ editorContext, readAgentContext, runAgentTask })
 let lastSceneEdit = 0
 let autoSaveBusy = false
 const AUTOSAVE_IDLE_MS = 4000
 const AUTOSAVE_TICK_MS = 2000
 const importingActor = ref(false)
 const menuOpen = ref(false)
+const teaching = ref(false)
+const guide = useGuideTarget()
+watch([projectEpoch, playing, teaching, mode], () => guide.clear(), { flush: 'sync' })
+watch(projectEpoch, () => { teaching.value = false })
+
+async function locateLesson(lesson: Lesson): Promise<string> {
+  const epoch = projectEpoch.value
+  if (!await switchMode(lesson.mode)) return '请先处理未保存的蓝图修改。'
+  if (epoch !== projectEpoch.value || !teaching.value || playing.value) return ''
+  if (lesson.requiresActor) {
+    propertyTab.value = 'actor'
+    if (selectedActor.value === null) {
+      if (!actors.value.length) {
+        await guide.reveal('[data-action="new-actor"]')
+        return '请先新建一个物体，再定位位置属性。'
+      }
+      selectActor(actors.value[0].id)
+    }
+  }
+  await nextTick()
+  if (epoch !== projectEpoch.value || mode.value !== lesson.mode || !teaching.value) return ''
+  if (await guide.reveal(lesson.selector)) return ''
+  return lesson.mode === 'blueprint' ? '请先选择或创建蓝图。' : '暂时找不到控件，请检查当前选择。'
+}
 const outliner = ref<HTMLElement | null>(null)
 const inspector = ref<HTMLElement | null>(null)
 const PANEL_ITEMS = [
@@ -108,12 +295,15 @@ const PANEL_ITEMS = [
 // 右键拖动 = 转头，中键拖动 = 平移相机，滚轮 = 前后推拉，F = 聚焦选中对象。
 type Vec3 = [number, number, number]
 
-const view = {
+const view = reactive({
+  up: [0, 1, 0] as Vec3, mirrored: false, near: 0.001, far: Infinity,
   position: [2.5, 1.5, -3.5] as Vec3,
   yaw: -0.4636, // atan2(forward.x, forward.z)，与默认朝向 (-0.5, -0.25, 1) 对齐
   pitch: -0.22,
   fov: 60,
-}
+})
+const gizmoCamera = computed(() => ({ position: view.position, forward: viewDirection(), up: view.up,
+  fov: view.fov, mirrored: view.mirrored, near: view.near, far: view.far }))
 type DragMode = 'look' | null
 let dragMode: DragMode = null
 let lastX = 0
@@ -147,8 +337,15 @@ function viewBasis(): { forward: Vec3; right: Vec3; up: Vec3 } {
   return { forward, right, up }
 }
 
+const navigation = continuousEdit()
 const viewportCamera = createViewportCamera({
-  read({ position, forward, fov }) {
+  projection(projection) {
+    view.mirrored = projection?.mirrored ?? false
+    view.near = projection?.near_plane ?? 0.001
+    view.far = projection?.far_plane ?? Infinity
+  },
+  read({ position, forward, world_up, fov }) {
+    view.up = world_up ?? [0, 1, 0]
     if (position) view.position = [...position]
     if (forward) {
       const length = Math.hypot(...forward) || 1
@@ -158,17 +355,50 @@ const viewportCamera = createViewportCamera({
     if (typeof fov === 'number') view.fov = fov
   },
   write(scene, camera) {
-    return corona.setCameraPose(scene, camera, {
-      position: [...view.position],
-      forward: viewDirection(),
-      world_up: [0, 1, 0],
-      fov: view.fov,
+    view.up = [0, 1, 0]
+    const target = { documentId: scene, kind: 'camera', objectId: camera } as const
+    const pose = { position: [...view.position] as Vec3, forward: viewDirection(),
+      world_up: [0, 1, 0] as Vec3, fov: view.fov }
+    return navigation.run(target, async (lease, collect) => {
+      await corona.setCameraPose(scene, camera, pose, lease)
+      collect([{ domain: 'scene', action: 'camera.navigate', target, after: pose }])
     })
   },
   created: () => cameraPanel.value?.refresh(),
-  failed: reason => { error.value = describeError(reason) },
+  failed: reason => {
+    if ((reason as { code?: string })?.code === 'CONFLICT') {
+      dragMode = null
+      pressed.clear()
+      cancelScheduledView()
+    }
+    error.value = describeError(reason)
+  },
 })
 
+function syncView() {
+  if (sceneId.value !== null && !playing.value && !dragMode && !applyFrame) void viewportCamera.select(sceneId.value)
+}
+function cameraEdited() {
+  syncView()
+  onSceneEdited()
+}
+function setGizmoBusy(value: boolean) {
+  gizmoBusy.value = value
+  if (value) {
+    pressed.clear()
+    dragMode = null
+  }
+}
+function refreshGizmo() {
+  if (!streaming.value || !deleteTarget.value) {
+    propertyEpoch.value++
+    void refreshActors()
+    return
+  }
+  queueField(deleteTarget.value.guid, 'transform')
+  refreshInspector = true
+  debouncedSceneChanged.schedule()
+}
 function applyView() {
   if (!playing.value) void viewportCamera.apply()
 }
@@ -192,25 +422,6 @@ watch(sceneId, scene => {
 }, { flush: 'sync' })
 
 /** 聚焦：把相机放到选中 actor 前方并看向它（没有选中就回到原点方向）。 */
-/** 按 pitch/yaw/roll（弧度，Rz·Ry·Rx）旋转一个向量。 */
-function rotateVec(value: Vec3, rotation: { pitch?: number; yaw?: number; roll?: number }): Vec3 {
-  const pitch = rotation.pitch ?? 0
-  const yaw = rotation.yaw ?? 0
-  const roll = rotation.roll ?? 0
-  const cx = Math.cos(pitch)
-  const sx = Math.sin(pitch)
-  const cy = Math.cos(yaw)
-  const sy = Math.sin(yaw)
-  const cz = Math.cos(roll)
-  const sz = Math.sin(roll)
-  // 先绕 X（pitch），再绕 Y（yaw），最后绕 Z（roll）。
-  const y1 = value[1] * cx - value[2] * sx
-  const z1 = value[1] * sx + value[2] * cx
-  const x2 = value[0] * cy + z1 * sy
-  const z2 = -value[0] * sy + z1 * cy
-  return [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2]
-}
-
 async function focusSelection() {
   if (sceneId.value === null) return
   // 以相机当前朝向为准，避免内部视角状态和实际位姿不一致导致聚焦时方向跳变。
@@ -266,7 +477,7 @@ async function focusSelection() {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (playing.value || event.button !== 2) return
+  if (conflict.value || gizmoBusy.value || playing.value || event.button !== 2) return
   // 右键默认会触发菜单，必须拦掉。
   event.preventDefault()
   dragMode = 'look'
@@ -292,7 +503,7 @@ function onPointerUp() {
 }
 
 function onWheel(event: WheelEvent) {
-  if (playing.value) return
+  if (conflict.value || gizmoBusy.value || playing.value) return
   const { forward } = viewBasis()
   const step = event.deltaY > 0 ? -0.5 : 0.5
   view.position[0] += forward[0] * step
@@ -307,7 +518,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function onKeyDown(event: KeyboardEvent) {
-  if (playing.value) return
+  if (gizmoBusy.value || playing.value) return
   // 蓝图模式下的按键属于画布，不移动相机。
   if (mode.value !== 'scene') return
   if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -323,8 +534,51 @@ function onKeyUp(event: KeyboardEvent) {
   pressed.delete(event.key.toLowerCase())
 }
 
+async function applyHistory(domain: 'scene' | 'documents', redo: boolean, transactionId?: string) {
+  menuOpen.value = false
+  if (gizmoBusy.value || agentBusy.value || historyBusy.value || savingAll.value || playing.value || playBusy.value || sceneId.value === null || (domain === 'documents' && !projectOpen.value)) return
+  if (domain === 'documents' && (blueprintDirty.value || uiDirty.value ||
+      blueprintPanel.value?.isSaving() || uiPanel.value?.isSaving())) {
+    onStatus({ tone: 'info', text: '请先保存当前蓝图和界面草稿' })
+    return
+  }
+  const journal = recordEdit
+  historyBusy.value = true
+  const verb = redo ? '重做' : '撤销'
+  try {
+    if (domain === 'scene') {
+      if (!await flushEnvironment() || journal !== recordEdit) return
+      if (!await sceneHistory.apply(redo)) {
+        onStatus({ tone: 'info', text: '没有可' + verb + '的场景编辑' })
+        return
+      }
+      propertyEpoch.value++
+      syncView()
+      if (propertyTab.value === 'environment') await environmentPanel.value?.reload()
+      if (propertyTab.value === 'camera') await cameraPanel.value?.reload()
+      if (journal !== recordEdit) return
+      onSceneEdited()
+    } else {
+      const result = await journal.history(redo, transactionId)
+      if (journal !== recordEdit) return
+      agentUndo.value = undefined
+      if (result.files.some(path => path.startsWith('ui/'))) pendingRefresh.add('ui')
+      if (result.files.some(path => path.startsWith('blueprints/'))) pendingRefresh.add('blueprint')
+    }
+    onStatus({ tone: 'success', text: '已' + verb + (domain === 'scene' ? '场景编辑' : '文档事务') })
+  } catch (reason) {
+    if (journal !== recordEdit) return
+    if (transactionId && agentUndo.value?.id === transactionId) agentUndo.value = undefined
+    onStatus({ tone: 'error', text: describeError(reason) })
+  } finally {
+    historyBusy.value = false
+    refreshExternal()
+  }
+}
+
 /** 快捷键走捕获阶段：相机的 WASD 监听不会再看到 Ctrl+S 的 S。 */
 function onShortcutKeyDown(event: KeyboardEvent): void {
+  if (gizmoBusy.value || agentBusy.value || historyBusy.value || conflict.value) return
   if (event.key === 'F5') {
     if (!started.value) return
     event.preventDefault()
@@ -338,7 +592,14 @@ function onShortcutKeyDown(event: KeyboardEvent): void {
   }
   if (playing.value) return
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-  if (event.key.toLowerCase() !== 's') return
+  const key = event.key.toLowerCase()
+  if (mode.value === 'scene' && !isTypingTarget(event.target) && (key === 'z' || key === 'y')) {
+    event.preventDefault()
+    event.stopPropagation()
+    void applyHistory('scene', key === 'y' || event.shiftKey)
+    return
+  }
+  if (key !== 's') return
   event.preventDefault()
   event.stopPropagation()
   pressed.delete('s')
@@ -413,6 +674,7 @@ function resetCameraRequests() {
   cameraGeneration++
   pendingCameraEdits.value = 0
   cancelScheduledView()
+  void navigation.finish()
   viewportCamera.reset()
 }
 
@@ -481,30 +743,52 @@ async function saveCurrent(): Promise<void> {
   await projectBar.value?.save()
 }
 
+const savingAll = ref(false)
 async function saveAll(): Promise<boolean> {
+  if (gizmoBusy.value || agentBusy.value || savingAll.value || historyBusy.value) return false
+  const journal = recordEdit
+  savingAll.value = true
+  try {
+    return await saveWorkspace(journal)
+  } catch (reason) {
+    if (journal === recordEdit) onStatus({ tone: 'error', text: describeError(reason) })
+    return false
+  } finally {
+    savingAll.value = false
+  }
+}
+
+async function saveWorkspace(journal: typeof recordEdit): Promise<boolean> {
   if (playing.value) {
     onStatus({ tone: 'info', text: 'Play 运行中，请先停止' })
     return false
   }
-  if (mode.value === 'blueprint') {
-    const saved = await blueprintPanel.value?.saveNow()
-    if (!saved) return false
+  const bp = blueprintPanel.value
+  const ui = uiPanel.value
+  if (projectOpen.value && bp?.isDirty() && ui && uiDirty.value) {
+    await commitDocuments([ui.prepareCommit(), bp.prepareCommit()], journal.commit)
+    if (journal !== recordEdit) return false
+    agentUndo.value = undefined
+    await nextTick()
+    if (uiDirty.value || bp.isDirty()) throw Error('已提交文档事务，保存期间产生的新修改仍在草稿中')
+  } else {
+    if (mode.value === 'blueprint' && !await bp?.saveNow()) return false
+    if (journal !== recordEdit) return false
+    if (projectOpen.value && await ui?.saveNow() === false) return false
   }
-  if (projectOpen.value) {
-    const uiSaved = await uiPanel.value?.saveNow()
-    if (uiSaved === false) return false
-  }
+  if (journal !== recordEdit) return false
   if (!projectOpen.value) {
     onStatus({ tone: 'info', text: '没有打开的工程' })
     return false
   }
   const saved = await projectBar.value?.save()
+  if (journal !== recordEdit) return false
   if (saved) onStatus({ tone: 'success', text: '全部保存完成' })
   return Boolean(saved)
 }
 
 function runAutoSave(): void {
-  if (playing.value || pendingCameraEdits.value || autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
+  if (gizmoBusy.value || agentBusy.value || playing.value || pendingCameraEdits.value || autoSaveBusy || !projectOpen.value || !sceneDirty.value) return
   if (Date.now() - lastSceneEdit < AUTOSAVE_IDLE_MS) return
   autoSaveBusy = true
   void (async () => {
@@ -519,7 +803,9 @@ function runAutoSave(): void {
 async function choosePanel(kind: (typeof PANEL_ITEMS)[number]['kind']) {
   menuOpen.value = false
   if (playing.value) return
-  setMode('scene')
+  if (mode.value === 'blueprint') {
+    if (!await switchMode('scene')) return
+  } else setMode('scene')
   if (kind !== 'outliner') propertyTab.value = kind
   await nextTick()
   if (kind === 'outliner') {
@@ -552,9 +838,8 @@ async function refreshActors() {
   })
 }
 
-// scene.changed 的批量失效只覆盖“actor 已创建”，几何资源就绪发生在之后；
-// 列表里还有 queued/loading 时定时重拉，全部进入 ready/failed 后自动停止。
-useActorStatusPolling(sceneId, actors, refreshActors)
+const streaming = ref(false)
+useActorStatusPolling(sceneId, actors, refreshActors, streaming)
 
 function createActor() {
   if (sceneId.value === null) return
@@ -573,6 +858,14 @@ function createActor() {
     selectedActor.value = id
     propertyTab.value = 'actor'
     markSceneDirty()
+    const created = actors.value.find(actor => actor.id === id)
+    if (created?.guid) {
+      try {
+        await sceneHistory.trackCreation(scene, id, created.guid)
+      } catch (e) {
+        onStatus({ tone: 'info', text: '已创建物体，本次创建无法撤销：' + describeError(e) })
+      }
+    }
   })
 }
 
@@ -589,7 +882,7 @@ async function deleteActor() {
   deletingActor.value = true
   try {
     await withErrors(async () => {
-      await corona.destroyActor(scene, actor.id)
+      await sceneHistory.remove(scene, actor.id, actor.guid)
       if (projectEpoch.value !== epoch || sceneId.value === null || playing.value) return
       markSceneDirty()
       if (sceneId.value !== scene) return
@@ -736,7 +1029,7 @@ async function stopPlay(): Promise<void> {
 }
 
 async function refreshPlayState(): Promise<void> {
-  if (!bridgeAvailable || playPollBusy || playBusy.value) return
+  if ((started.value && !projectOpen.value && !playing.value) || !bridgeAvailable || !rpcReady() || playPollBusy || playBusy.value) return
   playPollBusy = true
   const epoch = playEpoch
   try {
@@ -750,17 +1043,103 @@ async function refreshPlayState(): Promise<void> {
   }
 }
 
-const debouncedSceneChanged = createDebouncedRefresh(() => {
-  if (!playing.value) void refreshActors()
-})
+const changedActors = new Map<string, Set<string>>()
+function queueField(guid: string, field: string) {
+  if (!['name', 'visible', 'transform', 'asset_state'].includes(field)) return
+  const fields = changedActors.get(guid) ?? new Set<string>()
+  fields.add(field)
+  changedActors.set(guid, fields)
+}
+let applyingChanges = false
+let reloadList = false
+let refreshInspector = false
+let deferredScene = 0
 
-let stopSceneEvents: (() => void) | undefined
+async function applyChanges() {
+  if (applyingChanges) return
+  applyingChanges = true
+  try {
+    await flushChanges()
+  } finally {
+    applyingChanges = false
+    if (!deferredScene && (changedActors.size || reloadList || refreshInspector)) debouncedSceneChanged.schedule()
+  }
+}
+
+async function flushChanges() {
+  window.clearTimeout(deferredScene)
+  deferredScene = 0
+  const scene = sceneId.value
+  if (scene === null || playing.value) return
+  if (gizmoBusy.value || historyBusy.value || conflict.value || propertyPanel.value?.isWriting() ||
+      materialPanel.value?.isWriting() || document.activeElement?.matches('input,textarea,select,[contenteditable=true]')) {
+    deferredScene = window.setTimeout(applyChanges, 250)
+    return
+  }
+  const fields = new Map(changedActors)
+  const targets = actors.value.filter(actor => fields.has(actor.guid))
+  const full = reloadList || targets.length !== changedActors.size || targets.length > 8
+  changedActors.clear()
+  reloadList = false
+  if (refreshInspector) propertyEpoch.value++
+  refreshInspector = false
+  if (full) return refreshActors()
+  if (!targets.length) return
+  const revision = actorRevision
+  try {
+    const api = await reflection.bind()
+    const patches = await Promise.all(targets.map(async actor => {
+      const { guid, asset_state, ...patch } = await api.actor(scene, actor.id)
+        .read<Partial<ActorSummary> & { asset_state?: ActorSummary['asset'] }>(
+          ['guid', ...fields.get(actor.guid)!])
+      if (guid !== actor.guid) throw Error('Actor identity changed')
+      return [guid, asset_state === undefined ? patch : { ...patch, asset: asset_state }] as const
+    }))
+    if (scene !== sceneId.value || revision !== actorRevision) return
+    const updates = new Map(patches)
+    actors.value = actors.value.map(actor => updates.has(actor.guid) ? { ...actor, ...updates.get(actor.guid) } : actor)
+  } catch {
+    if (scene === sceneId.value && revision === actorRevision) await refreshActors()
+  }
+}
+
+const debouncedSceneChanged = createDebouncedRefresh(() => void applyChanges(), 35)
+watch([sceneId, projectEpoch, playing], ([scene, , active], _, cleanup) => {
+  if (!bridgeAvailable || scene === null || active) return
+  const stop = followScene(scene, enabled => { streaming.value = enabled })
+  const stopSceneEvents = on('scene.changed', change => {
+    if (playing.value || sceneId.value === null || change && change.scene !== sceneId.value) return
+    if (change?.closed) {
+      onProjectClosed()
+      onStatus({ tone: 'info', text: '当前场景已在引擎端关闭' })
+      return
+    }
+    if (!change || change.reset) reloadList = true
+    if (change?.reset && selectedActor.value !== null) refreshInspector = true
+    for (const [guid, field, operation] of change?.fields ?? []) {
+      queueField(guid, field)
+      if (deleteTarget.value?.guid === guid && !isLocalWrite(operation)) refreshInspector = true
+    }
+    debouncedSceneChanged.schedule()
+  })
+  cleanup(() => {
+    stopSceneEvents()
+    stop()
+    actorRevision++
+    streaming.value = false
+    debouncedSceneChanged.cancel()
+    window.clearTimeout(deferredScene)
+    deferredScene = 0
+    changedActors.clear()
+    refreshInspector = reloadList = false
+  })
+}, { immediate: true })
+
 onMounted(() => {
   if (!bridgeAvailable) return
   void refreshPlayState()
   window.setInterval(refreshPlayState, 500)
-  // 连续多帧的场景变更只刷新一次列表。
-  stopSceneEvents = on('scene.changed', () => debouncedSceneChanged.schedule())
+
   // WASD/QE 移动相机；失焦时清空按键，避免"卡住一直走"。
   window.addEventListener('keydown', onShortcutKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
@@ -785,7 +1164,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  stopSceneEvents?.()
+  window.removeEventListener('keydown', onShortcutKeyDown, true)
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
+  void navigation.finish()
+  bindJournal(null)
   resetCameraRequests()
   cancelAnimationFrame(moveFrame)
   debouncedSceneChanged.cancel()
@@ -796,12 +1179,13 @@ onBeforeUnmount(() => {
   <StartPage v-if="!started" @opened="enterProject" />
 
   <div v-else class="app-shell">
+    <ConflictDialog v-if="conflict" :conflict="conflict" @choose="chooseConflict" />
     <div v-if="!bridgeAvailable" class="banner banner--top">
       coronaNative 未注入：这需要在 CoronaEngine 宿主里运行（不是普通浏览器）。
     </div>
     <div v-else-if="error" class="banner banner--top">{{ error }}</div>
 
-    <header class="topbar">
+    <header class="topbar" :inert="historyBusy || agentBusy || gizmoBusy">
       <span class="topbar__brand">C</span>
       <span class="topbar__title">Corona</span>
       <ProjectBar
@@ -819,7 +1203,7 @@ onBeforeUnmount(() => {
       />
       <button
         class="topbar__saveall"
-        :disabled="!projectOpen || playing || pendingCameraEdits > 0"
+        :disabled="!projectOpen || playing || savingAll || pendingCameraEdits > 0"
         title="保存工程、蓝图和界面（Ctrl+Shift+S）"
         @click="saveAll"
       >保存全部</button>
@@ -842,21 +1226,23 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': mode === 'scene' }"
           data-action="mode-scene"
           :disabled="playing"
-          @click="setMode('scene')"
+          @click="switchMode('scene')"
         >场景</button>
         <button
           :class="{ 'is-active': mode === 'blueprint' }"
           data-action="mode-blueprint"
           :disabled="playing"
-          @click="setMode('blueprint')"
+          @click="switchMode('blueprint')"
         >蓝图</button>
         <button
           :class="{ 'is-active': mode === 'ui' }"
           data-action="mode-ui"
           :disabled="playing || !projectOpen"
-          @click="setMode('ui')"
+          @click="switchMode('ui')"
         >界面</button>
       </nav>
+      <button v-if="projectOpen && !playing" class="btn btn--small" data-action="tutorial"
+        :aria-pressed="teaching" @click="teaching = !teaching">教学</button>
       <div v-if="!playing" class="topbar__menu-wrap">
         <button class="topbar__menu" title="面板" data-action="panel-menu" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen">☰</button>
         <div v-if="menuOpen" class="topbar__menu-pop" @click.stop>
@@ -866,13 +1252,25 @@ onBeforeUnmount(() => {
             class="topbar__menu-item"
             @click="choosePanel(item.kind)"
           >{{ item.label }}</button>
+          <template v-if="sceneId !== null">
+            <button class="topbar__menu-item" data-action="undo-scene"
+              :disabled="!sceneHistory.undoLabel && !environmentPanel?.pending"
+              @click="applyHistory('scene', false)">撤销 {{ sceneHistory.undoLabel ?? '场景编辑' }}</button>
+            <button class="topbar__menu-item" data-action="redo-scene"
+              :disabled="!sceneHistory.redoLabel"
+              @click="applyHistory('scene', true)">重做 {{ sceneHistory.redoLabel ?? '场景编辑' }}</button>
+          </template>
+          <template v-if="projectOpen">
+            <button class="topbar__menu-item" @click="applyHistory('documents', false)">撤销文档事务</button>
+            <button class="topbar__menu-item" @click="applyHistory('documents', true)">重做文档事务</button>
+          </template>
         </div>
       </div>
     </header>
 
-    <div class="main-area">
+    <div class="main-area" :inert="historyBusy || agentBusy">
     <div v-show="mode === 'scene'" class="workspace">
-      <aside ref="outliner" class="dock dock--left" tabindex="-1" aria-label="场景树">
+      <aside :inert="gizmoBusy" ref="outliner" class="dock dock--left" tabindex="-1" aria-label="场景树">
         <div class="dock__head">层级</div>
         <div class="dock__body">
           <section class="dock__group">
@@ -881,6 +1279,7 @@ onBeforeUnmount(() => {
               <span class="dock__actions">
                 <button
                   class="icon-btn"
+                  data-action="new-actor"
                   title="新建空 Actor"
                   :disabled="sceneId === null"
                   @click="createActor"
@@ -907,6 +1306,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="confirmActorDelete && deleteTarget" class="dock__delete" @keydown.esc="confirmActorDelete = false">
               <p>删除「{{ deleteTarget.name }}」(#{{ deleteTarget.id }})？</p>
+              <p v-if="!sceneHistory.canRestore(deleteTarget.id, deleteTarget.guid)" class="hint">此物体删除后无法撤销。</p>
               <button class="btn" @click="confirmActorDelete = false">取消</button>
               <button class="btn" @click="deleteActor">确认删除</button>
             </div>
@@ -938,11 +1338,17 @@ onBeforeUnmount(() => {
         @wheel.prevent="onWheel"
         @contextmenu.prevent
       >
+        <ViewportGizmo v-if="mode === 'scene' && sceneId !== null && !playing"
+          :scene="sceneId" :actor="deleteTarget" :camera="gizmoCamera"
+          :disabled="!!conflict || playBusy || savingAll || deletingActor || !!propertyPanel?.isWriting() || !!materialPanel?.isWriting()"
+          @busy="setGizmoBusy" @refresh="refreshGizmo"
+          @accepted="change => { sceneHistory.remember(change); markSceneDirty() }"
+          @error="message => onStatus({ tone: 'error', text: message })" />
         <span v-if="sceneId !== null" class="viewport__chip">场景 · 透视</span>
         <p v-else-if="!playing" class="viewport__hint">正在恢复场景…</p>
       </main>
 
-      <aside ref="inspector" class="dock dock--right">
+      <aside :inert="gizmoBusy" ref="inspector" class="dock dock--right">
         <div class="inspector">
           <nav class="tabs">
             <button
@@ -990,6 +1396,7 @@ onBeforeUnmount(() => {
               :key="`environment-${projectEpoch}-${sceneId}`"
               :scene="sceneId"
               :active="propertyTab === 'environment'"
+              @accepted="sceneHistory.rememberPanel"
               @changed="markSceneDirty"
             />
             <CameraPanel
@@ -997,8 +1404,9 @@ onBeforeUnmount(() => {
               ref="cameraPanel"
               :key="`${projectEpoch}-${sceneId}`"
               :scene="sceneId"
+              @accepted="sceneHistory.rememberPanel"
               @creating="trackCameraEdit"
-              @changed="onSceneEdited"
+              @changed="cameraEdited"
             />
             <AudioPanel
               v-else-if="propertyTab === 'audio' && sceneId !== null"
@@ -1013,18 +1421,23 @@ onBeforeUnmount(() => {
             <template
               v-else-if="propertyTab === 'actor' && sceneId !== null && selectedActor !== null"
             >
-              <PropertiesPanel
+              <PropertiesPanel ref="propertyPanel"
+                :key="propertyEpoch"
+                @foot-changed="markFootChanged"
+                @accepted="change => sceneHistory.remember({ ...change, guid: actors.find(a => a.id === change.actor)?.guid ?? '' })"
                 :scene="sceneId"
                 :actor="selectedActor"
-                @changed="onSceneEdited"
+                @changed="streaming ? markSceneDirty() : onSceneEdited()"
               />
-              <MaterialPanel
+              <MaterialPanel ref="materialPanel"
+                :key="`material-${propertyEpoch}`"
+                @accepted="sceneHistory.rememberPanel"
                 :scene="sceneId"
                 :actor="selectedActor"
                 @changed="onSceneEdited"
               />
             </template>
-            <AnimationPanel
+            <AnimationPanel :archive="projectOpen"
               v-else-if="propertyTab === 'animation' && sceneId !== null"
               :scene="sceneId"
               :actor="selectedActor"
@@ -1040,7 +1453,7 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <BlueprintPanel v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="sceneId" @dirty="blueprintDirty = $event" />
+    <BlueprintPanel :key="blueprintEpoch" :initial-document="preferredBlueprint" v-if="mode === 'blueprint'" ref="blueprintPanel" :scene="sceneId" @dirty="blueprintDirty = $event" />
     <UiEditorPanel
       ref="uiPanel"
       v-show="mode === 'ui'"
@@ -1052,6 +1465,8 @@ onBeforeUnmount(() => {
     />
     </div>
 
+    <TaskPanel ref="taskPanel" :progress="progress" :key="projectEpoch" :open="teaching && projectOpen && !playing"
+      :locate="locateLesson" @clear-target="guide.clear" @close="teaching = false" />
     <footer class="statusbar">
       <span>{{ actors.length }} 个 Actor</span>
       <span v-if="selectedActor !== null">Actor #{{ selectedActor }}</span>
@@ -1060,6 +1475,8 @@ onBeforeUnmount(() => {
         class="statusbar__status"
         :class="`statusbar__status--${statusTone}`"
       >{{ statusText }}</span>
+      <button v-if="agentUndo" class="btn" data-action="undo-agent" :disabled="historyBusy || playing"
+        @click="applyHistory('documents', false, agentUndo.id)">撤销 {{ agentUndo.label }} 的文档事务</button>
       <span class="statusbar__spacer"></span>
       <span class="statusbar__hint">右键转头 · WASD/QE 移动 · 滚轮推拉 · 双击聚焦</span>
       <span>{{ viewModeLabel(mode) }}</span>

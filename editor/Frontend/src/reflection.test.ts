@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { on, ReflectionClient, type RemoteObject } from './reflection'
+import { followScene, on, ReflectionClient, type RemoteObject } from './reflection'
 import { BindingClient, Bindings } from './reflectionClient'
 import fixture from './dev/reflection.fixture.json'
 
@@ -88,6 +88,110 @@ it('does not fall back to business RPC when native reflection is absent', async 
   }
 })
 
+it('uses native push without polling and ignores late events after unsubscribe', async () => {
+  vi.useFakeTimers()
+  const subscribe = vi.fn().mockReturnValue(42)
+  const unsubscribe = vi.fn()
+  const call = vi.fn()
+  vi.stubGlobal('coronaNative', { __reflection: call, __subscribeScene: subscribe, __unsubscribeScene: unsubscribe })
+  const stop = followScene(7, vi.fn())
+  const first = vi.fn(), second = vi.fn()
+  const off = on('scene.changed', first)
+  const offB = on('scene.changed', second)
+  try {
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(call).not.toHaveBeenCalled()
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    const notify = subscribe.mock.calls[0][1]
+    const update = { sequence: 1, events: [{ kind: 'ActorCreated', guid: 'a' }] }
+    notify(update)
+    expect(first).toHaveBeenCalledTimes(2)
+    expect(second).toHaveBeenCalledTimes(2)
+    off()
+    notify({ ...update, sequence: 2 })
+    expect(first).toHaveBeenCalledTimes(2)
+    expect(second).toHaveBeenCalledTimes(3)
+    stop()
+    notify({ ...update, sequence: 3 })
+    expect(second).toHaveBeenCalledTimes(3)
+    expect(unsubscribe).toHaveBeenCalledWith(42)
+  } finally {
+    off()
+    offB()
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('reads native changes without Python, merges bursts and stops on scene switch', async () => {
+  vi.useFakeTimers()
+  const schema = structuredClone(fixture)
+  Object.assign(schema.types.Scene.methods, { changes_since: {
+    parameters: [{ name: 'sequence', type: 'uint64', required: true }], returnType: 'SceneChanges',
+  } })
+  const event = { kind: 'ActorPropertyChanged', guid: 'box', property: 'transform', operation_id: 'drag' }
+  const call = vi.fn().mockResolvedValueOnce(schema)
+    .mockResolvedValueOnce({ sequence: 5, events: [] })
+    .mockResolvedValueOnce({ sequence: 7, events: [event, event] })
+    .mockResolvedValueOnce({ sequence: 8, reset_required: true, events: [] })
+    .mockResolvedValue({ sequence: 8, events: [] })
+  vi.stubGlobal('coronaNative', { __reflection: call })
+  const stop = followScene(7, vi.fn())
+  const receive = vi.fn()
+  const off = on('scene.changed', receive)
+  try {
+    await vi.advanceTimersByTimeAsync(150)
+    expect(call.mock.calls[2][1]).toMatchObject({ name: 'changes_since', args: [5] })
+    expect(receive.mock.calls.map(([m]) => m.reset)).toEqual([true, false, true])
+    expect(receive.mock.calls[1][0].fields).toEqual([['box', 'transform', 'drag']])
+    stop()
+    const count = call.mock.calls.length
+    await vi.advanceTimersByTimeAsync(500)
+    expect(call).toHaveBeenCalledTimes(count)
+  } finally {
+    off()
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('slows idle reads and stops when a destroyed scene expires before its reset event', async () => {
+  vi.useFakeTimers()
+  const schema = structuredClone(fixture)
+  Object.assign(schema.types.Scene.methods, { changes_since: {
+    parameters: [{ name: 'sequence', type: 'uint64', required: true }], returnType: 'SceneChanges',
+  } })
+  let expired = false
+  const call = vi.fn(async (op: string, params: Record<string, unknown>) => {
+    if (op === 'describe') return schema
+    if (params.name === 'engine.scenes') return [{ id: 9 }]
+    if (expired) throw Error('stale scene')
+    return { sequence: 1, events: [] }
+  })
+  vi.stubGlobal('coronaNative', { __reflection: call })
+  const stop = followScene(7, vi.fn())
+  const receive = vi.fn()
+  const off = on('scene.changed', receive)
+  try {
+    await vi.advanceTimersByTimeAsync(500)
+    const count = call.mock.calls.length
+    await vi.advanceTimersByTimeAsync(199)
+    expect(call).toHaveBeenCalledTimes(count)
+    expired = true
+    await vi.advanceTimersByTimeAsync(1)
+    expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 7, closed: true }))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(call).toHaveBeenCalledTimes(count + 2)
+  } finally {
+    off()
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
 it('shares one native revision watch and stops after the last unsubscribe', async () => {
   vi.useFakeTimers()
   let finish!: (revision: number) => void
@@ -149,4 +253,16 @@ it('binds an independent host with its own tuple layout and no editor globals', 
   await expect(api.functions.accept({ args: [[2, true]] })).rejects.toThrow('expects bool')
   expect(send).toHaveBeenCalledTimes(2)
   expect(api).not.toHaveProperty('scene')
+})
+
+
+it('tags only the requested edit, including when calls overlap', async () => {
+  const call = vi.fn().mockResolvedValueOnce(fixture).mockResolvedValue(null)
+  const actor = (await new ReflectionClient(call).bind()).actor(1, 2)
+  await Promise.all([
+    actor.properties.name.set('A', 'edit-a'),
+    actor.properties.visible.set(false),
+    actor.methods.destroy({ operationId: 'edit-b' }),
+  ])
+  expect(call.mock.calls.slice(1).map(([, p]) => p.operationId)).toEqual(['edit-a', undefined, 'edit-b'])
 })

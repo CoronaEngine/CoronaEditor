@@ -6,6 +6,7 @@ const initialPose: CameraInfo['pose'] = {
 
 /** Only automatic viewport cameras are coalesced. Panel clicks are separate edits. */
 export function createViewportCamera(handlers: {
+  projection?: (projection: CameraInfo['projection']) => void
   read: (pose: CameraInfo['pose']) => void
   write: (scene: number, camera: number) => void | Promise<void>
   created: () => void
@@ -39,10 +40,17 @@ export function createViewportCamera(handlers: {
       if (!current()) return
       const active = cameras.find(camera => camera.active) ?? cameras[0]
       if (active) {
-        if (request.applyView) await write(active.id)
-        else handlers.read(active.pose)
+        handlers.projection?.(active.projection)
+        if (request.applyView) {
+          try { await write(active.id) }
+          catch (reason) {
+            if (current()) handlers.read(active.pose)
+            throw reason
+          }
+        } else handlers.read(active.pose)
         return
       }
+      handlers.projection?.(undefined)
       if (!request.applyView) handlers.read(initialPose)
       const id = await corona.createCamera(scene, {
         pose: initialPose,
@@ -53,6 +61,7 @@ export function createViewportCamera(handlers: {
       if (!current()) return
       const other = views.find(camera => camera.active && camera.id !== id)
       if (other) {
+        handlers.projection?.(other.projection)
         handlers.read(other.pose)
       } else {
         await corona.setActiveCamera(scene, id)

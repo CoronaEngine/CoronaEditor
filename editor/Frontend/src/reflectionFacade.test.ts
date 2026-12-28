@@ -78,3 +78,80 @@ it('uses the reflected scene for lighting, materials, models and capture without
     rpc.mockRestore()
   }
 })
+
+it('refuses unleased native writes at the shared facade when the coordinator reports a conflict', async () => {
+  const { bindJournal } = await import('./core/operations')
+  const api = vi.spyOn(reflection, 'bind')
+  const scopes: unknown[] = []
+  vi.stubGlobal('__mockEditorRequest', (method: string, input: { target: unknown }) => {
+    if (method === 'editor.session') return 'active'
+    scopes.push(input.target)
+    throw Object.assign(Error('busy'), { code: 'CONFLICT' })
+  })
+  bindJournal(1)
+  try {
+    const writes = [
+      () => corona.setMaterials(1, 2, []), () => corona.setAnimationSpeed(1, 2, 1),
+      () => corona.createActor(1, { name: 'new' }), () => corona.importModel(1, 'example.fbx'),
+      () => corona.releaseModel(1, 9), () => corona.setSceneEnvironment(1, { sky_intensity: 1 }),
+      () => corona.setCameraPose(1, 2, { fov: 60 }), () => corona.destroyCamera(1, 2),
+      () => corona.stopSound(1, 5), () => corona.destroyScene(1),
+    ]
+    for (const fn of writes) await expect(fn()).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(api).not.toHaveBeenCalled()
+    expect(scopes).toEqual([
+      { documentId: 1, objectId: 2, property: 'materials' },
+      { documentId: 1, objectId: 2, property: 'animation' },
+      ...Array(3).fill({ documentId: 1, kind: 'assets' }),
+      { documentId: 1, kind: 'environment' },
+      { documentId: 1, kind: 'camera', objectId: 2 },
+      { documentId: 1, kind: 'camera' },
+      { documentId: 1, kind: 'audio' },
+      { documentId: 1, kind: 'scene' },
+    ])
+  } finally {
+    bindJournal(null)
+    api.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('edits a temporary scene and undoes a batch with Python disconnected', async () => {
+  const { bindJournal } = await import('./core/operations')
+  const operations = await import('./core/operations')
+  const rpc = vi.fn(() => { throw Error('No Python') })
+  vi.stubGlobal('__mockEditorRequest', rpc)
+  const scene = await createTestScene('Temporary')
+  bindJournal(scene, false)
+  try {
+    const first = await corona.createActor(scene, { name: 'Box', guid: 'a' })
+    const second = await corona.createActor(scene, { name: 'Ball', guid: 'b' })
+    const run = operations.recordEdit.sceneBatch
+    const commands = [
+      { kind: 'actor.set', actor: first, guid: 'a', property: 'transform.position.0', expected: 0, value: 5 },
+      { kind: 'actor.set', actor: first, guid: 'a', property: 'transform.scale.1', expected: 1, value: 2 },
+      { kind: 'actor.set', actor: second, guid: 'b', property: 'name', expected: 'Ball', value: 'New' },
+    ] satisfies import('./core/agentTasks').ActorCommand[]
+    const guard = () => {}
+    let checks = 0
+    await expect(run({ commands, taskId: 'interrupted' }, () => {
+      if (++checks === 3) throw Error('interrupted')
+    })).rejects.toThrow('interrupted')
+    expect((await corona.actorInfo(scene, first)).transform.position?.[0]).toBe(0)
+    const id = await run({ commands, taskId: 'offline' }, guard)
+    expect((await corona.actorInfo(scene, first)).transform).toMatchObject({ position: [5, 0, 0], scale: [1, 2, 1] })
+    const name = (await reflection.bind()).actor(scene, second).properties.name
+    await name.set('External')
+    await expect(run({ transactionId: id, redo: false }, guard)).rejects.toMatchObject({ code: 'CONFLICT' })
+    await name.set('New')
+    await run({ transactionId: id, redo: false }, guard)
+    expect(await name.get()).toBe('Ball')
+    await run({ transactionId: id, redo: true }, guard)
+    expect(await name.get()).toBe('New')
+    await corona.destroyScene(scene)
+    expect(rpc).not.toHaveBeenCalled()
+  } finally {
+    bindJournal(null)
+    vi.unstubAllGlobals()
+  }
+})

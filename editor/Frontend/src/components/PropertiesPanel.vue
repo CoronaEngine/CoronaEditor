@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { reflection, type ReflectionSchema, type RemoteObject } from '../reflection'
+import { useConflictResolver } from '../core/conflicts'
+import { recordEdit } from '../core/operations'
+import { fieldAt, replaceAt, type FieldPath } from '../core/sceneHistory'
 import InspectorField from './InspectorField.vue'
 
+const resolveConflict = useConflictResolver()
 const props = defineProps<{ scene: number; actor: number }>()
-const emit = defineEmits<{ (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'changed'): void
+  (e: 'footChanged', id: number): void
+  (e: 'accepted', change: { scene: number; actor: number; path: FieldPath; before: unknown; after: unknown }): void
+}>()
 
 const error = ref<string | null>(null)
 const info = shallowRef<Record<string, unknown>>({})
@@ -15,24 +23,13 @@ const groupLabels: Record<string, string> = { transform: '变换', mechanics: '�
 const rollback = ref(0)
 const hasBody = computed(() => info.value.has_body !== false)
 let writes = Promise.resolve()
+const pending = ref(0)
+defineExpose({ isWriting: () => pending.value > 0 })
 
 const footBone = ref('')
 const foot = reactive({ chain: 3, damping: 0.88, decay: 0.8 })
 const selected = shallowRef<RemoteObject>()
 const footTools = ref(false)
-
-// Rebuild just the edited path. Resolve against the latest accepted value when queued edits run.
-function replaceAt(source: unknown, path: (string | number)[], value: unknown): unknown {
-  if (!path.length) return value
-  const [key, ...rest] = path
-  if (Array.isArray(source)) {
-    const copy = source.slice()
-    copy[Number(key)] = replaceAt(copy[Number(key)], rest, value)
-    return copy
-  }
-  const record = source as Record<string, unknown>
-  return { ...record, [key]: replaceAt(record[key], rest, value) }
-}
 
 let revision = 0
 onBeforeUnmount(() => {
@@ -84,19 +81,56 @@ function commit(path: (string | number)[], value: unknown) {
   const [name, ...rest] = path
   if (typeof name !== 'string' || !object?.properties[name]?.writable) return
   if (name === 'mechanics' && !hasBody.value) return
+  const record = recordEdit
+  const target = { documentId: props.scene, objectId: props.actor, property: path.join('.') }
+  pending.value++
   writes = writes.then(async () => {
     if (object !== selected.value) return
     error.value = null
-    const next = replaceAt(info.value[name], rest, value)
-    await object.properties[name].set(next)
-    if (object !== selected.value) return
-    info.value = { ...info.value, [name]: next }
-    emit('changed')
+    return record.withActor(target, async lease => {
+      if (object !== selected.value) return
+      // Re-read siblings before submitting a compound transform or physics property.
+      let latest = await object.properties[name].get()
+      if (object !== selected.value) return
+      const before = fieldAt(latest, rest)
+      const original = fieldAt(info.value[name], rest)
+      if (JSON.stringify(before) !== JSON.stringify(original) &&
+          JSON.stringify(before) !== JSON.stringify(value)) {
+        const choice = await resolveConflict({
+          title: '物体属性已被修改',
+          subject: String(info.value.name || 'Actor #' + target.objectId),
+          fields: [{ path: path.map(String), before, after: value }],
+          allowRemote: true, cancelHint: '取消将放弃本次输入并刷新该属性。',
+        })
+        if (object !== selected.value) return
+        latest = await object.properties[name].get()
+        if (object !== selected.value) return
+        const actual = fieldAt(latest, rest)
+        const changedAgain = JSON.stringify(actual) !== JSON.stringify(before)
+        const keepLocal = choice === 'local' && !changedAgain
+        record({ domain: 'scene', action: changedAgain ? 'conflict.stale' : 'conflict.' + choice,
+          target, before, after: keepLocal ? value : actual })
+        if (!keepLocal) {
+          if (changedAgain) error.value = '等待确认时属性再次变化，已刷新最新值，请重新编辑。'
+          info.value = { ...info.value, [name]: latest }
+          rollback.value++
+          return
+        }
+      }
+      const next = replaceAt(latest, rest, value)
+      lease.check()
+      await object.properties[name].set(next, lease.operationId)
+      record({ domain: 'scene', action: 'property.update', target, before, after: value }, lease)
+      if (object !== selected.value) return
+      emit('accepted', { scene: props.scene, actor: props.actor, path, before, after: value })
+      info.value = { ...info.value, [name]: next }
+      emit('changed')
+    })
   }).catch(e => {
     if (object !== selected.value) return
     error.value = e instanceof Error ? e.message : String(e)
     rollback.value++
-  })
+  }).finally(() => { pending.value-- })
 }
 
 async function applyFootPlant() {
@@ -107,7 +141,18 @@ async function applyFootPlant() {
   }
   try {
     error.value = null
-    await selected.value?.methods.set_foot_plant({ args: [footBone.value, foot.chain, foot.damping, foot.decay] })
+    if (!selected.value) return
+    const record = recordEdit
+    const target = { documentId: props.scene, objectId: props.actor }
+    const args = [footBone.value, foot.chain, foot.damping, foot.decay]
+    const actor = selected.value
+    await record.withResource({ ...target, property: 'footPlant' }, async lease => {
+      if (actor !== selected.value) return
+      lease.check()
+      await actor.methods.set_foot_plant({ args, operationId: lease.operationId })
+      record({ domain: 'scene', action: 'footPlant.set', target, after: args }, lease)
+      if (record === recordEdit) emit('footChanged', target.objectId)
+    })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -116,7 +161,17 @@ async function applyFootPlant() {
 async function clearFootPlant() {
   try {
     error.value = null
-    await selected.value?.methods.clear_foot_plant({ args: [footBone.value] })
+    if (!selected.value) return
+    const record = recordEdit
+    const target = { documentId: props.scene, objectId: props.actor }
+    const bone = footBone.value
+    const actor = selected.value
+    await record.withResource({ ...target, property: 'footPlant' }, async lease => {
+      if (actor !== selected.value) return
+      lease.check()
+      await actor.methods.clear_foot_plant({ args: [bone], operationId: lease.operationId })
+      record({ domain: 'scene', action: 'footPlant.clear', target, before: bone }, lease)
+    })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }

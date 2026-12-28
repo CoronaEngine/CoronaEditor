@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import type { EditLease } from '../core/actorLease'
+import { recordEdit, type Edit } from '../core/operations'
+import { registerSelection } from '../core/context'
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { corona, project, type CameraInfo } from '../corona'
 import { describeError } from '../ui/errors'
@@ -6,13 +9,16 @@ import { describeError } from '../ui/errors'
 const props = defineProps<{ scene: number }>()
 const emit = defineEmits<{
   (e: 'changed'): void
+  (e: 'accepted', edits: Edit[]): void
   (e: 'creating', request: Promise<number>): void
 }>()
 
 const cameras = ref<CameraInfo[]>([])
 const selected = ref<number | null>(null)
+registerSelection('camera', () => ({ cameraId: selected.value }))
 const error = ref<string | null>(null)
 const pose = reactive({ x: 0, y: 2, z: -5, fov: 60 })
+let displayedPose = { ...pose }
 const view = reactive({ width: 1280, height: 720 })
 const vision = reactive({ render_mode: 'path_tracing', denoiser: 'scene', denoise: false })
 const screenshotPath = ref('screenshot.png')
@@ -41,6 +47,7 @@ function syncFromCamera() {
   pose.y = camera.pose.position?.[1] ?? 0
   pose.z = camera.pose.position?.[2] ?? 0
   pose.fov = camera.pose.fov ?? 60
+  displayedPose = { ...pose }
   view.width = camera.view.width ?? 1280
   view.height = camera.view.height ?? 720
   if (camera.vision) Object.assign(vision, camera.vision)
@@ -77,7 +84,12 @@ function refresh() {
   })
 }
 
-defineExpose({ refresh })
+defineExpose({ refresh, reload: load })
+
+function accepted(record: typeof recordEdit, edits: Edit[], lease: EditLease) {
+  record.group(edits, lease)
+  if (record === recordEdit) emit('accepted', edits)
+}
 
 async function createCamera() {
   const scene = props.scene
@@ -86,10 +98,11 @@ async function createCamera() {
   error.value = null
   try {
     // Every click represents an edit, even when another creation is pending.
-    const request = corona.createCamera(scene, {
+    const desc = {
       pose: { position: [pose.x, pose.y, pose.z], forward: [0, 0, 1], fov: pose.fov },
       view: { open: true, width: view.width, height: view.height },
-    })
+    }
+    const request = corona.createCamera(scene, desc)
     emit('creating', request)
     const id = await request
     if (generation !== owner) return
@@ -103,7 +116,13 @@ async function createCamera() {
 function activate(id: number) {
   const owner = generation
   guard(async () => {
-    await corona.setActiveCamera(props.scene, id)
+    const record = recordEdit
+    const scene = props.scene
+    await record.withResource({ documentId: scene, kind: 'camera' }, async lease => {
+      const before = (await corona.listCameras(scene)).find(camera => camera.active)?.id
+      await corona.setActiveCamera(scene, id, lease)
+      accepted(record, [{ domain: 'scene', action: 'camera.activate', target: { documentId: scene, objectId: id }, before, after: id }], lease)
+    })
     if (owner !== generation) return
     await load()
     if (owner !== generation) return
@@ -115,7 +134,13 @@ function removeCamera(id: number) {
   if (!window.confirm(`删除 camera #${id}？`)) return
   const owner = generation
   guard(async () => {
-    await corona.destroyCamera(props.scene, id)
+    const record = recordEdit
+    const scene = props.scene
+    await record.withResource({ documentId: scene, kind: 'camera' }, async lease => {
+      const before = (await corona.listCameras(scene)).find(camera => camera.id === id)
+      await corona.destroyCamera(scene, id, lease)
+      record({ domain: 'scene', action: 'camera.delete', target: { documentId: scene, objectId: id }, before }, lease)
+    })
     if (owner !== generation) return
     if (selected.value === id) selected.value = null
     await load()
@@ -130,13 +155,34 @@ function applyPose() {
   guard(async () => {
     const scene = props.scene, camera = selected.value as number
     const size = { open: true, width: view.width, height: view.height }
-    await corona.setCameraPose(scene, camera, {
-      position: [pose.x, pose.y, pose.z],
-      forward: [0, 0, 1],
-      fov: pose.fov,
+    const record = recordEdit
+    const target = { documentId: scene, objectId: camera }
+    const submitted = { ...pose }
+    const baseline = displayedPose
+    await record.withResource({ ...target, kind: 'camera' }, async lease => {
+      // Viewport navigation can change the active pose while this form is open.
+      const before = (await corona.listCameras(scene)).find(c => c.id === camera)
+      if (owner !== generation || record !== recordEdit || camera !== selected.value) return
+      if (!before) throw Error('相机已被移除，请刷新相机列表')
+      const coordinate = (key: 'x' | 'y' | 'z', index: number) =>
+        submitted[key] === baseline[key] ? before.pose.position?.[index] ?? submitted[key] : submitted[key]
+      const next: CameraInfo['pose'] = {
+        ...before.pose,
+        position: [coordinate('x', 0), coordinate('y', 1), coordinate('z', 2)],
+        fov: submitted.fov === baseline.fov ? before.pose.fov ?? submitted.fov : submitted.fov,
+      }
+      await corona.setCameraPose(scene, camera, next, lease)
+      const changes: Edit[] = [{ domain: 'scene', action: 'camera.pose',
+        target: { ...target, property: 'pose' }, before: before?.pose, after: next }]
+      try {
+        if (owner !== generation) return
+        await corona.setCameraView(scene, camera, size, lease)
+        changes.push({ domain: 'scene', action: 'camera.view',
+          target: { ...target, property: 'view' }, before: before?.view, after: size })
+      } finally {
+        accepted(record, changes, lease)
+      }
     })
-    if (owner !== generation) return
-    await corona.setCameraView(scene, camera, size)
     if (owner !== generation) return
     await load()
     if (owner !== generation) return
@@ -148,11 +194,20 @@ function applyVision() {
   if (selected.value === null) return
   const owner = generation
   guard(async () => {
-    await corona.setCameraVision(props.scene, selected.value as number, {
+    const record = recordEdit
+    const scene = props.scene, camera = selected.value as number
+    const before = cameras.value.find(c => c.id === camera)?.vision
+    const settings = {
       render_mode: vision.render_mode,
       denoiser: vision.denoiser,
       denoise: vision.denoise,
+    }
+    await record.withResource({ documentId: scene, kind: 'camera', objectId: camera }, async lease => {
+      await corona.setCameraVision(scene, camera, settings, lease)
+      accepted(record, [{ domain: 'scene', action: 'camera.vision',
+        target: { documentId: scene, objectId: camera }, before, after: settings }], lease)
     })
+    if (owner === generation) emit('changed')
     if (owner === generation) await load()
   })
 }
@@ -176,6 +231,7 @@ async function captureScreenshot() {
     if (!/\.[A-Za-z0-9]+$/.test(path)) path += '.png'
     screenshotPath.value = path
     if (owner !== generation) return
+    const record = recordEdit
     const id = await corona.requestScreenshot(scene, {
       path,
       camera,
@@ -185,6 +241,8 @@ async function captureScreenshot() {
       const state = await corona.screenshotState(scene, id)
       if (owner !== generation) return
       if (state.done) {
+        record({ domain: 'scene', action: state.ok ? 'camera.screenshot' : 'camera.screenshot.error',
+          target: { documentId: scene, objectId: camera }, after: path.split(/[\\/]/).pop() })
         screenshotStatus.value = state.ok ? `已保存：${state.path}` : `失败：${state.status}`
         break
       }

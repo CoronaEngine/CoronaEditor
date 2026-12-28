@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { recordEdit } from '../core/operations'
 import { ref, watch } from 'vue'
 import { corona } from '../corona'
 
@@ -37,11 +38,19 @@ function play() {
       return
     }
     const scene = props.scene
-    const value = await corona.playSound(scene, {
+    const record = recordEdit
+    const desc = {
       path: path.value,
       volume: volume.value,
       loop: loop.value,
       source: spatial.value && props.actor !== null ? props.actor : undefined,
+    }
+    const value = await record.withResource({ documentId: scene, kind: 'audio' }, async lease => {
+      const value = await corona.playSound(scene, desc, lease)
+      record({ domain: 'scene', action: 'audio.play',
+        target: { documentId: scene, objectId: String(value) },
+        after: { ...desc, path: desc.path.split(/[\\/]/).pop() } }, lease)
+      return value
     })
     if (scene !== props.scene) return
     sound.value = value
@@ -54,7 +63,12 @@ function stop() {
   if (sound.value === null) return
   guard(async () => {
     const id = sound.value!
-    await corona.stopSound(props.scene, id)
+    const record = recordEdit
+    const scene = props.scene
+    await record.withResource({ documentId: scene, kind: 'audio' }, async lease => {
+      await corona.stopSound(scene, id, lease)
+      record({ domain: 'scene', action: 'audio.stop', target: { documentId: scene, objectId: String(id) } }, lease)
+    })
     if (id !== sound.value) return
     status.value = `已停止 #${sound.value}`
     sound.value = null

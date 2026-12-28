@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import { continuousEdit } from '../core/continuousEdit'
+import { recordEdit, type Edit } from '../core/operations'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { corona, type SceneEnvironment } from '../corona'
 import { describeError } from '../ui/errors'
 
 const props = withDefaults(defineProps<{ scene: number; active?: boolean }>(), { active: true })
-const emit = defineEmits<{ (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'changed'): void
+  (e: 'accepted', edits: Edit[]): void
+}>()
 
 type Patch = Partial<Omit<SceneEnvironment, 'authored_lighting'>>
 const defaults = { sun_intensity: 200, sky_intensity: 300 }
@@ -27,6 +32,15 @@ let generation = 0
 let queued: Patch | null = null
 let writing: Promise<boolean> | null = null
 let frame = 0
+const lighting = continuousEdit()
+const gesture = new Map<string, Edit>()
+
+function finishGesture() {
+  if (!gesture.size) return
+  const edits = [...gesture.values()]
+  gesture.clear()
+  emit('accepted', edits)
+}
 
 function restore(state: SceneEnvironment) {
   for (const { key } of lights) {
@@ -55,18 +69,43 @@ async function load() {
 
 // Slider events share one request per frame. While a write is in flight, merge
 // edits by field, keeping the latest direction and both independent intensities.
+async function submit(scene: number, patch: Patch) {
+  const record = recordEdit
+  const before = confirmed.value
+  return lighting.run({ documentId: scene, kind: 'environment' }, async (lease, collect) => {
+    const result = lease ? await corona.setSceneEnvironment(scene, patch, lease)
+      : await corona.setSceneEnvironment(scene, patch)
+    const edits: Edit[] = (Object.keys(patch) as (keyof Patch)[]).filter(key =>
+      JSON.stringify(before?.[key]) !== JSON.stringify(result[key])
+    ).map(key => ({
+      domain: 'scene', action: 'environment.update',
+      target: { documentId: scene, property: key }, before: before?.[key], after: result[key],
+    }))
+    collect(edits)
+    if (record === recordEdit && scene === props.scene) {
+      for (const edit of edits) {
+        const key = edit.target.property!
+        const first = gesture.get(key)
+        gesture.set(key, first ? { ...edit, before: first.before } : edit)
+      }
+    }
+    return result
+  })
+}
+
 async function drain(owner: number): Promise<boolean> {
   try {
     while (queued) {
       const patch: Patch = queued
       queued = null
       try {
-        const result = await corona.setSceneEnvironment(props.scene, patch)
+        const result = await submit(props.scene, patch)
         if (owner !== generation) return false
         confirmed.value = result
         emit('changed')
       } catch (reason) {
         if (owner !== generation) return false
+        if ((reason as { code?: string })?.code === 'CONFLICT') queued = null
         if (queued) {
           queued = Object.assign({}, patch, queued)
           continue
@@ -85,14 +124,24 @@ async function drain(owner: number): Promise<boolean> {
   }
 }
 
-function flush(): Promise<boolean> {
+function sendPending(): Promise<boolean> {
   cancelAnimationFrame(frame)
   frame = 0
   if (!writing && queued) writing = drain(generation)
   return writing ?? Promise.resolve(true)
 }
 
-defineExpose({ flush, pending })
+async function flush() {
+  const owner = generation
+  const ok = await sendPending()
+  if (owner === generation) {
+    await lighting.finish()
+    if (owner === generation) finishGesture()
+  }
+  return ok
+}
+
+defineExpose({ flush, pending, reload: load })
 
 function toggleEnvironment() {
   if (!confirmed.value || confirmed.value.authored_lighting) return
@@ -121,7 +170,7 @@ function edit(key: keyof typeof form, value: number) {
     queued.sun_direction = [Math.sin(az) * horizontal, Math.sin(el), Math.cos(az) * horizontal]
   }
   pending.value = true
-  if (!frame && !writing) frame = requestAnimationFrame(() => void flush())
+  if (!frame && !writing) frame = requestAnimationFrame(() => void sendPending())
 }
 
 function input(key: keyof typeof form, event: Event) {
@@ -144,7 +193,8 @@ watch(() => props.scene, (scene, _, onCleanup) => {
   onCleanup(() => {
     // Send a trailing drag value to its original scene before retiring this panel.
     cancelAnimationFrame(frame)
-    if (queued) void corona.setSceneEnvironment(scene, queued).catch(() => {})
+    if (queued) void submit(scene, queued).catch(() => {})
+    gesture.clear()
     generation++
     frame = 0
     queued = null
@@ -157,6 +207,7 @@ watch(() => props.scene, (scene, _, onCleanup) => {
 
 watch(() => props.active, active => {
   if (active && !pending.value) void load()
+  if (!active) void flush()
 })
 </script>
 

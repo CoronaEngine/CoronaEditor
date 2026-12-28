@@ -123,3 +123,42 @@ it('skips unavailable physics and rejects empty names and empty numbers', async 
     expect(view.input('transform.position.0').value).toBe('1')
   } finally { view.close() }
 })
+
+it('preserves an externally edited sibling and lets the user reject a same-field overwrite', async () => {
+  const view = inspector()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    await vi.waitFor(() => expect(view.root.textContent).toContain('Box'))
+    view.state.transform = { ...(view.state.transform as object), position: [1, 55, 3] }
+    view.change('transform.position.0', '9')
+    await vi.waitFor(() => expect(view.state.transform).toMatchObject({ position: [9, 55, 3] }))
+    expect(confirm).not.toHaveBeenCalled()
+    view.state.transform = { ...(view.state.transform as object), position: [42, 55, 3] }
+    view.change('transform.position.0', '7')
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+    expect(view.state.transform).toMatchObject({ position: [42, 55, 3] })
+    expect(view.input('transform.position.0').value).toBe('42')
+  } finally {
+    confirm.mockRestore()
+    view.close()
+  }
+})
+
+it('refuses to overwrite another update that arrives while confirming', async () => {
+  const view = inspector()
+  try {
+    await vi.waitFor(() => expect(view.root.textContent).toContain('Box'))
+    view.state.name = 'First'
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      view.state.name = 'Second'
+      return true
+    })
+    view.change('name', 'Local')
+    await vi.waitFor(() => expect(view.root.textContent).toContain('再次变化'))
+    expect(view.state.name).toBe('Second')
+    expect(view.input('name').value).toBe('Second')
+  } finally {
+    view.close()
+    vi.restoreAllMocks()
+  }
+})

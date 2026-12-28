@@ -28,7 +28,7 @@ vi.mock('../corona', () => ({
 
 import StartPage from './StartPage.vue'
 
-const hosts: HTMLElement[] = []
+const hosts: (() => void)[] = []
 
 async function flush(): Promise<void> {
   for (let index = 0; index < 5; index += 1) {
@@ -41,8 +41,9 @@ async function flush(): Promise<void> {
 function mount(handlers: { onOpened?: (...args: unknown[]) => void } = {}): HTMLElement {
   const host = document.createElement('div')
   document.body.appendChild(host)
-  hosts.push(host)
-  createApp(StartPage, handlers).mount(host)
+  const app = createApp(StartPage, handlers)
+  app.mount(host)
+  hosts.push(() => { app.unmount(); host.remove() })
   return host
 }
 
@@ -54,15 +55,36 @@ function action(host: HTMLElement, name: string): HTMLButtonElement {
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
+  vi.stubGlobal('__mockEditorRequest', vi.fn())
   mocks.current.mockResolvedValue(null)
   mocks.recent.mockResolvedValue([])
 })
 
 afterEach(() => {
-  while (hosts.length) hosts.pop()?.remove()
+  vi.unstubAllGlobals()
+  while (hosts.length) hosts.pop()?.()
 })
 
 describe('StartPage', () => {
+  it('opens an unsaved native scene without requesting any Python services', async () => {
+    vi.stubGlobal('__mockEditorRequest', undefined)
+    const { reflection } = await import('../reflection')
+    const create = vi.fn().mockResolvedValue({ id: 37 })
+    const bind = vi.spyOn(reflection, 'bind').mockResolvedValue({
+      functions: { 'engine.create_scene': create },
+    } as unknown as Awaited<ReturnType<typeof reflection.bind>>)
+    try {
+      const opened = vi.fn()
+      const host = mount({ onOpened: opened })
+      await flush()
+      action(host, 'native-scene').click()
+      await flush()
+      expect(opened).toHaveBeenCalledWith(37, false)
+      expect(mocks.current).not.toHaveBeenCalled()
+      expect(mocks.recent).not.toHaveBeenCalled()
+    } finally { bind.mockRestore() }
+  })
+
   it('only resumes the active project until it has been closed', async () => {
     mocks.current.mockResolvedValue({ scene: 27, name: 'Existing' })
     const opened = vi.fn()

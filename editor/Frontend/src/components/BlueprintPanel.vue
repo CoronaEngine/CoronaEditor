@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import type { PreparedDocument } from '../core/documentCommit'
+import { registerSelection } from '../core/context'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { recordEdit } from '../core/operations'
+import { useConflictResolver } from '../core/conflicts'
+import { differences, reconcile } from '../core/reconcile'
 import NodeCanvas from './NodeCanvas.vue'
 import CodePreview from './CodePreview.vue'
 import { CATEGORY_COLOURS, CATEGORY_LABELS, CATEGORY_ORDER } from '../blueprint/catalog'
@@ -22,11 +27,14 @@ import type {
 } from '../blueprint/types'
 import { corona, on } from '../corona'
 
-const props = defineProps<{ scene: number | null }>()
+const props = defineProps<{ scene: number | null; initialDocument?: string }>()
 
 const emit = defineEmits<{ (event: 'dirty', dirty: boolean): void }>()
 
+const resolveConflict = useConflictResolver()
 const store = new BlueprintStore()
+const needsMerge = ref(false)
+const merging = ref(false)
 const saves = createSaveQueue()
 const documents = ref<BlueprintSummary[]>([])
 const current = ref<BlueprintDocument | null>(null)
@@ -45,6 +53,45 @@ const importInput = ref<HTMLInputElement | null>(null)
 const compiled = ref<CompiledScript | null>(null)
 const compiledStale = ref(false)
 const serverDiagnostics = ref<RenderDiagnostic[]>([])
+
+registerSelection('blueprint', () => {
+  const doc = current.value
+  if (!doc || doc.scene !== props.scene) return null
+  const selected = new Set(canvas.value?.selectedIds?.() ?? [])
+  return {
+    documentId: doc.id, name: doc.name,
+    nodeIds: [...selected],
+    positions: doc.graph.nodes.filter(node => selected.has(node.id))
+      .map(node => ({ id: node.id, x: node.position.x, y: node.position.y })),
+    diagnostics: [
+      ...issues.value.map(({ nodeId, message, level }) => ({ nodeId, message, severity: level })),
+      ...(!compiledStale.value ? compiled.value?.diagnostics ?? [] : []),
+      ...serverDiagnostics.value.map(({ node_id, message, severity }) =>
+        ({ nodeId: node_id ?? undefined, message, severity })),
+    ],
+  }
+})
+
+function draftSnapshot(doc: BlueprintDocument) {
+  return snapshotJson({ name: doc.name, graph: doc.graph, variables: doc.variables })
+}
+
+let baseline: ReturnType<typeof draftSnapshot> | undefined
+let savedBase: ReturnType<typeof draftSnapshot> | undefined
+let draftJournal = recordEdit
+function recordDraft(doc: BlueprintDocument) {
+  const next = draftSnapshot(doc)
+  if (baseline) {
+    draftJournal.group(differences(baseline, next).map(({ path, before, after }) => ({
+      domain: 'blueprint', action: 'draft.edit',
+      target: {
+        documentId: doc.id, property: path.join('.'),
+        objectId: path[0] === 'graph' && path[2] !== '$order' ? path[2] : undefined,
+      }, before, after,
+    })))
+  }
+  baseline = next
+}
 
 let saveTimer: number | null = null
 
@@ -176,6 +223,7 @@ function captureCanvas(): void {
     const graph = instance.serialize()
     if (JSON.stringify(graph) === JSON.stringify(document.graph)) return
     document.graph = graph
+    recordDraft(document)
     dirty.value = true
     inspect()
   } catch {
@@ -188,14 +236,51 @@ function snapshotJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+let committing = false
+function prepareCommit(): PreparedDocument {
+  const scene = props.scene
+  const doc = current.value
+  if (!doc || scene === null || saving.value || merging.value || needsMerge.value) {
+    throw Error('请先完成蓝图保存或核对外部修改')
+  }
+  captureCanvas()
+  const revision = store.revision(scene, doc.id)
+  if (!revision) throw Error('缺少蓝图版本，已保留草稿，请单独保存蓝图')
+  const submitted = draftSnapshot(doc)
+  return {
+    edit: { method: 'blueprint.save', id: doc.id, revision, ...submitted },
+    lock() {
+      clearSaveTimer()
+      committing = saving.value = true
+    },
+    accept(result) {
+      if (current.value !== doc || scene !== props.scene) return
+      store.acceptRevision(scene, doc.id, result.revision)
+      savedBase = submitted
+      savedAt.value = doc.updated_at = result.updated_at!
+      const summary = documents.value.find(item => item.id === doc.id)
+      if (summary) Object.assign(summary, { name: submitted.name, updated_at: doc.updated_at })
+      dirty.value = JSON.stringify(draftSnapshot(doc)) !== JSON.stringify(submitted)
+      serverDiagnostics.value = []
+      error.value = null
+    },
+    release() { committing = saving.value = false },
+  }
+}
+
 async function saveToScene(scene: number): Promise<boolean> {
+  if (committing) return false
   const document = current.value
   if (!document) return true
   clearSaveTimer()
   const name = document.name
   const graph = snapshotJson(document.graph)
   const variables = snapshotJson(document.variables)
-  const graphAtSave = JSON.stringify(graph)
+  if (needsMerge.value || merging.value) {
+    error.value = '请先核对蓝图的外部修改，草稿尚未保存。'
+    return false
+  }
+  const submitted = { name, graph, variables }
   try {
     error.value = null
     serverDiagnostics.value = []
@@ -203,10 +288,11 @@ async function saveToScene(scene: number): Promise<boolean> {
     const saved = await saves.run(document.id, () =>
       store.save(scene, document.id, { name, graph, variables }),
     )
-    if (current.value?.id === saved.id) {
+    if (document === current.value && document.id === saved.id) {
       document.updated_at = saved.updated_at
       savedAt.value = saved.updated_at
-      if (JSON.stringify(document.graph) === graphAtSave) dirty.value = false
+      savedBase = submitted
+      dirty.value = JSON.stringify(draftSnapshot(document)) !== JSON.stringify(submitted)
     }
     // 只更新这一条的摘要：重新 list 会把切换场景后到达的结果盖掉。
     const index = documents.value.findIndex((item) => item.id === saved.id)
@@ -218,6 +304,10 @@ async function saveToScene(scene: number): Promise<boolean> {
     if (props.scene === scene) backend.value = store.backend
     return true
   } catch (reason) {
+    const failure = reason as { code?: string; details?: { blockedBy?: string } }
+    if (document === current.value && failure.code === 'CONFLICT' && !failure.details?.blockedBy) {
+      needsMerge.value = true
+    }
     error.value = describe(reason)
     const details = (reason as { details?: { diagnostics?: RenderDiagnostic[] } }).details
     if (details?.diagnostics) serverDiagnostics.value = details.diagnostics
@@ -253,11 +343,88 @@ async function flush(scene: number | null = props.scene): Promise<boolean> {
 
 watch(dirty, (value) => emit('dirty', value), { immediate: true })
 defineExpose({
+  prepareCommit,
   isDirty: () => dirty.value,
+  canRefresh() {
+    if (saving.value || merging.value || needsMerge.value) return false
+    captureCanvas()
+    return !dirty.value
+  },
+  isSaving: () => saving.value || merging.value,
+  async prepareLeave() {
+    if (merging.value || saving.value) return false
+    captureCanvas()
+    return await flush() && !dirty.value
+  },
   saveNow,
 })
 
-/** 磁盘上的模块被删或被手改：按图重新生成并写回。 */
+// Read without advancing the write revision. Only an accepted merge can
+// rebase the draft. A second external write is still caught by the host.
+async function mergeExternal() {
+  const doc = current.value
+  const scene = props.scene
+  const base = savedBase
+  if (!doc || !base || scene === null || merging.value || saving.value) return
+  merging.value = true
+  clearSaveTimer()
+  captureCanvas()
+  const local = draftSnapshot(doc)
+  try {
+    const incoming = await store.get(scene, doc.id, true)
+    if (doc !== current.value || scene !== props.scene) return
+    if (!incoming?.revision) throw Error('无法读取蓝图版本，已保留草稿。')
+    const remote = draftSnapshot(incoming.document)
+    const resolution = reconcile(base, local, remote)
+    if (incoming.source_stale && incoming.hasSource) {
+      const choice = await resolveConflict({
+        title: '蓝图生成脚本已在外部修改', subject: doc.name,
+        fields: [{ path: [doc.id + '.py'], before: '外部修改的脚本', after: '从蓝图重新生成' }],
+        allowRemote: false, cancelHint: '继续后，下次保存将替换外部脚本。取消会保留脚本和草稿。',
+      })
+      if (choice !== 'local' || doc !== current.value) return
+    }
+    let merged = resolution.merged
+    if (resolution.conflicts.length) {
+      const choice = await resolveConflict({
+        title: '蓝图有重叠修改', subject: doc.name, fields: resolution.conflicts,
+        allowRemote: true, cancelHint: '选择仅应用于冲突项。取消将保留原草稿。',
+      })
+      if (choice === 'cancel') return
+      if (choice === 'remote') merged = reconcile(base, remote, local).merged
+    }
+    if (doc !== current.value || scene !== props.scene) return
+    captureCanvas()
+    if (JSON.stringify(local) !== JSON.stringify(draftSnapshot(doc))) {
+      throw Error('蓝图草稿已更新，请重新核对外部修改。')
+    }
+    const ids = new Set(merged.graph.nodes.map(node => node.id))
+    if (merged.graph.edges.some(edge => !ids.has(edge.source) || !ids.has(edge.target))) {
+      throw Error('合并会留下指向已删除节点的连线，已保留原草稿，请先调整连线。')
+    }
+    store.acceptRevision(scene, doc.id, incoming.revision)
+    Object.assign(doc, snapshotJson(merged), { updated_at: incoming.document.updated_at })
+    savedBase = snapshotJson(remote)
+    baseline = draftSnapshot(doc)
+    needsMerge.value = false
+    dirty.value = incoming.source_stale || JSON.stringify(merged) !== JSON.stringify(remote)
+    savedAt.value = doc.updated_at
+    error.value = null
+    serverDiagnostics.value = []
+    compiled.value = null
+    canvasKey.value++
+    inspect()
+    syncVariables()
+    draftJournal({ domain: 'blueprint', action: 'draft.merge', target: { documentId: doc.id },
+      after: resolution.conflicts.map(field => field.path) })
+  } catch (reason) {
+    if (doc === current.value) error.value = describe(reason)
+  } finally {
+    merging.value = false
+  }
+}
+
+/** 缺失的生成模块可重建，已有外部改动需要先核对。 */
 async function healStale(scene: number, document: BlueprintDocument): Promise<void> {
   if (current.value?.id !== document.id) return
   await saveToScene(scene)
@@ -287,6 +454,12 @@ async function selectDocument(id: string, options: { discard?: boolean } = {}): 
     return
   }
   backend.value = store.backend
+  if (scene !== props.scene) return
+  draftJournal = recordEdit
+  savedBase = baseline = draftSnapshot(loaded.document)
+  needsMerge.value = loaded.source_stale && !!loaded.hasSource
+  error.value = needsMerge.value ? '生成脚本在外部被修改，请先核对。' : null
+  serverDiagnostics.value = []
   current.value = loaded.document
   dirty.value = false
   savedAt.value = loaded.document.updated_at
@@ -295,7 +468,7 @@ async function selectDocument(id: string, options: { discard?: boolean } = {}): 
   inspect()
   // 强制重建画布，把载入的图放到新的工作区上。
   canvasKey.value += 1
-  if (loaded.source_stale) void healStale(scene, loaded.document)
+  if (loaded.source_stale && !needsMerge.value) void healStale(scene, loaded.document)
 }
 
 async function reload(preferredId?: string): Promise<void> {
@@ -321,7 +494,7 @@ async function reload(preferredId?: string): Promise<void> {
   // 当前文档属于别的场景时不能沿用它的 id，否则会去新场景里找一个不存在的文档。
   const currentId = current.value?.id
   const keepCurrent = currentId !== undefined && documents.value.some((item) => item.id === currentId)
-  const target = preferredId ?? (keepCurrent ? currentId : undefined) ?? documents.value[0]?.id
+  const target = documents.value.find(item => item.id === preferredId)?.id ?? (keepCurrent ? currentId : undefined) ?? documents.value[0]?.id
   if (target) void selectDocument(target)
   else {
     current.value = null
@@ -343,11 +516,14 @@ async function createNew(): Promise<void> {
     // 「当游戏开始」，用户可以直接接动作，也能立刻保存成功。
     const start = createNode('on_start', { x: 80, y: 120 })
     if (start) document.graph.nodes.push(start)
+    const record = recordEdit
     await store.save(scene, document.id, {
       name: document.name,
       graph: document.graph,
       variables: document.variables,
     })
+    record({ domain: 'blueprint', action: 'draft.create', target: { documentId: document.id },
+      after: document.name })
     await reload(document.id)
   } catch (reason) {
     error.value = describe(reason)
@@ -358,6 +534,7 @@ function onCanvasChange(graph: BlueprintGraph): void {
   const document = current.value
   if (!document) return
   document.graph = graph
+  recordDraft(document)
   dirty.value = true
   if (compiled.value) compiledStale.value = true
   inspect()
@@ -366,6 +543,7 @@ function onCanvasChange(graph: BlueprintGraph): void {
 
 function renameCurrent(): void {
   if (!current.value) return
+  recordDraft(current.value)
   dirty.value = true
   if (compiled.value) compiledStale.value = true
   scheduleSave()
@@ -377,6 +555,7 @@ function syncVariables(): void {
 }
 
 function markEdited(): void {
+  if (current.value) recordDraft(current.value)
   dirty.value = true
   if (compiled.value) compiledStale.value = true
   inspect()
@@ -441,6 +620,9 @@ async function compilePreview(): Promise<void> {
   const document = current.value
   const scene = props.scene
   if (!document || scene === null) return
+  const record = draftJournal
+  const target = { documentId: document.id }
+  const source = JSON.stringify(draftSnapshot(document))
   // 代码面板会改变画布高度：先记住视图中心，展开后把画面放回原处。
   canvas.value?.captureCenter()
   try {
@@ -451,6 +633,9 @@ async function compilePreview(): Promise<void> {
       graph: document.graph,
       variables: document.variables,
     })
+    record({ domain: 'blueprint', action: 'compile.preview', target,
+      after: { ok: rendered.ok, diagnostics: rendered.diagnostics } })
+    if (document !== current.value || props.scene !== scene) return
     compiled.value = {
       source: rendered.source,
       diagnostics: rendered.diagnostics.map((item) => ({
@@ -462,8 +647,10 @@ async function compilePreview(): Promise<void> {
       ok: rendered.ok,
       handlerCount: rendered.handler_count,
     }
-    compiledStale.value = false
+    compiledStale.value = source !== JSON.stringify(draftSnapshot(document))
   } catch (reason) {
+    record({ domain: 'blueprint', action: 'compile.error', target, after: describe(reason) })
+    if (document !== current.value || props.scene !== scene) return
     error.value = `编译失败：${describe(reason)}`
   }
   void canvas.value?.restoreCenter()
@@ -496,6 +683,7 @@ function clearCanvas(): void {
   // 也不把它当成待保存改动——切走时从磁盘原样载回，避免用空图覆盖文件。
   clearSaveTimer()
   document.graph = emptyGraph()
+  recordDraft(document)
   dirty.value = false
   savedAt.value = null
   if (compiled.value) compiledStale.value = true
@@ -516,12 +704,15 @@ async function confirmRemove(): Promise<void> {
   const id = confirmDelete.value
   confirmDelete.value = null
   if (scene === null || id === null) return
-  // 删除不需要保存：先停掉待触发的自动保存，免得把刚删的文档又写回去。
+  // 删除被拒绝时保留编辑状态，避免下次切换时丢失草稿。
+  if (current.value?.id !== id && !await flush()) return
   clearSaveTimer()
-  dirty.value = false
   try {
     await store.remove(scene, id)
-    if (current.value?.id === id) current.value = null
+    if (current.value?.id === id) {
+      current.value = null
+      dirty.value = false
+    }
     await reload()
   } catch (reason) {
     error.value = describe(reason)
@@ -592,10 +783,11 @@ let refreshTimer: number | null = null
 let stopSceneEvents: (() => void) | null = null
 
 onMounted(() => {
-  void reload()
+  void reload(props.initialDocument)
   // 场景里增删对象后自动刷新下拉，不用再手动点"刷新对象"。
-  stopSceneEvents = on('scene.changed', () => {
-    if (props.scene === null) return
+  stopSceneEvents = on('scene.changed', change => {
+    if (props.scene === null || change && (change.scene !== props.scene ||
+        !change.reset && !change.fields.some(([, field]) => field === 'name'))) return
     if (refreshTimer !== null) window.clearTimeout(refreshTimer)
     refreshTimer = window.setTimeout(() => {
       refreshTimer = null
@@ -632,7 +824,7 @@ watch(
       <div class="dock__head">
         <span>蓝图</span>
         <span class="dock__actions">
-          <button class="icon-btn" title="新建蓝图" :disabled="scene === null" @click="createNew">＋</button>
+          <button class="icon-btn" data-action="new-blueprint" title="新建蓝图" :disabled="scene === null" @click="createNew">＋</button>
         </span>
       </div>
       <div class="bp__docs">
@@ -684,7 +876,8 @@ watch(
             title="蓝图名称"
             @change="renameCurrent"
           />
-          <button class="btn btn--primary" :disabled="!dirty || saving" @click="saveNow">保存</button>
+          <button v-if="needsMerge" class="btn btn--primary" :disabled="merging || saving" @click="mergeExternal">核对外部修改</button>
+          <button v-else class="btn btn--primary" :disabled="!dirty || saving" @click="saveNow">保存</button>
           <button class="btn" @click="reloadCurrent">重新载入</button>
           <button class="btn" @click="clearCanvas">清空</button>
           <button class="btn" @click="canvas?.resetView()">整理视图</button>

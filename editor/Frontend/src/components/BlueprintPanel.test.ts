@@ -13,7 +13,7 @@ vi.mock('./NodeCanvas.vue', () => ({
     props: ['graph', 'issues'],
     emits: ['change'],
     setup(
-      _props: unknown,
+      _props: { graph: unknown },
       {
         emit,
         expose,
@@ -26,7 +26,7 @@ vi.mock('./NodeCanvas.vue', () => ({
         graph,
       ) => emit('change', graph)
       expose({
-        serialize: () => ({ version: 1, nodes: [], edges: [] }),
+        serialize: () => _props.graph,
         captureCenter: () => {},
         restoreCenter: async () => {},
         focusNode: () => {},
@@ -38,6 +38,7 @@ vi.mock('./NodeCanvas.vue', () => ({
   },
 }))
 
+import { onEdit } from '../core/operations'
 import BlueprintPanel from './BlueprintPanel.vue'
 import { request } from '../corona'
 
@@ -148,10 +149,10 @@ describe('BlueprintPanel', () => {
     expect(requestMock).not.toHaveBeenCalledWith('blueprint.get', { scene: 1, id: DOC_B.id })
   })
 
-  it('re-saves when the module on disk is stale', async () => {
+  it('regenerates a missing module', async () => {
     requestMock.mockImplementation(
       hostRequest({
-        'blueprint.get': () => ({ ...DOC_A, source: 'hand = 1\n', source_stale: true }),
+        'blueprint.get': () => ({ ...DOC_A, source: '', source_stale: true }),
       }),
     )
     await mountPanel()
@@ -227,4 +228,67 @@ describe('BlueprintPanel', () => {
 
     expect(requestMock.mock.calls.some(([name]) => name === 'blueprint.save')).toBe(false)
   })
+})
+
+it('records an unsaved blueprint rename once and skips loading the document', async () => {
+  const seen = vi.fn()
+  const stop = onEdit(seen)
+  try {
+    await mountPanel()
+    expect(seen).not.toHaveBeenCalled()
+    const name = host.querySelector<HTMLInputElement>('.bp__name')!
+    name.value = 'Changed'
+    name.dispatchEvent(new Event('input'))
+    name.dispatchEvent(new Event('change'))
+    name.dispatchEvent(new Event('change'))
+    expect(seen).toHaveBeenCalledTimes(1)
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({
+      domain: 'blueprint', action: 'draft.edit', before: 'A', after: 'Changed',
+    }))
+  } finally { stop() }
+})
+
+it('protects externally edited generated code until reviewed', async () => {
+  requestMock.mockImplementation(hostRequest({
+    'blueprint.get': () => ({ ...DOC_A, source: 'user = 1', source_stale: true, revision: 'r1' }),
+  }))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    await mountPanel()
+    click(button(host, '核对外部修改'))
+    await flush()
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(requestMock.mock.calls.some(([name]) => name === 'blueprint.save')).toBe(false)
+  } finally { confirm.mockRestore() }
+})
+
+it('merges an external variable change with a local rename and saves against the reviewed revision', async () => {
+  let reads = 0
+  const variable = { name: 'speed', type: 'number', value: 12 }
+  requestMock.mockImplementation(hostRequest({
+    'blueprint.get': () => ++reads === 1 ? { ...DOC_A, revision: 'r1' }
+      : { ...DOC_A, revision: 'r2', variables: [variable] },
+    'blueprint.save': payload => {
+      if ((payload as { revision: string }).revision === 'r1') {
+        throw Object.assign(new Error('changed'), { code: 'CONFLICT' })
+      }
+      return { id: DOC_A.id, updated_at: 3, revision: 'r3' }
+    },
+  }))
+  await mountPanel()
+  const name = host.querySelector<HTMLInputElement>('.bp__name')!
+  name.value = 'Local'
+  name.dispatchEvent(new Event('input'))
+  name.dispatchEvent(new Event('change'))
+  await nextTick()
+  click(button(host, '保存'))
+  await flush()
+  click(button(host, '核对外部修改'))
+  await flush()
+  expect(requestMock.mock.calls.filter(([method]) => method === 'blueprint.save')).toHaveLength(1)
+  click(button(host, '保存'))
+  await flush()
+  expect(requestMock).toHaveBeenCalledWith('blueprint.save', expect.objectContaining({
+    revision: 'r2', name: 'Local', variables: [variable],
+  }))
 })

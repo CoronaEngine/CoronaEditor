@@ -1,4 +1,4 @@
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, h, nextTick, type App } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 vi.mock('../ui-editor/storage', () => ({
@@ -25,6 +25,8 @@ vi.mock('./UiPreview.vue', () => ({
   },
 }))
 
+import ConflictDialog from './ConflictDialog.vue'
+import { provideConflicts } from '../core/conflicts'
 import UiEditorPanel from './UiEditorPanel.vue'
 import { loadUi, saveUi } from '../ui-editor/storage'
 import { createDefaultDocument, createScreen, createWidget } from '../ui-editor/document'
@@ -66,6 +68,7 @@ function mountPanel(options: {
     onDirty: (value: boolean) => dirtyEvents.push(value),
   })
   const instance = app.mount(host) as unknown as {
+    refresh: () => Promise<void>
     saveNow?: () => Promise<boolean>
   } | null
   mounted.push(app)
@@ -101,6 +104,35 @@ afterEach(() => {
 })
 
 describe('UiEditorPanel', () => {
+  it('refreshes clean documents and preserves edits made while the external read is pending', async () => {
+    const { instance, host } = mountPanel()
+    await flush()
+    const remote = createDefaultDocument()
+    remote.screens[0].widgets.push(createWidget('button'))
+    loadMock.mockResolvedValueOnce({ ...MISSING_LOAD, document: remote, revision: 'v2' })
+    await instance!.refresh()
+    await nextTick()
+    expect(host.querySelectorAll('[data-layer-id]')).toHaveLength(1)
+    const read = instance!.refresh()
+    click(host, '[data-action="add-box"]')
+    await read
+    await nextTick()
+    expect(host.querySelectorAll('[data-layer-id]')).toHaveLength(2)
+    await instance!.refresh()
+    expect(loadMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not refresh over an in-flight save', async () => {
+    const { instance, host } = mountPanel()
+    await flush()
+    click(host, '[data-action="add-box"]')
+    const saving = instance!.saveNow!()
+    await instance!.refresh()
+    await saving
+    expect(loadMock).toHaveBeenCalledOnce()
+    expect(host.querySelectorAll('[data-layer-id]')).toHaveLength(1)
+  })
+
   it('loads the default document, adds a box, and saves it', async () => {
     const { host, dirtyEvents } = mountPanel()
     await flush()
@@ -351,4 +383,76 @@ describe('UiEditorPanel', () => {
     await flush()
     expect(host.textContent).toContain('覆盖')
   })
+})
+
+it('retries a stale UI save with the remote revision and keeps both independent edits', async () => {
+  const base = createDefaultDocument()
+  const remote = structuredClone(base)
+  remote.screens[0].name = 'Remote'
+  loadMock.mockResolvedValueOnce({ ...MISSING_LOAD, document: base, revision: 'v1', session: 's' })
+  saveMock.mockResolvedValueOnce({
+    saved: false, reason: 'document_modified', revision: 'v2', document: remote,
+  })
+  const { host, instance } = mountPanel()
+  await flush()
+  click(host, '[data-action="add-box"]')
+  expect(await instance!.saveNow!()).toBe(true)
+  expect(saveMock).toHaveBeenCalledTimes(2)
+  const [doc, , version] = saveMock.mock.calls[1]
+  expect(version).toEqual({ session: 's', revision: 'v2' })
+  expect(doc.screens[0].name).toBe('Remote')
+  expect(doc.screens[0].widgets).toHaveLength(1)
+})
+
+it('preserves the draft when a deletion conflict is cancelled', async () => {
+  loadMock.mockResolvedValueOnce({ ...MISSING_LOAD, document: createDefaultDocument(), revision: 'v1' })
+  saveMock.mockResolvedValueOnce({
+    saved: false, reason: 'document_modified', revision: 'v2', document: null,
+  })
+  vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const { host, instance } = mountPanel()
+  await flush()
+  click(host, '[data-action="add-box"]')
+  expect(await instance!.saveNow!()).toBe(false)
+  expect(saveMock).toHaveBeenCalledTimes(1)
+  expect(host.querySelectorAll('[data-layer-id]')).toHaveLength(1)
+})
+
+it('shows conflicting values and merges only the remote field selected in the dialog', async () => {
+  const base = createDefaultDocument()
+  const remote = structuredClone(base)
+  remote.screens[0].name = '远端名称'
+  loadMock.mockResolvedValueOnce({ ...MISSING_LOAD, document: base, revision: 'v1' })
+  saveMock.mockResolvedValueOnce({
+    saved: false, reason: 'document_modified', revision: 'v2', document: remote,
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp({
+    setup() {
+      const { active, choose } = provideConflicts()
+      return () => [
+        h(UiEditorPanel, { projectOpen: true, projectEpoch: 1, active: true }),
+        active.value && h(ConflictDialog, { conflict: active.value, onChoose: choose }),
+      ]
+    },
+  })
+  mounted.push(app)
+  app.mount(host)
+  await flush()
+  type(host, '[data-field="screenName"]', '我的名称')
+  click(host, '[data-action="add-box"]')
+  await flush()
+  click(host, '[data-action="save"]')
+  await flush()
+  const dialog = host.querySelector('dialog')!
+  expect(dialog.textContent).toContain('我的名称')
+  expect(dialog.textContent).toContain('远端名称')
+  Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === '采用最新值')!.click()
+  await flush()
+  expect(saveMock).toHaveBeenCalledTimes(2)
+  const [doc, , version] = saveMock.mock.calls[1]
+  expect(doc.screens[0].name).toBe('远端名称')
+  expect(doc.screens[0].widgets).toHaveLength(1)
+  expect(version.revision).toBe('v2')
+  expect(host.querySelector('dialog')).toBeNull()
 })

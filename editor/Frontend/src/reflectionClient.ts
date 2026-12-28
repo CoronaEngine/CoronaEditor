@@ -4,11 +4,11 @@ export type Params = Record<string, unknown>
 export type Call = (name: string, params: Params) => Promise<unknown>
 type Signature = { parameters: { name: string; type: string; required: boolean }[]; returnType: string }
 type Property = { type: string; writable: boolean }
-type Invocation = { args?: unknown[]; kwargs?: Params; fields?: string[] }
+type Invocation = { operationId?: string; args?: unknown[]; kwargs?: Params; fields?: string[] }
 type Method = <T = void>(options?: Invocation) => Promise<T>
 type Accessor = Property & {
   get<T = unknown>(fields?: string[]): Promise<T>
-  set(value: unknown): Promise<void>
+  set(value: unknown, operationId?: string): Promise<void>
 }
 
 export interface ReflectionSchema {
@@ -108,7 +108,7 @@ type Invoke = <T>(op: string, params: Params) => Promise<T>
 function methods(schema: ReflectionSchema, signatures: Record<string, Signature>, call: Invoke) {
   const result: Record<string, Method> = Object.create(null)
   for (const [name, signature] of Object.entries(signatures)) {
-    result[name] = async <T>({ args = [], kwargs = {}, fields }: Invocation = {}) => {
+    result[name] = async <T>({ args = [], kwargs = {}, fields, operationId }: Invocation = {}) => {
       const params = signature.parameters
       if (args.length > params.length) throw Error('Too many arguments for ' + name)
       for (const key of Object.keys(kwargs)) {
@@ -125,7 +125,7 @@ function methods(schema: ReflectionSchema, signatures: Record<string, Signature>
         validate(schema, p.type, value, name + '.' + p.name)
       })
       projection(schema, signature.returnType, fields)
-      return call<T>('invoke', { name, args, kwargs, fields })
+      return call<T>('invoke', { name, args, kwargs, fields, ...(operationId && { operationId }) })
     }
   }
   return result
@@ -174,9 +174,9 @@ export class RemoteObject {
           projection(schema, prop.type, fields)
           return this.call<T>('get', { name, fields })
         },
-        set: async value => {
+        set: async (value, operationId) => {
           this.validateWrite(name, value)
-          await this.call('set', { name, value })
+          await this.call('set', { name, value, ...(operationId && { operationId }) })
         },
       }
     }

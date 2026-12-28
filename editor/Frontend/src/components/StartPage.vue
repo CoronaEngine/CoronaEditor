@@ -1,5 +1,7 @@
 ﻿<script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { reflection } from '../reflection'
+import { rpcReady } from '../editorRpc'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { bridgeAvailable, pickPath, project, type RecentProject } from '../corona'
 import { describeError } from '../ui/errors'
 import { resumeTarget, type ResumeTarget } from '../ui/resume'
@@ -62,10 +64,22 @@ async function loadRecent(): Promise<void> {
     .slice(0, 10)
 }
 
+// The native bridge can be ready before the optional archive service.
+let startupTimer = 0
 onMounted(() => {
-  void loadRecent()
-  void detectOpenProject()
+  const deadline = Date.now() + 15000
+  function connectArchive() {
+    if (rpcReady()) {
+      void loadRecent()
+      void detectOpenProject()
+    } else {
+      busy.value = false
+      if (Date.now() < deadline) startupTimer = window.setTimeout(connectArchive, 500)
+    }
+  }
+  connectArchive()
 })
+onBeforeUnmount(() => window.clearTimeout(startupTimer))
 
 /**
  * 页面刷新后引擎里的项目还开着：启动页要给一个回到编辑态的入口，
@@ -77,7 +91,7 @@ async function detectOpenProject(): Promise<void> {
   } catch {
     // 没有打开的项目，或旧运行时没有 project.current。
   } finally {
-    busy.value = false
+    if (!pending.value) busy.value = false
   }
 }
 
@@ -113,6 +127,14 @@ async function run(
     busy.value = false
     pending.value = null
   }
+}
+
+function openTemporary() {
+  void run(async () => {
+    const api = await reflection.bind()
+    const { id } = await api.functions['engine.create_scene']<{ id: number }>({ args: ['Temporary'], fields: ['id'] })
+    return { scene: id }
+  }, 'create')
 }
 
 function createAndEnter(): void {
@@ -167,6 +189,8 @@ function openRecent(entry: RecentProject): void {
       </p>
       <p v-else-if="error" class="banner">{{ error }}</p>
 
+      <button v-if="bridgeAvailable" class="btn" data-action="native-scene" :disabled="busy || !!resume"
+        @click="openTemporary">新建临时场景（不保存）</button>
       <div class="start__columns">
         <div class="start__column">
           <section v-if="resume" class="start__section">

@@ -7,14 +7,15 @@ export function useActorStatusPolling(
   scene: Ref<number | null>,
   actors: Ref<ActorSummary[]>,
   refresh: () => void,
+  streaming: Ref<boolean>,
 ): void {
   const poller = createActorStatusPoller({
-    isPending: () => scene.value !== null && hasPendingActorAssets(actors.value),
+    isPending: () => !streaming.value && scene.value !== null && hasPendingActorAssets(actors.value),
     refresh,
   })
 
   watch(
-    [scene, actors],
+    [scene, actors, streaming],
     () => poller.sync(),
     { immediate: true },
   )

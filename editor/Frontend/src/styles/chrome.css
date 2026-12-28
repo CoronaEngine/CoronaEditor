@@ -368,3 +368,21 @@
   border-radius: 0;
   border-width: 0 0 1px 0;
 }
+
+[data-edu-highlight] {
+  outline: 2px solid var(--c-warn) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgb(224 180 100 / 20%) !important;
+}
+
+.topbar__menu-item:disabled {
+  color: var(--c-text-muted);
+  cursor: default;
+  background: transparent;
+}
+.topbar__menu-item {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

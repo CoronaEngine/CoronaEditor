@@ -352,6 +352,7 @@ async function restoreCenter(): Promise<void> {
 }
 
 defineExpose({
+  selectedIds,
   serialize,
   addNodeAtCenter,
   resetView,

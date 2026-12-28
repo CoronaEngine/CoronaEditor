@@ -29,6 +29,8 @@ export interface StoredDocument {
 export interface LoadedDocument {
   document: BlueprintDocument
   source_stale: boolean
+  revision?: string
+  hasSource?: boolean
 }
 
 /** 生成器在 Python 侧：预览只发图，源码随结果回来。 */
@@ -76,6 +78,7 @@ export class BlueprintStore {
   private readonly request: RequestFn | null
   private readonly storage: Storage | null
   private readonly memory = new Map<number, BlueprintDocument[]>()
+  private readonly revisions = new Map<string, string>()
   private readonly resolved = new Map<number, Backend>()
 
   constructor(options: { request?: RequestFn; storage?: Storage | null } = {}) {
@@ -131,13 +134,24 @@ export class BlueprintStore {
       ?.map(({ id, name, updated_at }) => ({ id, name, updated_at })) ?? []
   }
 
-  async get(scene: number, id: string): Promise<LoadedDocument | null> {
+  revision(scene: number, id: string) {
+    return this.revisions.get(scene + ':' + id)
+  }
+
+  acceptRevision(scene: number, id: string, revision: string) {
+    this.revisions.set(scene + ':' + id, revision)
+  }
+
+  async get(scene: number, id: string, preview = false): Promise<LoadedDocument | null> {
     const backend = await this.resolve(scene)
     if (backend === 'signal' && this.request) {
       const data = await this.request('blueprint.get', { scene, id })
       const document = sanitizeDocument({ ...(isRecord(data) ? data : {}), scene })
       if (!document) return null
-      return { document, source_stale: isRecord(data) && Boolean(data.source_stale) }
+      const revision = isRecord(data) && typeof data.revision === 'string' ? data.revision : undefined
+      if (!preview && revision) this.acceptRevision(scene, id, revision)
+      return { document, revision, source_stale: isRecord(data) && Boolean(data.source_stale),
+        hasSource: isRecord(data) && Boolean(data.source) }
     }
     const found = (this.readAll().get(scene) ?? []).find((item) => item.id === id) ?? null
     return found ? { document: found, source_stale: false } : null
@@ -151,7 +165,10 @@ export class BlueprintStore {
     const backend = await this.resolve(scene)
     if (backend === 'signal' && this.request) {
       const targetId = id ?? createId('bp')
+      const key = scene + ':' + targetId
+      const revision = this.revisions.get(key)
       const result = await this.request('blueprint.save', {
+        ...(revision ? { revision } : {}),
         scene,
         id: targetId,
         name: doc.name,
@@ -159,6 +176,7 @@ export class BlueprintStore {
         variables: doc.variables,
       })
       const record = isRecord(result) ? result : {}
+      if (typeof record.revision === 'string') this.revisions.set(key, record.revision)
       return {
         id: typeof record.id === 'string' && record.id ? record.id : targetId,
         updated_at:
@@ -221,7 +239,10 @@ export class BlueprintStore {
   async remove(scene: number, id: string): Promise<void> {
     const backend = await this.resolve(scene)
     if (backend === 'signal' && this.request) {
-      await this.request('blueprint.delete', { scene, id })
+      const key = scene + ':' + id
+      const revision = this.revisions.get(key)
+      await this.request('blueprint.delete', { scene, id, ...(revision ? { revision } : {}) })
+      this.revisions.delete(key)
       return
     }
     const all = this.readAll()

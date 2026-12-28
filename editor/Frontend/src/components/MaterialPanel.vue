@@ -1,9 +1,14 @@
 ﻿<script setup lang="ts">
-import { ref, watch } from 'vue'
+import { recordEdit, type Edit } from '../core/operations'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { mergeMaterials } from '../core/panelHistory'
 import { corona, type MaterialState } from '../corona'
 
 const props = defineProps<{ scene: number; actor: number }>()
-const emit = defineEmits<{ (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'changed'): void
+  (e: 'accepted', edits: Edit[], guid: string): void
+}>()
 
 interface EditableMaterial {
   name: string
@@ -15,7 +20,12 @@ interface EditableMaterial {
 const materials = ref<EditableMaterial[]>([])
 const error = ref<string | null>(null)
 
+let actorGuid = ''
+let baseline: MaterialState[] = []
 let generation = 0
+onBeforeUnmount(() => { generation++ })
+const pendingCount = ref(0)
+defineExpose({ isWriting: () => pendingCount.value > 0 })
 async function guard(action: (owner: number) => Promise<void>) {
   const owner = generation
   try {
@@ -33,6 +43,7 @@ function load() {
     const info = await corona.actorInfo(props.scene, props.actor)
     if (owner !== generation) return
     const list = (info.materials ?? []) as MaterialState[]
+    actorGuid = info.guid
     materials.value = list.map((m) => ({
       ...m,
       name: (m.name as string) ?? '*',
@@ -40,26 +51,45 @@ function load() {
       metallic: (m.metallic as number) ?? 0,
       roughness: (m.roughness as number) ?? 0.5,
     }))
+    baseline = JSON.parse(JSON.stringify(materials.value))
   })
 }
 
 function apply() {
+  if (pendingCount.value) return
+  pendingCount.value++
   guard(async owner => {
-    await corona.setMaterials(
-      props.scene,
-      props.actor,
-      materials.value.map((m) => ({
-        ...m,
-        name: m.name,
-        base_color: m.base_color,
-        metallic: m.metallic,
-        roughness: m.roughness,
-      })),
-    )
-    if (owner !== generation) return
-    emit('changed')
-    load()
-  })
+    const { scene, actor } = props
+    const record = recordEdit
+    const guid = actorGuid
+    const expected = baseline
+    const desired = JSON.parse(JSON.stringify(materials.value)) as MaterialState[]
+    await record.withResource({ documentId: scene, objectId: actor, property: 'materials' }, async lease => {
+      const latest = await corona.actorInfo(scene, actor)
+      if (owner !== generation || record !== recordEdit) return
+      const before = latest.materials ?? []
+      let after: MaterialState[]
+      try {
+        if (!guid || guid !== latest.guid) throw Error('Actor 已变化，已停止写入材质')
+        after = mergeMaterials(before, expected, desired)
+      } catch (reason) {
+        record({ domain: 'scene', action: 'material.conflict',
+          target: { documentId: scene, objectId: actor, property: 'materials' }, before: expected, after: before }, lease)
+        load()
+        // load() advances the generation. Report the rejection on the refreshed panel.
+        error.value = reason instanceof Error ? reason.message : String(reason)
+        return
+      }
+      await corona.setMaterials(scene, actor, after, lease)
+      const edit: Edit = { domain: 'scene', action: 'material.update',
+        target: { documentId: scene, objectId: actor, property: 'materials' }, before, after }
+      record(edit, lease)
+      if (record === recordEdit && guid) emit('accepted', [edit], guid)
+      if (owner !== generation) return
+      emit('changed')
+      load()
+    })
+  }).finally(() => { pendingCount.value-- })
 }
 
 // Actor 切换时复用同一个实例：跟着 props 重新读一次材质。
@@ -70,7 +100,7 @@ watch(() => [props.scene, props.actor], load, { immediate: true })
   <div>
     <p v-if="error" class="banner">{{ error }}</p>
 
-    <section class="section">
+    <fieldset class="section" :disabled="pendingCount > 0">
       <div class="section__title">材质</div>
       <p v-if="materials.length === 0" class="hint">
         该 Actor 没有可覆盖的材质，使用模型自带材质。
@@ -118,8 +148,12 @@ watch(() => [props.scene, props.actor], load, { immediate: true })
       <div class="actions">
         <button class="btn" @click="load">重新读取</button>
       </div>
-    </section>
+    </fieldset>
   </div>
 </template>
+
+<style scoped>
+fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+</style>
 
 

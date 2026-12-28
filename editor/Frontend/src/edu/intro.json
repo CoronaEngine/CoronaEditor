@@ -1,0 +1,44 @@
+{
+  "id": "intro",
+  "version": 1,
+  "title": "入门教学",
+  "hintDelaySeconds": 60,
+  "steps": [
+    {
+      "id": "actor.create",
+      "rule": "actor.create",
+      "title": "新建一个物体",
+      "hint": "在层级面板新建一个空 Actor。",
+      "detail": "点击 Actor 右侧的 ＋。空物体会出现在列表里，右侧会显示它的属性。"
+    },
+    {
+      "id": "actor.positionX",
+      "rule": "actor.positionX",
+      "title": "将位置 X 设为 1",
+      "hint": "选中一个物体，在变换属性里修改位置。",
+      "detail": "展开「变换」，找到位置的第一个输入框。输入 1，再按回车或点击输入框外部。",
+      "value": 1
+    },
+    {
+      "id": "blueprint.create",
+      "rule": "blueprint.create",
+      "title": "创建第一张蓝图",
+      "hint": "在蓝图列表中创建一张新蓝图。",
+      "detail": "点击列表标题右侧的 ＋。新蓝图会带有一个「当游戏开始」事件节点。"
+    },
+    {
+      "id": "blueprint.compile",
+      "rule": "blueprint.compile",
+      "title": "检查蓝图",
+      "hint": "编译预览当前蓝图，确认没有错误。",
+      "detail": "点击画布上方的「编译预览」。如果出现错误，先查看诊断信息并调整对应节点，再重新编译。"
+    },
+    {
+      "id": "ui.button",
+      "rule": "ui.button",
+      "title": "添加界面按钮",
+      "hint": "打开界面编辑器，在当前界面添加一个按钮。",
+      "detail": "在控件列表选择「按钮」。添加后可以调整位置和文本，记得保存界面。"
+    }
+  ]
+}

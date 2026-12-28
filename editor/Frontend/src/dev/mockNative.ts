@@ -303,7 +303,8 @@ interface PreviewCall {
   name: string
   target?: { scene: number; actor?: number; camera?: number; model?: number }
   args?: unknown[]
-  kwargs?: { desc?: { name?: string; transform?: Partial<MockTransform> } }
+  kwargs?: { desc?: { name?: string; transform?: Partial<MockTransform>; guid?: string;
+    visible?: boolean; mechanics?: Partial<MockMechanics>; materials?: MockMaterial[] } }
   value?: unknown
   calls?: PreviewCall[]
 }
@@ -361,6 +362,10 @@ function mockReflection(call: PreviewCall): unknown {
         const id = nextActorId++
         const item = actor(id, desc?.name ?? `actor ${id}`, 'ready', [0, 0, 0])
         item.scene = scene.id
+        if (desc?.guid) item.guid = desc.guid
+        item.visible = desc?.visible ?? true
+        if (desc?.materials) item.materials = structuredClone(desc.materials)
+        Object.assign(item.mechanics, desc?.mechanics)
         Object.assign(item.transform, desc?.transform)
         actorMap.set(id, item)
         return { id }
@@ -387,6 +392,8 @@ function mockRequest(name: string, raw: unknown) {
     scenes.push({ id: 1, name: 'main', enabled: true, simulation: false })
   }
   switch (name) {
+    case 'editor.session':
+      return null
     case 'editor.play_state':
       return { active: false, state: 'idle' }
     case 'ui.load':

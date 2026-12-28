@@ -88,6 +88,8 @@ export interface UiDocument {
 }
 
 export interface UiLoadResult {
+  session?: string
+  revision?: string
   document: UiDocument | null
   exists: boolean
   unmanaged: boolean
@@ -102,8 +104,10 @@ export interface UiRenderResult {
 export type UiOverwriteReason = 'unmanaged_page' | 'page_modified'
 
 export interface UiSaveResult {
+  revision?: string
+  document?: UiDocument | null
   saved: boolean
   sha256?: string
   requires_overwrite?: boolean
-  reason?: UiOverwriteReason
+  reason?: UiOverwriteReason | 'document_modified'
 }

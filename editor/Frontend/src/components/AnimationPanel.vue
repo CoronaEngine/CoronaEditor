@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { recordEdit, type Edit } from '../core/operations'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { corona, project, type AnimationDefault, type AnimationClipInfo, type AnimationState } from '../corona'
 
-const props = defineProps<{ scene: number; actor: number | null }>()
+const props = defineProps<{ scene: number; actor: number | null; archive?: boolean }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
 const state = ref<AnimationState | null>(null)
@@ -68,6 +69,7 @@ async function load() {
   error.value = null
   status.value = ''
   if (props.actor === null) return
+  if (props.archive === false) return refreshState()
   try {
     const info = await corona.actorInfo(props.scene, props.actor)
     if (token !== loadToken) return
@@ -84,29 +86,52 @@ async function load() {
   refreshState()
 }
 
-function applyLiveSettings() {
-  if (props.actor === null) return
-  if (state.value?.load_status !== 'ready') return
+function configure(clip?: string) {
+  const token = loadToken
+  const nextLoop = loop.value
+  const nextSpeed = Number(speed.value)
+  const previous = state.value
+  const record = recordEdit
   guard(async (scene, actor) => {
-    await corona.setAnimationLoop(scene, actor, loop.value)
-    await corona.setAnimationSpeed(scene, actor, Number(speed.value))
+    const target = { documentId: scene, objectId: actor }
+    await record.withResource({ ...target, property: 'animation' }, async lease => {
+      if (token !== loadToken) return
+      const changes: Edit[] = []
+      try {
+        await corona.setAnimationLoop(scene, actor, nextLoop, lease)
+        changes.push({ domain: 'scene', action: 'animation.loop', target, before: previous?.loop, after: nextLoop })
+        if (token !== loadToken) return
+        await corona.setAnimationSpeed(scene, actor, nextSpeed, lease)
+        changes.push({ domain: 'scene', action: 'animation.speed', target, before: previous?.speed_scale, after: nextSpeed })
+        if (!clip || token !== loadToken) return
+        await corona.playAnimation(scene, actor, clip, 0.2, lease)
+        changes.push({ domain: 'scene', action: 'animation.play', target, before: previous?.current_clip, after: clip })
+        if (token === loadToken) void refreshState()
+      } finally {
+        record.group(changes, lease)
+      }
+    })
   })
 }
 
+function applyLiveSettings() {
+  if (state.value?.load_status === 'ready') configure()
+}
+
 function play() {
-  if (props.actor === null || !selectedClip.value) return
-  guard(async (scene, actor) => {
-    await corona.setAnimationLoop(scene, actor, loop.value)
-    await corona.setAnimationSpeed(scene, actor, Number(speed.value))
-    await corona.playAnimation(scene, actor, selectedClip.value, 0.2)
-    refreshState()
-  })
+  if (selectedClip.value) configure(selectedClip.value)
 }
 
 function togglePause() {
   if (props.actor === null || !state.value) return
   guard(async (scene, actor) => {
-    await corona.pauseAnimation(scene, actor, !state.value?.paused)
+    const record = recordEdit
+    const paused = !state.value?.paused
+    await record.withResource({ documentId: scene, objectId: actor, property: 'animation' }, async lease => {
+      await corona.pauseAnimation(scene, actor, paused, lease)
+      record({ domain: 'scene', action: 'animation.pause',
+        target: { documentId: scene, objectId: actor }, before: !paused, after: paused }, lease)
+    })
     refreshState()
   })
 }
@@ -114,7 +139,12 @@ function togglePause() {
 function stop() {
   if (props.actor === null) return
   guard(async (scene, actor) => {
-    await corona.stopAnimation(scene, actor)
+    const record = recordEdit
+    const before = state.value?.current_clip
+    await record.withResource({ documentId: scene, objectId: actor, property: 'animation' }, async lease => {
+      await corona.stopAnimation(scene, actor, lease)
+      record({ domain: 'scene', action: 'animation.stop', target: { documentId: scene, objectId: actor }, before }, lease)
+    })
     refreshState()
   })
 }
@@ -126,10 +156,19 @@ async function saveDefault() {
     error.value = null
     const info = await corona.actorInfo(props.scene, props.actor)
     if (token !== loadToken) return
-    const saved = await project.actorAnimationSet(props.scene, info.guid, {
-      clip: selectedClip.value,
-      loop: loop.value,
-      speed: Number(speed.value),
+    const record = recordEdit
+    const before = defaultConfig.value
+    const target = { documentId: props.scene, objectId: props.actor }
+    const saved = await record.withResource({ ...target, property: 'animation' }, async lease => {
+      if (token !== loadToken) throw Error('动画目标已切换')
+      lease.check()
+      const saved = await project.actorAnimationSet(props.scene, info.guid, {
+        clip: selectedClip.value,
+        loop: loop.value,
+        speed: Number(speed.value),
+      }, lease)
+      record({ domain: 'scene', action: 'animation.default', target, before, after: saved }, lease)
+      return saved
     })
     if (token !== loadToken) return
     defaultConfig.value = saved
@@ -210,7 +249,7 @@ onBeforeUnmount(() => {
           {{ defaultConfig.clip ? `当前：${defaultConfig.clip}` : '尚未设置默认动画' }}
         </p>
         <div class="actions">
-          <button class="btn" :disabled="!selectedClip" @click="saveDefault">把当前选择设为默认</button>
+          <button class="btn" :disabled="archive === false || !selectedClip" @click="saveDefault">把当前选择设为默认</button>
         </div>
         <p v-if="status" class="hint">{{ status }}</p>
       </section>

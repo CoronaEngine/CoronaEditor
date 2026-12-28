@@ -197,3 +197,27 @@ it('coalesces movement during an outstanding native write and drops the tail aft
   await last
   expect(write).toHaveBeenCalledTimes(3)
 })
+
+it('preserves the live viewport camera when applying only a new field of view', async () => {
+  const initial = camera(2, true)
+  initial.pose = { position: [0, 0, -5], forward: [0, 0, 1], fov: 45 }
+  const list = vi.spyOn(corona, 'listCameras').mockResolvedValue([initial])
+  const setPose = vi.spyOn(corona, 'setCameraPose').mockResolvedValue()
+  vi.spyOn(corona, 'setCameraView').mockResolvedValue()
+  const host = document.createElement('div')
+  const app = createApp(CameraPanel, { scene: 1 })
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.row--selected')).not.toBeNull())
+    const live: CameraInfo['pose'] = { position: [1, 2, -4], forward: [-0.8, 0, 0.6], world_up: [0, 1, 0], fov: 45 }
+    list.mockResolvedValue([{ ...initial, pose: live }])
+    const input = Array.from(host.querySelectorAll('input')).find(el => el.value === '45')!
+    input.value = '60'
+    input.dispatchEvent(new Event('input'))
+    Array.from(host.querySelectorAll('button')).filter(b => b.textContent === '应用').at(-1)!.click()
+    await vi.waitFor(() => expect(setPose).toHaveBeenCalledWith(1, 2, { ...live, fov: 60 },
+      expect.objectContaining({ target: { documentId: 1, kind: 'camera', objectId: 2 } })))
+  } finally {
+    app.unmount()
+  }
+})
