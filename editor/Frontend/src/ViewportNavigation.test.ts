@@ -35,6 +35,23 @@ it('keeps A/D aligned with mouse look before and after switching the active proj
     await nextTick()
     await vi.advanceTimersByTimeAsync(16)
     const viewport = host.querySelector('main.viewport')!
+    const speed = host.querySelector<HTMLInputElement>('input[name="move-speed"]')!
+    expect(speed.valueAsNumber).toBe(3.5)
+    const setSpeed = async (value: string) => {
+      speed.value = value
+      speed.dispatchEvent(new Event('change'))
+      await nextTick()
+    }
+    const normal = (await move('d')).position![0]
+    await setSpeed('0.35')
+    expect((await move('d')).position![0]).toBeCloseTo(normal / 10, 6)
+    await setSpeed('-1')
+    expect(speed.valueAsNumber).toBe(0.35)
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+    await vi.advanceTimersByTimeAsync(16)
+    expect(write.mock.calls.at(-1)![2].position).toEqual([
+      expect.any(Number), 0, expect.closeTo(0.05, 6),
+    ])
     for (const mirrored of [true, false]) {
       list.mockReturnValue([{ ...camera, id: mirrored ? 11 : 10, projection: { mirrored } }])
       const sign = mirrored ? -1 : 1

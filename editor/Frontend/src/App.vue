@@ -129,7 +129,8 @@ let applyFrame = 0
 
 // WASD 前后左右、QE 上下（按键状态由 rAF 循环消费）。
 const pressed = new Set<string>()
-const MOVE_SPEED = 3.5 // 单位/秒
+const defaultMoveSpeed = 3.5 // 单位/秒
+const moveSpeed = ref(defaultMoveSpeed)
 let moveFrame = 0
 let lastMoveTime = 0
 
@@ -301,7 +302,7 @@ function onPointerUp() {
 function onWheel(event: WheelEvent) {
   if (playing.value) return
   const { forward } = viewBasis()
-  const step = event.deltaY > 0 ? -0.5 : 0.5
+  const step = (event.deltaY > 0 ? -0.5 : 0.5) * (moveSpeed.value / defaultMoveSpeed)
   view.position[0] += forward[0] * step
   view.position[1] += forward[1] * step
   view.position[2] += forward[2] * step
@@ -372,7 +373,7 @@ function tickMovement(now: number) {
     if (pressed.has('e')) lift -= 1
     if (pressed.has('q')) lift += 1
     if (ahead !== 0 || aside !== 0 || lift !== 0) {
-      const distance = MOVE_SPEED * dt
+      const distance = moveSpeed.value * dt
       view.position[0] += (forward[0] * ahead + right[0] * aside) * distance
       view.position[1] += (forward[1] * ahead + right[1] * aside + lift) * distance
       view.position[2] += (forward[2] * ahead + right[2] * aside) * distance
@@ -1063,6 +1064,7 @@ onBeforeUnmount(() => {
             <CameraPanel
               v-if="propertyTab === 'camera' && selectedScene !== null"
               ref="cameraPanel"
+              v-model:move-speed="moveSpeed"
               :key="`${projectEpoch}-${selectedScene}`"
               :scene="selectedScene"
               @creating="trackCameraEdit"
