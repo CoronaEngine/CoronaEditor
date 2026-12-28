@@ -11,7 +11,7 @@ function reverse(commands: ActorCommand[]) {
 // read and written as one value, preserving its unedited siblings.
 export function nativeBatches(scene: number) {
   const history = new Map<string, { commands: ActorCommand[]; undone: boolean }>()
-  return async (input: { commands: ActorCommand[] } | { transactionId: string; redo: boolean },
+  const applyBatch = async (input: { commands: ActorCommand[] } | { transactionId: string; redo: boolean },
     guard: () => void) => {
     const operation = crypto.randomUUID()
     const id = 'commands' in input ? operation : input.transactionId
@@ -66,4 +66,5 @@ export function nativeBatches(scene: number) {
     } else entry!.undone = !input.redo
     return { id, operation, commands }
   }
+  return Object.assign(applyBatch, { owns: (id: string) => history.has(id) })
 }

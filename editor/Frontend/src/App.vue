@@ -14,7 +14,7 @@ import { onEditBlocked, rpcReady } from './editorRpc'
 import { provideConflicts } from './core/conflicts'
 import { provideEditorContext } from './core/context'
 import { continuousEdit } from './core/continuousEdit'
-import { bindJournal, recordEdit } from './core/operations'
+import { bindJournal, mcpChanging, mcpOnline, mcpState, recordEdit } from './core/operations'
 import { watchUpdates, type Surface, type Update } from './core/collaboration'
 import { commitDocuments, type PreparedDocument } from './core/documentCommit'
 import { createSceneHistory } from './core/sceneHistory'
@@ -687,6 +687,17 @@ async function withErrors(action: () => void | Promise<void>) {
 }
 
 let actorRevision = 0
+let transformRevision = 0
+
+// The next gesture can start before the debounced scene event arrives.
+function acceptTransform(scene: number, id: number, pose: ActorSummary['transform'], guid?: string) {
+  if (scene !== sceneId.value) return
+  const actor = actors.value.find(row => row.id === id)
+  if (!actor || (guid && guid !== actor.guid)) return
+  transformRevision++
+  actor.transform = pose
+  if (guid) propertyPanel.value?.acceptTransform(scene, id, pose)
+}
 
 function enterProject(scene: number, isProject = true) {
   started.value = true
@@ -873,9 +884,11 @@ async function refreshActors() {
   const scene = sceneId.value
   if (scene === null) return
   const revision = ++actorRevision
+  const transforms = transformRevision
   await withErrors(async () => {
     const rows = await corona.listActors(scene)
     if (revision !== actorRevision || sceneId.value !== scene) return
+    if (transforms !== transformRevision) return refreshActors()
     actors.value = rows
     // Actor 可能在引擎侧被删掉：列表里没有的选中项必须作废，否则后面的写入会打到死 id。
     selectedActor.value = pruneSelection(actors.value, selectedActor.value)
@@ -1137,6 +1150,7 @@ async function flushChanges() {
   if (full) return refreshActors()
   if (!targets.length) return
   const revision = actorRevision
+  const transforms = transformRevision
   try {
     const api = await reflection.bind()
     const patches = await Promise.all(targets.map(async actor => {
@@ -1147,6 +1161,10 @@ async function flushChanges() {
       return [guid, asset_state === undefined ? patch : { ...patch, asset: asset_state }] as const
     }))
     if (scene !== sceneId.value || revision !== actorRevision) return
+    if (transforms !== transformRevision) {
+      reloadList = true
+      return
+    }
     const updates = new Map(patches)
     actors.value = actors.value.map(actor => updates.has(actor.guid) ? { ...actor, ...updates.get(actor.guid) } : actor)
   } catch {
@@ -1321,6 +1339,13 @@ onBeforeUnmount(() => {
       <button v-if="projectOpen && !playing" class="btn btn--small" data-action="tutorial"
         :aria-pressed="teaching" @click="teaching = !teaching">教学</button>
       <template v-if="projectOpen && !playing">
+        <button v-if="mcpState" class="btn btn--small" data-action="mcp"
+          :class="{ 'btn--primary': mcpOnline, 'btn--danger': mcpState.error }"
+          :aria-pressed="mcpOnline" :aria-busy="mcpChanging"
+          :disabled="mcpChanging || mcpState.phase === 'stdio' || !!propertyPanel?.isWriting() || !!materialPanel?.isWriting()"
+          :title="mcpState.error || (mcpOnline ? '关闭 MCP ' + mcpState.url : '开启 MCP，允许外部工具访问编辑器')"
+          @click="recordEdit.toggleMcp()">{{ mcpState.phase === 'starting' ? '开启中…' : mcpState.phase === 'stopping' ? '关闭中…'
+            : mcpState.error ? 'MCP 重试' : mcpOnline ? '关闭 MCP' : '开启 MCP' }}</button>
         <button class="btn btn--small" data-action="assistant" :aria-pressed="drawer === 'chat'"
           @click="drawer === 'chat' ? drawer = null : openAssistant()">助手{{ reminder ? ' •' : '' }}</button>
         <button class="btn btn--small" data-action="package" :aria-pressed="drawer === 'package'"
@@ -1426,6 +1451,7 @@ onBeforeUnmount(() => {
           :disabled="!!conflict || playBusy || savingAll || deletingActor || !!propertyPanel?.isWriting() || !!materialPanel?.isWriting()"
           @busy="setGizmoBusy" @refresh="refreshGizmo"
           @focus="withErrors(() => focusSelection())"
+          @transform="acceptTransform"
           @accepted="change => { sceneHistory.remember(change); markSceneDirty() }"
           @error="message => onStatus({ tone: 'error', text: message })" />
         <span v-if="sceneId !== null" class="viewport__chip">场景 · 透视</span>
@@ -1508,6 +1534,7 @@ onBeforeUnmount(() => {
             >
               <PropertiesPanel ref="propertyPanel"
                 :key="propertyEpoch"
+                @transform="acceptTransform"
                 @foot-changed="markFootChanged"
                 @accepted="change => sceneHistory.remember({ ...change, guid: actors.find(a => a.id === change.actor)?.guid ?? '' })"
                 :scene="sceneId"

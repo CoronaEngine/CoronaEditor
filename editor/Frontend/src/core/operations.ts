@@ -1,3 +1,4 @@
+import { computed, shallowRef } from 'vue'
 import { nativeBatches } from './nativeBatch'
 import type { ActorCommand } from './agentTasks'
 import type { DocumentWrite, CommitResult } from './documentCommit'
@@ -36,7 +37,13 @@ type HistoryFilter = Partial<Pick<RecordedEdit,
   'clientId' | 'userId' | 'agentId' | 'taskId' | 'transactionId' | 'domain'>>
 
 const listeners = new Set<(edit: Edit) => void>()
+type McpState = { phase: 'on' | 'off' | 'starting' | 'stopping' | 'error' | 'stdio'; url: string; error: string }
+export const mcpState = shallowRef<McpState>()
+export const mcpOnline = computed(() => ['on', 'stdio'].includes(mcpState.value?.phase ?? ''))
+export const mcpChanging = computed(() => ['starting', 'stopping'].includes(mcpState.value?.phase ?? ''))
+
 interface SessionInfo {
+  mcpState?: McpState
   token: string
   mcp: boolean
   mixedCommit?: boolean
@@ -62,6 +69,9 @@ export function openJournal(scene: number | null, archive = true) {
       .then(info => {
         // Older services do not advertise capabilities. Keep their lease checks.
         mcp = typeof info === 'string' || !!info?.mcp
+        if (record === recordEdit && typeof info === 'object' && info?.mcpState) {
+          void syncMcp(info.mcpState)
+        }
         mixedCommit = typeof info === 'object' && info?.mixedCommit === true
         const status = typeof info === 'object' ? info?.journal : undefined
         if (status?.persistenceError) warning = '无法读取操作日志，请核对存档权限。'
@@ -73,6 +83,33 @@ export function openJournal(scene: number | null, archive = true) {
         return null
       })
     : Promise.resolve(null)
+  async function syncMcp(state: McpState) {
+    try {
+      while (record === recordEdit) {
+        mcpState.value = state
+        mcp = state.phase !== 'off' && state.phase !== 'error'
+        if (!mcpChanging.value) return
+        await new Promise(resolve => setTimeout(resolve, 200))
+        if (record !== recordEdit) return
+        state = await request<McpState>('editor.mcp')
+      }
+    } catch (e) {
+      // A lost response cannot prove the listener stopped. Keep lease checks enabled.
+      if (record === recordEdit) mcpState.value = { phase: 'error', url: '', error: String(e) }
+    }
+  }
+  async function toggleMcp() {
+    const state = mcpState.value
+    if (!state || mcpChanging.value || state.phase === 'stdio' || record !== recordEdit) return
+    const start = !mcpOnline.value
+    mcp = true
+    mcpState.value = { ...state, phase: start ? 'starting' : 'stopping', error: '' }
+    try {
+      await syncMcp(await request<McpState>('editor.mcp', { action: start ? 'start' : 'stop' }))
+    } catch (e) {
+      if (record === recordEdit) mcpState.value = { phase: 'error', url: '', error: String(e) }
+    }
+  }
   async function reserve(target: Edit['target'], lost?: () => void) {
     const token = await session
     if (unavailable || (coordinated && !token)) throw Error('无法连接编辑协调服务，请重新打开存档')
@@ -122,9 +159,13 @@ export function openJournal(scene: number | null, archive = true) {
       { transactionId: string; redo: boolean }, guard: () => void) {
     const token = await session
     if (unavailable || (coordinated && !token) || record !== recordEdit || scene === null || !localBatch) throw Error('场景会话已失效')
-    if (!mcp) {
+    // Undo stays with the backend that accepted the original transaction across MCP switches.
+    if ('commands' in input ? !mcp : localBatch.owns(input.transactionId)) {
       guard()
-      const { id, operation, commands } = await localBatch(input, guard)
+      const { id, operation, commands } = mcp
+        ? await withResource({ documentId: scene, kind: 'scene' }, lease =>
+          localBatch(input, () => { lease.check(); guard() }))
+        : await localBatch(input, guard)
       const edits: Edit[] = commands.map(c => ({
         domain: 'scene', action: 'commands' in input ? 'agent.property' : input.redo ? 'property.redo' : 'property.undo',
         target: { documentId: scene, objectId: c.actor, property: c.property },
@@ -209,11 +250,12 @@ export function openJournal(scene: number | null, archive = true) {
       before: cmd.expected, after: cmd.value })))
     return response
   }
-  return Object.assign(record, { coordinated, startupWarning: session.then(() => warning),
+  return Object.assign(record, { coordinated, toggleMcp, startupWarning: session.then(() => warning),
     sceneBatch, recent, history, group, attach, commit, reserve, withResource, withActor: withResource })
 }
 
 export let recordEdit = openJournal(null)
 export function bindJournal(scene: number | null, archive = true) {
+  mcpState.value = undefined
   recordEdit = openJournal(scene, archive)
 }

@@ -87,7 +87,14 @@ onBeforeUnmount(() => window.clearTimeout(startupTimer))
  */
 async function detectOpenProject(): Promise<void> {
   try {
-    resume.value = resumeTarget(await project.current())
+    const current = await project.current(true)
+    if (current && typeof current === 'object' && 'startupPath' in current && typeof current.startupPath === 'string') {
+      const path = current.startupPath
+      busy.value = false
+      await run(() => project.open(path), 'open')
+      return
+    }
+    resume.value = resumeTarget(current)
   } catch {
     // 没有打开的项目，或旧运行时没有 project.current。
   } finally {

@@ -5,11 +5,14 @@ import { useConflictResolver } from '../core/conflicts'
 import { recordEdit } from '../core/operations'
 import { fieldAt, replaceAt, type FieldPath } from '../core/sceneHistory'
 import InspectorField from './InspectorField.vue'
+import { sameValue } from '../core/panelHistory'
+import type { Transform } from '../corona'
 
 const resolveConflict = useConflictResolver()
 const props = defineProps<{ scene: number; actor: number }>()
 const emit = defineEmits<{
   (e: 'changed'): void
+  (e: 'transform', scene: number, actor: number, pose: Transform): void
   (e: 'footChanged', id: number): void
   (e: 'accepted', change: { scene: number; actor: number; path: FieldPath; before: unknown; after: unknown }): void
 }>()
@@ -24,7 +27,11 @@ const rollback = ref(0)
 const hasBody = computed(() => info.value.has_body !== false)
 let writes = Promise.resolve()
 const pending = ref(0)
-defineExpose({ isWriting: () => pending.value > 0 })
+function acceptTransform(scene: number, actor: number, transform: Transform) {
+  if (scene !== props.scene || actor !== props.actor || pending.value || !selected.value) return
+  info.value = { ...info.value, transform }
+}
+defineExpose({ isWriting: () => pending.value > 0, acceptTransform })
 
 const footBone = ref('')
 const foot = reactive({ chain: 3, damping: 0.88, decay: 0.8 })
@@ -94,8 +101,10 @@ function commit(path: (string | number)[], value: unknown) {
       if (object !== selected.value) return
       const before = fieldAt(latest, rest)
       const original = fieldAt(info.value[name], rest)
-      if (JSON.stringify(before) !== JSON.stringify(original) &&
-          JSON.stringify(before) !== JSON.stringify(value)) {
+      // Transform components round-trip through native float32. Keep other fields exact.
+      const equal = name === 'transform' ? sameValue :
+        (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+      if (!equal(before, original) && !equal(before, value)) {
         const choice = await resolveConflict({
           title: '物体属性已被修改',
           subject: String(info.value.name || 'Actor #' + target.objectId),
@@ -106,7 +115,7 @@ function commit(path: (string | number)[], value: unknown) {
         latest = await object.properties[name].get()
         if (object !== selected.value) return
         const actual = fieldAt(latest, rest)
-        const changedAgain = JSON.stringify(actual) !== JSON.stringify(before)
+        const changedAgain = !equal(actual, before)
         const keepLocal = choice === 'local' && !changedAgain
         record({ domain: 'scene', action: changedAgain ? 'conflict.stale' : 'conflict.' + choice,
           target, before, after: keepLocal ? value : actual })
@@ -124,6 +133,7 @@ function commit(path: (string | number)[], value: unknown) {
       if (object !== selected.value) return
       emit('accepted', { scene: props.scene, actor: props.actor, path, before, after: value })
       info.value = { ...info.value, [name]: next }
+      if (name === 'transform') emit('transform', props.scene, props.actor, next as Transform)
       emit('changed')
     })
   }).catch(e => {

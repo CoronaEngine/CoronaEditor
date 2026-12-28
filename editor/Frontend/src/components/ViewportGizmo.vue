@@ -12,6 +12,7 @@ const props = defineProps<{ actor?: ActorSummary; scene: number; camera: FrameIn
 const emit = defineEmits<{
   busy: [value: boolean]
   accepted: [change: { scene: number; actor: number; guid: string; path: FieldPath; before: DragValue; after: DragValue }]
+  transform: [scene: number, actor: number, pose: Transform, guid: string]
   refresh: []
   focus: []
   error: [message: string]
@@ -105,12 +106,14 @@ function begin(e: PointerEvent, handle?: Handle) {
     cleanup()
   })
   const object = reflection.bind().then(api => api.actor(scene, id))
+  let applied: Transform | undefined
   const writer = transformWriter(path, initial, guid,
     async () => (await object).read(['guid', 'transform']),
     async value => {
       const actor = await object
       lease!.check()
       await actor.properties.transform.set(value, lease!.operationId)
+      applied = value
     }, valid)
 
   function update(event: PointerEvent) {
@@ -187,6 +190,7 @@ function begin(e: PointerEvent, handle?: Handle) {
   }
   function accept() {
     if (sameValue(writer.last, initial)) return
+    if (applied) emit('transform', scene, id, applied, guid)
     journal({ domain: 'scene', action: 'property.update', target, before: initial, after: writer.last }, lease)
     emit('accepted', { scene, actor: id, guid, path: ['transform', ...path],
       before: initial, after: writer.last })

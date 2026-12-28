@@ -88,6 +88,27 @@ function inspector(hasBody = true) {
   return { root, send, state, input, change, close: () => { app.unmount(); spy.mockRestore() } }
 }
 
+it('accepts native float32 round trips but detects a one-step external change', async () => {
+  const view = inspector()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    await vi.waitFor(() => expect(view.root.textContent).toContain('Box'))
+    const x = 'transform.position.0'
+    view.change(x, '1.1')
+    await vi.waitFor(() => expect(view.state.transform).toMatchObject({ position: [1.1, 2, 3] }))
+    const nativeX = (value: number) => {
+      view.state.transform = { ...view.state.transform as object, position: [Math.fround(value), 2, 3] }
+    }
+    nativeX(1.1)
+    view.change(x, '1.2')
+    await vi.waitFor(() => expect(view.state.transform).toMatchObject({ position: [1.2, 2, 3] }))
+    expect(confirm).not.toHaveBeenCalled()
+    nativeX(Math.fround(1.2) + 2 ** -23)
+    view.change(x, '1.3')
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+  } finally { confirm.mockRestore(); view.close() }
+})
+
 it('discovers new fields and preserves siblings across rapid nested edits', async () => {
   const view = inspector()
   try {

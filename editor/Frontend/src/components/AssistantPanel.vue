@@ -5,7 +5,7 @@ import { useEditorContext } from '../core/context'
 import { useAgentContext } from '../core/agentContext'
 import { useAgentTasks, type AgentTask } from '../core/agentTasks'
 import { address, assist, builtin, historyAnswer, type Conversation } from '../core/assistant'
-import { recordEdit } from '../core/operations'
+import { mcpOnline, mcpState, recordEdit } from '../core/operations'
 import { createId } from '../blueprint/ids'
 
 const props = defineProps<{ scene: number; hint: string; fault: string; initial: string }>()
@@ -28,7 +28,7 @@ const messages = computed(() => data.value.messages.filter(m => m.agent === agen
 const problem = computed(() => ctx.value.blueprint?.diagnostics.find(d => d.severity === 'error') ?? ctx.value.blueprint?.diagnostics[0])
 const external = computed(() => !!data.value.presence[agent.value])
 const proposal = shallowRef<{ message: string; task: AgentTask }>()
-const status = computed(() => data.value.presence[agent.value] === 'online' ? '已连接' :
+const status = computed(() => external.value && !mcpOnline.value ? 'MCP 已关闭' : data.value.presence[agent.value] === 'online' ? '已连接' :
   external.value ? '等待连接' : agent.value === builtin ? '离线规则' : '未配对')
 let session = ''
 let closed = false
@@ -69,7 +69,7 @@ async function refresh() {
 onMounted(() => {
   void guard(refresh)
   poll = window.setInterval(async () => {
-    if (!session || busy.value || document.hidden || !data.value.mcp) return
+    if (!session || busy.value || document.hidden || !mcpOnline.value) return
     try { await change('read', { revision: data.value.revision }) }
     catch { feedback.value = '连接中断，请重新打开助手。' }
   }, 2500)
@@ -94,7 +94,7 @@ async function send() {
     feedback.value = '已切换接收方，请确认上下文后发送。'
     return
   }
-  if (remote && !data.value.mcp) throw Error('请设置 CORONA_MCP=1 后重启并重新配对')
+  if (remote && !mcpOnline.value) throw Error('请先在顶部工具栏开启 MCP')
   const state = ctx.value
   const snapshot = read()
   if (!snapshot || state.sceneId !== props.scene) throw Error('存档已切换')
@@ -130,10 +130,11 @@ async function apply() {
       <small>{{ status }}</small><button class="btn" @click="manage = !manage; code = ''">＋ Agent</button>
     </div>
     <section v-if="manage" class="note">
-      <p v-if="!data.mcp">外部助手需要设置 CORONA_MCP=1 并重启编辑器。</p>
+      <p v-if="!mcpOnline">{{ mcpState?.error || '使用外部助手前，请在顶部工具栏开启 MCP。' }}</p>
+      <p v-else>MCP · {{ mcpState?.url || 'stdio' }}</p>
       <p>输入新名称添加 Agent，留空可为当前助手重新配对。旧配对码会失效。新连接可读取该名称下的待办、摘要和近期对话。</p>
       <div class="row"><input v-model="name" placeholder="Agent 名称" maxlength="32" />
-        <button class="btn" :disabled="busy || !session" @click="guard(pair)">获取配对码</button></div>
+        <button class="btn" :disabled="busy || !session || !mcpOnline" @click="guard(pair)">获取配对码</button></div>
       <template v-if="code"><small>仅显示一次，请安全交给对应的 MCP 客户端。</small>
         <input aria-label="配对码" readonly :value="code" @click="($event.target as HTMLInputElement).select()" />
         <p>使用 edit_status 获取 session，再调用 assistant_inbox 收取任务，assistant_reply 回复。</p>

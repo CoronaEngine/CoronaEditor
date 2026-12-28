@@ -384,7 +384,7 @@ export { on } from './reflection'
 export const project = {
   create: (payload: { base_dir: string; dir_stem: string }) =>
     request('project.create', payload),
-  current: () => request('project.current', {}),
+  current: (startup = false) => request('project.current', { startup }),
   recent: (base_dir = 'CoronaProjects') =>
     request('project.recent', { base_dir }),
   open: (path: string) => request('project.open', { path }),

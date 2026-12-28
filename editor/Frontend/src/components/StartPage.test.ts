@@ -60,6 +60,19 @@ beforeEach(() => {
   mocks.recent.mockResolvedValue([])
 })
 
+it('opens the CLI project using the normal editor project flow', async () => {
+  const path = 'D:/Projects/客厅 1'
+  mocks.current.mockResolvedValue({ startupPath: path })
+  mocks.open.mockResolvedValue({ scene: 8, project_path: path })
+  const onOpened = vi.fn()
+  mount({ onOpened })
+  await flush()
+  expect(mocks.current).toHaveBeenCalledWith(true)
+  expect(mocks.open).toHaveBeenCalledWith(path)
+  expect(onOpened).toHaveBeenCalledWith(8, true)
+  localStorage.removeItem('corona.recentProjects')
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
   while (hosts.length) hosts.pop()?.()
