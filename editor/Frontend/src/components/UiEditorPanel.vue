@@ -10,6 +10,7 @@ import UiInspector from './UiInspector.vue'
 import UiPreview from './UiPreview.vue'
 import { createSaveQueue } from '../blueprint/saveQueue'
 import { describeError } from '../ui/errors'
+import { catalog, installUiCatalog } from '../ui-editor/catalog'
 import { createUiHistory } from '../ui-editor/history'
 import {
   createDefaultDocument,
@@ -41,13 +42,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (event: 'dirty', dirty: boolean): void }>()
 
-const WIDGET_TYPES: UiWidgetType[] = ['box', 'text', 'image', 'button']
-const WIDGET_LABELS: Record<UiWidgetType, string> = {
-  box: '面板',
-  text: '文本',
-  image: '图片',
-  button: '按钮',
-}
+const widgetTypes = computed(() => Object.keys(catalog.value.widgets) as UiWidgetType[])
 
 const doc = ref<UiDocument | null>(null)
 const selectedScreenId = ref<string | null>(null)
@@ -166,6 +161,7 @@ async function reload(external = false): Promise<void> {
     if (generation !== loadGeneration) return
     if (external && (dirty.value || saving.value || version !== original ||
         (result.revision && result.revision === version.revision))) return
+    installUiCatalog(result.schema)
     const loaded = result.document ?? createDefaultDocument()
     doc.value = loaded
     version = { session: result.session, revision: result.revision }
@@ -291,8 +287,8 @@ function onInspectorChanged(): void {
 function addScreen(): void {
   const current = doc.value
   if (!current) return
-  if (current.screens.length >= 16) {
-    error.value = '最多 16 个界面'
+  if (current.screens.length >= catalog.value.limits.screens) {
+    error.value = `最多 ${catalog.value.limits.screens} 个界面`
     return
   }
   const screen = createScreen(`界面 ${current.screens.length + 1}`)
@@ -600,13 +596,13 @@ defineExpose({ saveNow, prepareCommit, isSaving: () => saving.value,
             <div class="ui-editor-panel__section-title">控件</div>
             <div class="ui-editor-palette">
               <button
-                v-for="type in WIDGET_TYPES"
+                v-for="type in widgetTypes"
                 :key="type"
                 type="button"
                 class="btn btn--small"
                 :data-action="`add-${type}`"
                 @click="addWidget(type)"
-              >{{ WIDGET_LABELS[type] }}</button>
+              >{{ catalog.widgets[type].defaults.name }}</button>
             </div>
           </section>
 
@@ -640,8 +636,8 @@ defineExpose({ saveNow, prepareCommit, isSaving: () => saving.value,
                 :data-layer-id="widget.id"
                 @click="selectedWidgetId = widget.id"
               >
-                <span class="ui-editor-list__name">{{ widget.name || WIDGET_LABELS[widget.type] }}</span>
-                <span class="ui-editor-list__meta">{{ WIDGET_LABELS[widget.type] }}</span>
+                <span class="ui-editor-list__name">{{ widget.name || catalog.widgets[widget.type].defaults.name }}</span>
+                <span class="ui-editor-list__meta">{{ catalog.widgets[widget.type].defaults.name }}</span>
               </button>
               <p v-if="layerWidgets.length === 0" class="empty">这个界面还没有控件</p>
             </div>

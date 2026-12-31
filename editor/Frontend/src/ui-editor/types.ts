@@ -1,10 +1,7 @@
-export const UI_FORMAT = 'corona.ui/1' as const
+import type { UiCatalog } from './catalog'
 
-export const UI_VISIBLE_WHEN = ['always', 'playing', 'menu', 'finished', 'won', 'lost'] as const
-export type UiVisibleWhen = (typeof UI_VISIBLE_WHEN)[number]
-
-export const UI_ACTIONS = ['none', 'menu.close', 'save', 'load', 'restart', 'quit'] as const
-export type UiAction = (typeof UI_ACTIONS)[number]
+export type UiVisibleWhen = 'always' | 'playing' | 'menu' | 'finished' | 'won' | 'lost'
+export type UiAction = 'none' | 'menu.close' | 'save' | 'load' | 'restart' | 'quit'
 
 export type UiWidgetType = 'box' | 'text' | 'image' | 'button'
 export type UiFontWeight = 400 | 600 | 700
@@ -82,12 +79,13 @@ export interface UiScreen {
 }
 
 export interface UiDocument {
-  format: typeof UI_FORMAT
+  format: 'corona.ui/1'
   resolution: UiResolution
   screens: UiScreen[]
 }
 
 export interface UiLoadResult {
+  schema?: UiCatalog
   session?: string
   revision?: string
   document: UiDocument | null

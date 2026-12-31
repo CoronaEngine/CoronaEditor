@@ -28,6 +28,7 @@ vi.mock('./UiPreview.vue', () => ({
 import ConflictDialog from './ConflictDialog.vue'
 import { provideConflicts } from '../core/conflicts'
 import UiEditorPanel from './UiEditorPanel.vue'
+import { catalog } from '../ui-editor/catalog'
 import { loadUi, saveUi } from '../ui-editor/storage'
 import { createDefaultDocument, createScreen, createWidget } from '../ui-editor/document'
 import type { UiDocument, UiSaveResult } from '../ui-editor/types'
@@ -104,6 +105,32 @@ afterEach(() => {
 })
 
 describe('UiEditorPanel', () => {
+  it('uses live catalog defaults, labels and constraints for the same widget', async () => {
+    const original = catalog.value
+    const schema = structuredClone(original)
+    schema.widgets.text.defaults.name = '动态文本'
+    schema.widgets.text.defaults.rect.w = 420
+    schema.styles.fontSize = { kind: 'number', label: '字号', min: 6, max: 42,
+      step: 1, unit: 'px', css: 'font-size' }
+    loadMock.mockResolvedValueOnce({ ...MISSING_LOAD, schema })
+    try {
+      const { host } = mountPanel()
+      await flush()
+      expect(host.querySelector('[data-action="add-text"]')?.textContent).toBe('动态文本')
+      click(host, '[data-action="add-text"]')
+      await nextTick()
+      type(host, '[data-field="style.fontSize"]', '100')
+      click(host, '[data-action="save"]')
+      await flush()
+      const widget = saveMock.mock.calls[0][0].screens[0].widgets[0]
+      expect(widget.rect.w).toBe(420)
+      expect(widget.style.fontSize).toBe(42)
+      expect(schema.widgets.text.defaults.rect.x).toBe(0)
+    } finally {
+      catalog.value = original
+    }
+  })
+
   it('refreshes clean documents and preserves edits made while the external read is pending', async () => {
     const { instance, host } = mountPanel()
     await flush()

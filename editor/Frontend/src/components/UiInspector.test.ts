@@ -2,9 +2,8 @@ import { createApp, type App } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import UiInspector from './UiInspector.vue'
 import { createDefaultDocument, createWidget } from '../ui-editor/document'
+import { catalog } from '../ui-editor/catalog'
 import {
-  UI_ACTIONS,
-  UI_VISIBLE_WHEN,
   type UiButtonWidget,
   type UiImageWidget,
   type UiTextWidget,
@@ -146,7 +145,7 @@ describe('UiInspector', () => {
     const button = createWidget('button') as UiButtonWidget
     const { host } = mountInspector(button)
     const select = field(host, 'action')
-    for (const action of UI_ACTIONS) {
+    for (const action of Object.keys(catalog.value.actions)) {
       change(select, action)
       expect(button.action).toBe(action)
     }
@@ -155,7 +154,7 @@ describe('UiInspector', () => {
   it('edits screen settings and resolution, and emits delete-screen', () => {
     const { host, document, screen, deleteScreen } = mountInspector(null)
     const visibleWhen = field(host, 'visibleWhen')
-    for (const condition of UI_VISIBLE_WHEN) {
+    for (const condition of Object.keys(catalog.value.visibleWhen)) {
       change(visibleWhen, condition)
       expect(screen.visibleWhen).toBe(condition)
     }

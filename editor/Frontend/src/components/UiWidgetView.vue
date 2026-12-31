@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { catalog } from '../ui-editor/catalog'
 import type { UiWidget } from '../ui-editor/types'
 
 const props = defineProps<{
@@ -29,26 +30,14 @@ const rootStyle = computed<Record<string, string>>(() => {
     width: px(rect.w * zoom),
     height: px(rect.h * zoom),
   }
-  if (widget.type === 'box') {
-    style.background = widget.style.background
-    style.border = `${widget.style.borderWidth * zoom}px solid ${widget.style.borderColor}`
-    style.borderRadius = px(widget.style.borderRadius * zoom)
-    style.opacity = String(widget.style.opacity)
-  } else if (widget.type === 'text') {
-    style.color = widget.style.color
-    style.fontSize = px(widget.style.fontSize * zoom)
-    style.fontWeight = String(widget.style.fontWeight)
-    style.textAlign = widget.style.textAlign
-  } else if (widget.type === 'image') {
-    style.opacity = String(widget.style.opacity)
-  } else {
-    style.background = widget.style.background
-    style.color = widget.style.color
-    style.fontSize = px(widget.style.fontSize * zoom)
-    style.fontWeight = String(widget.style.fontWeight)
-    style.borderRadius = px(widget.style.borderRadius * zoom)
-    style.padding = `0 ${px(12 * zoom)}`
+  for (const [key, value] of Object.entries(widget.style)) {
+    const spec = catalog.value.styles[key]
+    if (key === 'fit') continue // object-fit applies to the image inside the widget
+    const property = spec.css.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
+    style[property] = spec.unit === 'px' ? px(Number(value) * zoom) : String(value)
   }
+  if (widget.type === 'box') style.borderStyle = 'solid'
+  if (widget.type === 'button') style.padding = `0 ${px(12 * zoom)}`
   return style
 })
 </script>

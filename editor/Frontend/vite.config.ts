@@ -6,7 +6,7 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   base: './',
   plugins: [vue()],
-  define: { __BLUEPRINT_CATALOG__: pythonCatalog('blueprint') },
+  define: { __BLUEPRINT_CATALOG__: pythonCatalog('blueprint'), __UI_CATALOG__: pythonCatalog('ui') },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
