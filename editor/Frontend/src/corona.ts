@@ -346,37 +346,68 @@ export const corona = {
   },
 }
 
-/** Polls until the model leaves queued/loading. The engine ticks in the host loop. */
+export type ImportOptions = {
+  signal?: AbortSignal
+  onProgress?: (stage: AssetState | 'creating') => void
+}
+
+/** Loading has no wall-clock deadline. The host loop advances the resource state. */
 export async function waitForModel(
-  scene: number,
-  model: number,
-  timeoutMs = 30_000,
+  scene: number, model: number, { signal, onProgress }: ImportOptions = {},
 ): Promise<AssetState> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const state = await corona.modelState(scene, model)
-    if (state === 'ready' || state === 'failed') return state
-    if (Date.now() > deadline) throw new Error(`model ${model} did not settle in time`)
-    await new Promise((resolve) => setTimeout(resolve, 16))
-  }
+  signal?.throwIfAborted()
+  return new Promise<AssetState>((resolve, reject) => {
+    let previous: AssetState | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal!.reason)
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    async function poll() {
+      try {
+        const state = await corona.modelState(scene, model)
+        signal?.throwIfAborted()
+        if (state !== previous) onProgress?.(state)
+        signal?.throwIfAborted()
+        if (state === 'ready' || state === 'failed') {
+          signal?.removeEventListener('abort', abort)
+          resolve(state)
+          return
+        }
+        if (state !== 'queued' && state !== 'loading') throw new Error('模型状态无效')
+        previous = state
+        timer = setTimeout(poll, 16)
+      } catch (error) {
+        signal?.removeEventListener('abort', abort)
+        reject(error)
+      }
+    }
+    void poll()
+  })
 }
 
 /** Shared import path: import, wait for readiness, create the actor, release the temporary handle. */
 export async function importModelAndCreateActor(
   scene: number,
   path: string,
+  options: ImportOptions = {},
 ): Promise<number> {
+  options.signal?.throwIfAborted()
   return recordEdit.withResource({ documentId: scene, kind: 'assets' }, async lease => {
+    options.signal?.throwIfAborted()
     const model = await corona.importModel(scene, path, lease)
     try {
-      const state = await waitForModel(scene, model)
+      const state = await waitForModel(scene, model, options)
+      options.signal?.throwIfAborted()
       if (state !== 'ready') throw new Error('模型导入失败：' + state)
       const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'model'
+      options.onProgress?.('creating')
       return await corona.createActor(scene, actorDescWithBody({ name, geometry: { model_id: model } }), lease)
     } finally {
       await corona.releaseModel(scene, model, lease)
     }
-  })
+  }, options.signal)
 }
 
 export { on } from './reflection'

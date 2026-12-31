@@ -46,3 +46,38 @@ it('waits for runtime startup and never replays a write on reconnect', async () 
     vi.useRealTimers()
   }
 })
+
+it('keeps slow responses, cancels only the requested id, and settles on page close', async () => {
+  vi.useFakeTimers()
+  try {
+    const ws = { send: vi.fn(), close: vi.fn(), readyState: 1 } as unknown as WebSocket
+    const client = new RpcClient(() => '12345:secret', () => ws)
+    const slow = client.call('project.import', {})
+    ws.onopen!({} as Event)
+    vi.advanceTimersByTime(910_000)
+    ws.onmessage!({ data: '{"jsonrpc":"2.0","id":1,"result":42}' } as MessageEvent)
+    await expect(slow).resolves.toBe(42)
+    const controller = new AbortController()
+    const cancelled = client.call('project.current', {}, controller.signal)
+    const pending = client.call('project.current', {})
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    expect(ws.send).toHaveBeenLastCalledWith(JSON.stringify({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id: 2 } }))
+    ws.onmessage!({ data: '{"jsonrpc":"2.0","id":2,"result":1}' } as MessageEvent)
+    client.close()
+    await expect(pending).rejects.toThrow(/closed/)
+    expect(ws.close).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
+
+it('stops startup retries when the last request is cancelled', async () => {
+  vi.useFakeTimers()
+  try {
+    const client = new RpcClient(() => '')
+    const controller = new AbortController()
+    const call = client.call('project.current', {}, controller.signal)
+    controller.abort()
+    await expect(call).rejects.toMatchObject({ name: 'AbortError' })
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { vi.useRealTimers() }
+})

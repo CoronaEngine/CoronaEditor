@@ -120,7 +120,8 @@ export function openJournal(scene: number | null, archive = true) {
   // Repeated create clicks are distinct commands. Queue local collection
   // writes, but never auto-retry a conflict against another client.
   const collections = new Map<string, Promise<void>>()
-  async function withResource<T>(target: Edit['target'], apply: (lease: EditLease) => Promise<T>) {
+  async function withResource<T>(target: Edit['target'], apply: (lease: EditLease) => Promise<T>, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const key = target.kind
     if ((key !== 'assets' && key !== 'camera') || target.objectId !== undefined) {
       return execute(target, apply)
@@ -129,13 +130,26 @@ export function openJournal(scene: number | null, archive = true) {
     let release!: () => void
     const done = new Promise<void>(resolve => { release = resolve })
     collections.set(key, done)
-    try {
-      if (previous) await previous
-      return await execute(target, apply)
-    } finally {
+    const finish = () => {
       release()
       if (collections.get(key) === done) collections.delete(key)
     }
+    if (previous && signal) {
+      // Reject immediately, but keep our place until earlier writes have finished.
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { reject(signal.reason) }
+        signal.addEventListener('abort', abort, { once: true })
+        previous.then(() => {
+          signal.removeEventListener('abort', abort)
+          if (signal.aborted) finish()
+          resolve()
+        })
+      })
+    } else if (previous) await previous
+    try {
+      signal?.throwIfAborted()
+      return await execute(target, apply)
+    } finally { finish() }
   }
   async function execute<T>(target: Edit['target'], apply: (lease: EditLease) => Promise<T>) {
     const lease = await reserve(target)

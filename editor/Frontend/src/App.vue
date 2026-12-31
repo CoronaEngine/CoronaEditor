@@ -18,6 +18,7 @@ import { bindJournal, mcpChanging, mcpOnline, mcpState, recordEdit } from './cor
 import { watchUpdates, type Surface, type Update } from './core/collaboration'
 import { commitDocuments, type PreparedDocument } from './core/documentCommit'
 import { createSceneHistory } from './core/sceneHistory'
+import { useModelImport } from './useModelImport'
 import AssetPanel from './components/AssetPanel.vue'
 import AnimationPanel from './components/AnimationPanel.vue'
 import AudioPanel from './components/AudioPanel.vue'
@@ -28,7 +29,7 @@ import ProjectBar from './components/ProjectBar.vue'
 import PropertiesPanel from './components/PropertiesPanel.vue'
 import StartPage from './components/StartPage.vue'
 import UiEditorPanel from './components/UiEditorPanel.vue'
-import { bridgeAvailable, corona, importModelAndCreateActor, on, pickPath, play, type ActorSummary, type PlayState, project } from './corona'
+import { bridgeAvailable, corona, on, pickPath, play, type ActorSummary, type PlayState, project } from './corona'
 import { resumeTarget } from './ui/resume'
 import { describeError } from './ui/errors'
 import { createDebouncedRefresh } from './ui/invalidation'
@@ -260,6 +261,9 @@ let autoSaveBusy = false
 const AUTOSAVE_IDLE_MS = 4000
 const AUTOSAVE_TICK_MS = 2000
 const importingActor = ref(false)
+const { run: importActor, status: importStatus, cancel: cancelImport, cancellable: canCancelImport } =
+  useModelImport(() => sceneId.value)
+watch(projectEpoch, cancelImport, { flush: 'sync' })
 const menuOpen = ref(false)
 const teaching = ref(false)
 const drawer = ref<'chat' | 'package' | null>(null)
@@ -966,15 +970,15 @@ function focusActor(id: number) {
 /** 层级栏的导入入口：选一个模型文件，等它就绪后创建 actor 并选中。 */
 async function importActorFile(): Promise<void> {
   if (sceneId.value === null || importingActor.value) return
+  const scene = sceneId.value
+  const epoch = projectEpoch.value
   const chosen = await pickPath('选择模型并创建 Actor', '*.fbx,*.glb,*.gltf,*.obj', false)
-  if (!chosen) return
+  if (!chosen || importingActor.value || scene !== sceneId.value || epoch !== projectEpoch.value) return
   importingActor.value = true
   try {
     error.value = null
-    const scene = sceneId.value
-    if (scene === null) return
-    const id = await importModelAndCreateActor(scene, chosen)
-    if (sceneId.value !== scene) return
+    const id = await importActor(scene, chosen)
+    if (id === null || sceneId.value !== scene || epoch !== projectEpoch.value) return
     await refreshActors()
     if (sceneId.value !== scene) return
     selectedActor.value = id
@@ -1418,7 +1422,10 @@ onBeforeUnmount(() => {
               <button class="btn" @click="confirmActorDelete = false">取消</button>
               <button class="btn" @click="deleteActor">确认删除</button>
             </div>
-            <p v-if="importingActor" class="hint dock__hint">导入中…</p>
+            <p v-if="importingActor" class="hint dock__hint" role="status">
+              {{ importStatus || '正在刷新…' }}
+              <button v-if="canCancelImport" class="btn" @click="cancelImport">取消</button>
+            </p>
             <div class="dock__list">
               <div
                 v-for="actor in actors"
