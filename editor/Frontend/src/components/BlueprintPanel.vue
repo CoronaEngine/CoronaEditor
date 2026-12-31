@@ -33,6 +33,7 @@ const emit = defineEmits<{ (event: 'dirty', dirty: boolean): void }>()
 
 const resolveConflict = useConflictResolver()
 const store = new BlueprintStore()
+const startType = ref('')
 const needsMerge = ref(false)
 const merging = ref(false)
 const saves = createSaveQueue()
@@ -122,7 +123,7 @@ const palette = computed(() => {
         definition.category === category &&
         (query.length === 0 ||
           definition.label.toLowerCase().includes(query) ||
-          definition.type.includes(query) ||
+          definition.type.toLowerCase().includes(query) ||
           (definition.tooltip ?? '').toLowerCase().includes(query)),
     ),
   })).filter((group) => group.nodes.length > 0)
@@ -482,6 +483,11 @@ async function reload(preferredId?: string): Promise<void> {
     return
   }
   try {
+    if (!startType.value) {
+      startType.value = await store.loadCatalog()
+      error.value = null
+    }
+    if (props.scene !== scene) return
     documents.value = await store.list(scene)
     // 场景已经切走：这份列表属于上一个场景，落地会盖掉新场景的结果。
     if (props.scene !== scene) return
@@ -515,7 +521,7 @@ async function createNew(): Promise<void> {
     const document = makeDocument(scene, documents.value)
     // 蓝图没有事件节点就无法编译（保存会被 Python 侧拒绝）；新蓝图先放一个
     // 「当游戏开始」，用户可以直接接动作，也能立刻保存成功。
-    const start = createNode('on_start', { x: 80, y: 120 })
+    const start = createNode(startType.value, { x: 80, y: 120 })
     if (start) document.graph.nodes.push(start)
     const record = recordEdit
     await store.save(scene, document.id, {
@@ -825,7 +831,7 @@ watch(
       <div class="dock__head">
         <span>蓝图</span>
         <span class="dock__actions">
-          <button class="icon-btn" data-action="new-blueprint" title="新建蓝图" :disabled="scene === null" @click="createNew">＋</button>
+          <button class="icon-btn" data-action="new-blueprint" title="新建蓝图" :disabled="scene === null || !startType" @click="createNew">＋</button>
         </span>
       </div>
       <div class="bp__docs">
@@ -848,6 +854,7 @@ watch(
       <div class="bp__palette">
         <div class="bp__palette-title">节点库</div>
         <input v-model="paletteQuery" class="input bp__search" placeholder="搜索节点" />
+        <button v-if="!startType && error" class="btn" @click="reload()">重试加载节点库</button>
         <div v-for="group in palette" :key="group.category" class="palette-group">
           <p class="palette-title" :style="{ color: group.colour }">{{ group.label }}</p>
           <button
@@ -884,7 +891,7 @@ watch(
           <button class="btn" @click="canvas?.resetView()">整理视图</button>
           <button class="btn" data-action="compile" @click="compilePreview">编译预览</button>
           <button class="btn" @click="exportJson">导出</button>
-          <button class="btn" @click="importInput?.click()">导入</button>
+          <button class="btn" :disabled="!startType" @click="importInput?.click()">导入</button>
           <span class="hint bp__state">
             {{ saving ? '保存中…' : dirty ? '未保存' : savedAt ? `已保存 ${timeLabel(savedAt)}` : '' }}
           </span>

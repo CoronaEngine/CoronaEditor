@@ -6,6 +6,7 @@
 import { hasEditorRpc } from '../editorRpc'
 import { request as hostRequest } from '../corona'
 import { sanitizeDocument, sanitizeSummary } from './documents'
+import { installCatalog } from './nodes/definitions'
 import { createId } from './ids'
 import type {
   BlueprintDocument,
@@ -87,6 +88,12 @@ export class BlueprintStore {
     this.storage = options.storage === undefined ? safeLocalStorage() : options.storage
     this.transport = this.request ? 'signal' : this.storage ? 'local' : 'memory'
     this.backend = this.transport
+  }
+
+  async loadCatalog(): Promise<string> {
+    return installCatalog(this.request
+      ? await this.request('blueprint.catalog', {})
+      : __BLUEPRINT_CATALOG__)
   }
 
   /**

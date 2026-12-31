@@ -70,6 +70,7 @@ function click(element: Element): void {
 function hostRequest(overrides: Record<string, (payload: unknown) => unknown> = {}) {
   return async (name: string, payload?: unknown) => {
     if (overrides[name]) return overrides[name](payload)
+    if (name === 'blueprint.catalog') return __BLUEPRINT_CATALOG__
     if (name === 'project.current') return { scene: 1 }
     if (name === 'blueprint.list') return { scene_id: 's1', documents: [DOC_A, DOC_B] }
     if (name === 'blueprint.get') {
@@ -112,6 +113,17 @@ afterEach(() => {
 })
 
 describe('BlueprintPanel', () => {
+  it('blocks document reads on catalog failure and retries before opening a graph', async () => {
+    requestMock.mockImplementationOnce(async () => { throw new Error('catalog offline') })
+    await mountPanel()
+    expect(requestMock.mock.calls.map(([name]) => name)).toEqual(['blueprint.catalog'])
+    expect((host.querySelector('[data-action="new-blueprint"]') as HTMLButtonElement).disabled).toBe(true)
+    click(button(host, '重试加载节点库'))
+    await flush()
+    expect(requestMock).toHaveBeenCalledWith('blueprint.get', { scene: 1, id: DOC_A.id })
+    expect(host.textContent).toContain('读取 Actor.visible')
+  })
+
   it('loads the project documents and the first one', async () => {
     await mountPanel()
     expect((host.querySelector('.bp__name') as HTMLInputElement).value).toBe('A')

@@ -1,3 +1,4 @@
+import { pythonCatalog } from './pythonCatalog'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -5,6 +6,7 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   base: './',
   plugins: [vue()],
+  define: { __BLUEPRINT_CATALOG__: pythonCatalog('blueprint') },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

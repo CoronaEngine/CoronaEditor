@@ -9,8 +9,8 @@ import {
 } from './definitions'
 
 describe('node definitions', () => {
-  it('defines 53 nodes with unique types', () => {
-    expect(NODE_DEFINITIONS).toHaveLength(53)
+  it('loads Python and reflected nodes with unique types', () => {
+    expect(new Set(NODE_DEFINITIONS.map(node => node.source))).toEqual(new Set(['python', 'engine']))
     expect(new Set(nodeTypes()).size).toBe(NODE_DEFINITIONS.length)
   })
 
@@ -48,7 +48,7 @@ describe('node definitions', () => {
     const execNodes = NODE_DEFINITIONS.filter(
       (definition) => definition.category === 'actions' || definition.category === 'control',
     )
-    expect(execNodes.length).toBe(25)
+    expect(execNodes.length).toBeGreaterThan(0)
     for (const node of execNodes) {
       if (node.type === 'branch' || node.type === 'repeat' || node.type === 'while') {
         expect(node.inputs.some((port) => port.type === 'exec'), node.type).toBe(true)

@@ -41,23 +41,6 @@ export function isBlueprintCategory(value: string): value is BlueprintCategory {
   return (CATEGORY_ORDER as string[]).includes(value)
 }
 
-/** 键盘按键下拉：显示文本 → 引擎使用的键名。 */
-export const KEY_OPTIONS: { value: string; label: string }[] = [
-  { value: 'Space', label: '空格' },
-  { value: 'Enter', label: '回车' },
-  { value: 'Escape', label: 'Esc' },
-  { value: 'KeyW', label: 'W' },
-  { value: 'KeyA', label: 'A' },
-  { value: 'KeyS', label: 'S' },
-  { value: 'KeyD', label: 'D' },
-  { value: 'ArrowUp', label: '上' },
-  { value: 'ArrowDown', label: '下' },
-  { value: 'ArrowLeft', label: '左' },
-  { value: 'ArrowRight', label: '右' },
-  { value: 'KeyJ', label: 'J' },
-  { value: 'KeyK', label: 'K' },
-]
-
 /** 端口类型 → 数据线颜色；执行线单独处理。 */
 export const PORT_COLOURS = {
   exec: '#e5e7eb',

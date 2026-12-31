@@ -12,6 +12,7 @@
  */
 import reflectionSchema from './reflection.fixture.json'
 import type { BlueprintGraph } from '../blueprint/types'
+import { installCatalog } from '../blueprint/nodes/definitions'
 import { createNode } from '../blueprint/nodes/graph'
 import type { SceneEnvironment } from '../corona'
 
@@ -169,11 +170,12 @@ function cameraInfo(item: MockCamera): Record<string, unknown> {
   }
 }
 
-/** 蓝图示例：事件 → 设置位置 → 打印日志，用真实节点定义生成，保证结构检查通过。 */
+/** 蓝图示例：事件 → 等待 → 打印日志，用真实节点定义生成，保证结构检查通过。 */
 function seedBlueprints(): void {
+  installCatalog(__BLUEPRINT_CATALOG__)
   const nodes = [
     createNode('on_start', { x: 80, y: 120 }, 'mock-n1'),
-    createNode('set_position', { x: 380, y: 96 }, 'mock-n2'),
+    createNode('wait', { x: 380, y: 96 }, 'mock-n2'),
     createNode('log', { x: 380, y: 250 }, 'mock-n3'),
   ]
   const graph: BlueprintGraph = {
@@ -424,6 +426,9 @@ function mockRequest(name: string, raw: unknown) {
     case 'project.close':
       projectName = ''
       data = {}
+      break
+    case 'blueprint.catalog':
+      data = __BLUEPRINT_CATALOG__
       break
     case 'blueprint.list':
       data = {

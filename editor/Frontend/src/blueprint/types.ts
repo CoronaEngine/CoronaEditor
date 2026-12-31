@@ -37,6 +37,8 @@ export interface NodeFieldDef {
 }
 
 export interface NodeDefinition {
+  source: 'python' | 'engine'
+  member?: string
   type: string
   label: string
   category: string

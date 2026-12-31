@@ -164,10 +164,21 @@ export function sanitizeGraph(raw: unknown): BlueprintGraph | null {
   return { version, nodes, edges }
 }
 
+// A missing SDK member or changed signature must never turn a saved graph
+// into a partially deleted graph on the next autosave.
+function readGraph(raw: unknown): BlueprintGraph | null {
+  const graph = sanitizeGraph(raw)
+  if (graph && isRecord(raw) && Array.isArray(raw.nodes) && Array.isArray(raw.edges) &&
+      (graph.nodes.length !== raw.nodes.length || graph.edges.length !== raw.edges.length)) {
+    throw new Error('蓝图包含不可用的节点或连线，请检查引擎接口和节点库版本')
+  }
+  return graph
+}
+
 /** 导入文件：接受导出的 `{ graph }` 或裸节点图。 */
 export function normalizeImportedGraph(raw: unknown): BlueprintGraph | null {
   if (!isRecord(raw)) return null
-  return sanitizeGraph(isRecord(raw.graph) ? raw.graph : raw)
+  return readGraph(isRecord(raw.graph) ? raw.graph : raw)
 }
 
 /** 校验一条外部数据是不是蓝图文档；脏数据返回 null，由调用方丢弃。 */
@@ -178,7 +189,7 @@ export function sanitizeDocument(raw: unknown): BlueprintDocument | null {
   if (typeof name !== 'string' || name.length === 0) return null
   if (typeof scene !== 'number' || !Number.isInteger(scene) || scene < 0) return null
   if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null
-  const graph = sanitizeGraph(raw.graph)
+  const graph = readGraph(raw.graph)
   if (!graph) return null
   return { id, name, scene, updated_at: updatedAt, variables: sanitizeVariables(raw.variables), graph }
 }

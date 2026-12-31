@@ -1,3 +1,4 @@
+import { pythonCatalog } from './pythonCatalog'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 
@@ -5,7 +6,9 @@ import { defineConfig } from 'vitest/config'
 // 组件引用的 Vue Flow 样式与类型也不至于缺 DOM。
 export default defineConfig({
   plugins: [vue()],
+  define: { __BLUEPRINT_CATALOG__: pythonCatalog('test') },
   test: {
+    setupFiles: ['./src/blueprint/setupTests.ts'],
     environment: 'happy-dom',
     include: ['src/**/*.test.ts'],
   },

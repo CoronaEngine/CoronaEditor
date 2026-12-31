@@ -209,3 +209,9 @@ describe('reserved variable names', () => {
     expect(isVariableName('score')).toBe(true)
   })
 })
+
+it('refuses to open or import a graph that would lose an unavailable SDK node', () => {
+  const value = graph([node('a'), node('b', 'sdk.Actor.removed')])
+  expect(() => sanitizeDocument(documentWith(value))).toThrow('不可用')
+  expect(() => normalizeImportedGraph(value)).toThrow('不可用')
+})
