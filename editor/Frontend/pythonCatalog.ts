@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 export function pythonCatalog(kind: 'ui' | 'blueprint' | 'test') {
   const script = fileURLToPath(new URL(kind === 'test'
     ? '../../../tests/embedded_python/blueprint_sdk.py'
-    : `../../../embedded_python/${kind}_catalog.py`, import.meta.url))
+    : `../../../plugins/python/scripts/${kind}_catalog.py`, import.meta.url))
   if (!existsSync(script)) return 'null'
   return execFileSync(process.env.PYTHON || 'python', ['-X', 'utf8', script], { encoding: 'utf8' })
 }

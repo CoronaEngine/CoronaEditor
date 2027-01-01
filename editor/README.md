@@ -4,7 +4,7 @@
 这样编辑器的开发者改不到引擎内核、渲染器或 SDK。
 
 > **旧前端已整体删除**（Vue 页面、JS、构建配置），正在按新约定重建。
-> Python 运行时源码在引擎仓库 `CoronaEngine/embedded_python/`，不在这里。
+> Python 运行时源码在引擎仓库 `CoronaEngine/plugins/python/scripts/`，不在这里。
 
 ## 新前端的契约
 
@@ -20,7 +20,7 @@
 |---|---|
 | `Frontend` | 新前端：页面、状态层、`coronaNative` 封装 |
 
-旧前端的配置、边界文档和插件模板已随旧前端一起删除；运行时实现位于引擎仓库 `embedded_python/`。
+旧前端的配置、边界文档和插件模板已随旧前端一起删除；运行时实现位于引擎仓库 `plugins/python/scripts/`。
 
 ## 入口文档
 
