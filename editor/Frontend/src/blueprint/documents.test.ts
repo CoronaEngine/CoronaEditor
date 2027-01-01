@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   createDocument,
@@ -214,4 +215,13 @@ it('refuses to open or import a graph that would lose an unavailable SDK node', 
   const value = graph([node('a'), node('b', 'sdk.Actor.removed')])
   expect(() => sanitizeDocument(documentWith(value))).toThrow('不可用')
   expect(() => normalizeImportedGraph(value)).toThrow('不可用')
+})
+
+describe('WolfDemo editor round trip', () => {
+  it.each(['bp-demo-000001', 'bp-demo-000002'])('preserves all fields and edges of %s', (id) => {
+    const path = `../../../tests/fixtures/wolf_demo/blueprints/${id}.json`
+    const raw = JSON.parse(readFileSync(path, 'utf8'))
+    expect(normalizeImportedGraph(raw)).toEqual(raw.graph)
+    expect(sanitizeVariables(raw.variables)).toEqual(raw.variables)
+  })
 })

@@ -37,7 +37,11 @@ describe('node definitions', () => {
 
   it('makes event nodes execute-entry points', () => {
     const events = NODE_DEFINITIONS.filter((definition) => definition.category === 'events')
-    expect(events).toHaveLength(12)
+    expect(events.map((event) => event.type)).toEqual(expect.arrayContaining([
+      'on_start', 'on_tick', 'on_control', 'on_key_down', 'on_key_up', 'on_interact',
+      'on_mouse_down', 'on_mouse_up', 'on_message', 'on_asset_ready', 'on_animation_end',
+      'on_trigger_enter', 'on_trigger_exit',
+    ]))
     for (const event of events) {
       expect(event.inputs.some((port) => port.type === 'exec'), event.type).toBe(false)
       expect(event.outputs.some((port) => port.type === 'exec'), event.type).toBe(true)
