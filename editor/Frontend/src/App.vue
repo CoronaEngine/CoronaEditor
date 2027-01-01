@@ -213,6 +213,7 @@ watch([projectOpen, sceneId, projectEpoch], ([open, scene]) => {
 }, { flush: 'sync' })
 const playing = ref(false)
 const playBusy = ref(false)
+let pendingPlayStart: { sceneClosed: boolean } | null = null
 const playPhase = ref('idle')
 let projectOpenBeforePlay = false
 let playPollBusy = false
@@ -1072,11 +1073,15 @@ async function startPlay(): Promise<void> {
       return
     }
     playEpoch += 1
+    // Play destroys the editing scene before the RPC reply can reach this page.
+    pendingPlayStart = { sceneClosed: false }
     const state = await play.start()
     applyPlayState(state)
   } catch (reason) {
     onStatus({ tone: 'error', text: describeError(reason) })
   } finally {
+    if (pendingPlayStart?.sceneClosed && !playing.value) onProjectClosed()
+    pendingPlayStart = null
     playBusy.value = false
   }
 }
@@ -1204,6 +1209,10 @@ watch([sceneId, projectEpoch, playing], ([scene, , active], _, cleanup) => {
   const stopSceneEvents = on('scene.changed', change => {
     if (playing.value || sceneId.value === null || change && change.scene !== sceneId.value) return
     if (change?.closed) {
+      if (pendingPlayStart) {
+        pendingPlayStart.sceneClosed = true
+        return
+      }
       onProjectClosed()
       onStatus({ tone: 'info', text: '当前场景已在引擎端关闭' })
       return

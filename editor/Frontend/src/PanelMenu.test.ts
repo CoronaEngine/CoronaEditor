@@ -2,6 +2,7 @@ import { createApp, h, nextTick } from 'vue'
 import { expect, it, vi } from 'vitest'
 import './dev/mockNative'
 import App from './App.vue'
+import * as events from './reflection'
 import { corona, play, project, type SceneEnvironment } from './corona'
 
 vi.mock('./components/NodeCanvas.vue', () => ({
@@ -367,5 +368,34 @@ it('previews a lesson change, detects edits during review, and undoes the approv
     app.unmount()
     host.remove()
     sessionStorage.removeItem('corona.mode')
+  }
+})
+
+it('keeps Stop available if the editor scene closes before Play replies', async () => {
+  vi.useFakeTimers()
+  const host = document.createElement('div')
+  const app = createApp(App)
+  const subscription = vi.spyOn(events, 'on')
+  vi.spyOn(project, 'current').mockResolvedValue({ scene: 1, name: 'Test' })
+  vi.spyOn(project, 'save').mockResolvedValue({})
+  vi.spyOn(play, 'state').mockResolvedValue({ active: false })
+  const start = vi.spyOn(play, 'start').mockImplementation(async () => {
+    for (const [, notify] of subscription.mock.calls) {
+      notify({ scene: 1, reset: true, closed: true, fields: [] })
+    }
+    return { active: true, state: 'starting' }
+  })
+  try {
+    app.mount(host)
+    host.querySelector('button')!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    host.querySelector<HTMLButtonElement>('[data-action="play-start"]')!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(start).toHaveBeenCalledOnce()
+    expect(host.querySelector<HTMLButtonElement>('[data-action="play-stop"]')?.disabled).toBe(false)
+  } finally {
+    app.unmount()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
   }
 })
