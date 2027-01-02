@@ -1,7 +1,8 @@
-import type { ActorCommand, DocumentCommand } from './agentTasks'
+import type { ActorCommand, DocumentCommand, AgentTask } from './agentTasks'
 import type { EditorContext } from './context'
 import type { RecordedEdit } from './operations'
 
+export const modelAgent = 'Corona.AI'
 export const builtin = '教学助手'
 export interface Message {
   id: string
@@ -9,8 +10,17 @@ export interface Message {
   text: string
   role: 'user' | 'assistant'
   time: number
-  status?: 'pending' | 'cancelled' | 'done'
+  status?: 'pending' | 'cancelled' | 'done' | 'failed'
   replyTo?: string
+}
+export interface ModelConfig {
+  model: string
+  host: string
+  endpoint: string
+  keySource: 'none' | 'env' | 'saved' | 'session'
+  persistentKey: boolean
+  saved: boolean
+  error?: string
 }
 export interface Conversation {
   revision: number
@@ -19,6 +29,9 @@ export interface Conversation {
   presence: Record<string, 'online' | 'waiting'>
   messages: Message[]
   summary: Record<string, { through: string; text: string }>
+  modelConfig?: ModelConfig
+  running?: { id: string; tool: 'selection' | 'history' | 'lesson' | null } | null
+  suggestion?: { message: string; task: AgentTask } | null
   key?: string
 }
 
@@ -92,5 +105,5 @@ export function assist(text: string, ctx: EditorContext, hint: string, fault: st
   if (/打包|导出/.test(text)) return { answer: '打开顶部「打包」，选择游戏或资产。游戏需要先安装 Player Runtime。操作日志可单独导出。' }
   if (/任务|教学|下一步|提示|怎么做/.test(text)) return { answer: hint }
   return { answer: (actor ? '当前选中「' + actor.name + '」。' : '') +
-    '离线助手支持「下一步」「谁修改了」「诊断错误」「位置 X=1」「隐藏」「改名 新名称」「修改文本 开始」。如需自由对话，请配对 MCP Agent。' }
+    '离线助手支持「下一步」「谁修改了」「诊断错误」「位置 X=1」「隐藏」「改名 新名称」「修改文本 开始」。如需自由对话，请选择 Corona.AI 或配对 MCP Agent。' }
 }
