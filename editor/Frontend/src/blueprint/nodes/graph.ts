@@ -114,6 +114,12 @@ export function canConnect(
     return { ok: true }
   }
 
+  if (to.objectType && to.objectType !== from.objectType) {
+    return { ok: false, reason: `需要 ${to.objectType} 类型的插件对象` }
+  }
+  if (from.objectType && to.type !== 'any') {
+    return { ok: false, reason: `${from.objectType} 不能接到${portLabel(to.type)}` }
+  }
   if (from.type === 'any' || to.type === 'any' || from.type === to.type) return { ok: true }
   return { ok: false, reason: `${portLabel(from.type)}不能接到${portLabel(to.type)}` }
 }

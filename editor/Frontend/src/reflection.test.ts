@@ -3,6 +3,26 @@ import { followScene, on, ReflectionClient, type RemoteObject } from './reflecti
 import { BindingClient, Bindings } from './reflectionClient'
 import fixture from './dev/reflection.fixture.json'
 
+it('passes live object arguments only to their own reflection session', async () => {
+  const schema = structuredClone(fixture)
+  Object.assign(schema.functions, {
+    alias: { parameters: [{ name: 'source', type: 'Actor', required: true }], returnType: 'Actor' },
+  })
+  const ref = { $ref: '1', $type: 'Actor' }
+  const send = vi.fn().mockResolvedValue(ref)
+  const api = new Bindings(schema, send)
+  const original = api.object('Actor', ref)
+  const alias = await api.functions.alias<RemoteObject>({ args: [original] })
+  expect(send).toHaveBeenCalledWith('invoke', expect.objectContaining({ args: [ref] }))
+  expect(alias.type).toBe('Actor')
+  await expect(api.functions.alias({ args: [api.object('Scene', ref)] })).rejects.toThrow(/Actor/)
+  const foreign = new Bindings(schema, send).object('Actor', ref)
+  await expect(api.functions.alias({ kwargs: { source: foreign } })).rejects.toThrow(/session/)
+  await original.release()
+  await expect(api.functions.alias({ args: [original] })).rejects.toThrow(/reference/)
+  expect(send).toHaveBeenCalledTimes(2)
+})
+
 it('binds new names from metadata once per document and discards stale references', async () => {
   const schema = structuredClone(fixture)
   Object.assign(schema.types.Actor.methods, { rename: {

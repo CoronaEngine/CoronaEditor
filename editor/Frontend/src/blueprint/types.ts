@@ -16,6 +16,7 @@ export interface NodePortDef {
   id: string
   label: string
   type: PortType
+  objectType?: string
   /** 数据输入未连线时使用的字面量。 */
   default?: string | number
 }

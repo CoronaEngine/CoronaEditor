@@ -10,6 +10,7 @@ import {
   toCanvas,
 } from './graph'
 import type { BlueprintEdge, BlueprintGraph, BlueprintNode } from '../types'
+import { nodePort } from './definitions'
 
 function makeNode(type: string, id: string, x = 0, y = 0): BlueprintNode {
   const node = createNode(type, { x, y }, id)
@@ -59,6 +60,26 @@ describe('canConnect', () => {
   it('allows matching data types and any', () => {
     expect(canConnect(graph, { nodeId: 'c', portId: 'value' }, { nodeId: 'b', portId: 'TEXT' }).ok).toBe(true)
     expect(canConnect(graph, { nodeId: 'd', portId: 'value' }, { nodeId: 'b', portId: 'TEXT' }).ok).toBe(true)
+  })
+
+  it('checks plugin object identity before accepting generic data ports', () => {
+    const out = nodePort('number', 'value', 'output')!
+    const input = nodePort('log', 'TEXT', 'input')!
+    const original = { ...out }
+    const connect = () => canConnect(graph, { nodeId: 'c', portId: 'value' }, { nodeId: 'b', portId: 'TEXT' })
+    try {
+      input.objectType = 'calc.Counter'
+      expect(connect().ok).toBe(false)
+      out.type = 'any'
+      out.objectType = 'calc.Other'
+      expect(connect().ok).toBe(false)
+      out.objectType = 'calc.Counter'
+      expect(connect().ok).toBe(true)
+    } finally {
+      delete input.objectType
+      delete out.objectType
+      Object.assign(out, original)
+    }
   })
 
   it('rejects mismatched types, self links and duplicates', () => {

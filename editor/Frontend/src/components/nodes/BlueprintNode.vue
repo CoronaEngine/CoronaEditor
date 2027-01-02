@@ -40,7 +40,7 @@ function isConnected(portId: string): boolean {
 }
 
 function showLiteral(port: NodePortDef): boolean {
-  return port.type !== 'exec' && !isConnected(port.id)
+  return port.type !== 'exec' && !port.objectType && !isConnected(port.id)
 }
 
 function literalValue(port: NodePortDef): string | number {

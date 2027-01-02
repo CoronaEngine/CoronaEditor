@@ -28,10 +28,13 @@ function mapRecord(value: Params, convert: (item: unknown) => unknown) {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, convert(v)]))
 }
 
-function encode(value: unknown): unknown {
+const asArgument = Symbol('reflection argument')
+
+function encode(value: unknown, session: Invoke): unknown {
   if (typeof value === 'bigint') return { $int: String(value) }
-  if (Array.isArray(value)) return value.map(encode)
-  if (value && typeof value === 'object') return mapRecord(value as Params, encode)
+  if (value instanceof RemoteObject) return value[asArgument](session)
+  if (Array.isArray(value)) return value.map(item => encode(item, session))
+  if (value && typeof value === 'object') return mapRecord(value as Params, item => encode(item, session))
   return value
 }
 
@@ -47,6 +50,8 @@ function validate(schema: ReflectionSchema, type: string, value: unknown, path: 
     const tuple = schema.tuples[type]
     if (!Array.isArray(value) || value.length !== tuple.length) return invalid()
     tuple.forEach((element, i) => validate(schema, element, value[i], path + '[' + i + ']'))
+  } else if (Object.hasOwn(schema.types, type)) {
+    if (!(value instanceof RemoteObject) || value.type !== type) return invalid()
   } else if (Object.hasOwn(schema.enums, type)) {
     if (typeof value !== 'string' || !schema.enums[type].includes(value)) invalid()
   } else if (Object.hasOwn(schema.structures, type)) {
@@ -90,7 +95,7 @@ export class BindingClient<T extends Bindings> {
       current()
       return new this.bindings(schema as ReflectionSchema, async (method, params) => {
         current()
-        const result = await this.send(method, encode(params) as Params)
+        const result = await this.send(method, params)
         current()
         return result
       })
@@ -151,7 +156,7 @@ export class Bindings {
   }
 
   private call = async <T>(op: string, params: Params): Promise<T> =>
-    this.decode(await this.send(op, params)) as T
+    this.decode(await this.send(op, encode(params, this.call) as Params)) as T
 
   object(type: string, target: Target) {
     return new RemoteObject(this.schema, type, target, this.call)
@@ -159,6 +164,12 @@ export class Bindings {
 }
 
 export class RemoteObject {
+  [asArgument](session: Invoke): Target {
+    if (session !== this.send) throw Error('Reflection session changed')
+    if (this.released || !('$ref' in this.target)) throw Error('Live object reference required')
+    return this.target
+  }
+
   private released = false
   readonly methods: Record<string, Method>
   readonly properties: Record<string, Accessor> = Object.create(null)
